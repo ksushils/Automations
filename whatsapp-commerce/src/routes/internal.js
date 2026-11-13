@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { safeEqual } from '../crypto.js';
 import { audit } from '../privacy.js';
 import { rateLimit } from './web.js';
-import { createDemoTenant, deleteDemoTenant, listDemoTenants, demoKnowledgeStatus, demoRetrieve, setInboundForward } from '../demoTenants.js';
+import { createDemoTenant, deleteDemoTenant, listDemoTenants, demoKnowledgeStatus, demoRetrieve, setInboundForward, updateDemoDocs, convertDemoTenant } from '../demoTenants.js';
 
 /*
  * Server-to-server endpoints for demo-engine. Same credential as the rest of the super-admin API
@@ -14,6 +14,8 @@ import { createDemoTenant, deleteDemoTenant, listDemoTenants, demoKnowledgeStatu
  *   DELETE /api/internal/demo-tenants/:id
  *   GET    /api/internal/demo-tenants/:id/status     indexing progress (poll until ready)
  *   POST   /api/internal/demo-tenants/:id/retrieve   { query, topK? } → passages from the shop's knowledge base
+ *   POST   /api/internal/demo-tenants/:id/docs      { docs, replace? } add documents / refresh website pages (Q&A kept)
+ *   POST   /api/internal/demo-tenants/:id/convert   { name?, systemPrompt?, clientRef? } demo → paying client's shop
  *   PUT    /api/internal/inbound-forward/:id         { url, secret } | { url: null } – forward a tenant's inbound WhatsApp
  *
  * Chat and template sends keep using the existing /api/tenants/:id/simulate and /api/tenants/:id/messages routes.
@@ -41,6 +43,8 @@ export function internalRouter({ client } = {}) {
   r.get('/demo-tenants', (req, res) => res.json({ tenants: listDemoTenants() }));
   r.get('/demo-tenants/:id/status', wrap(async (req, res) => res.json({ ok: true, ...(await demoKnowledgeStatus(req.params.id, { client })) })));
   r.post('/demo-tenants/:id/retrieve', wrap(async (req, res) => res.json({ ok: true, ...(await demoRetrieve(req.params.id, req.body?.query, { topK: req.body?.topK, client })) })));
+  r.post('/demo-tenants/:id/docs', wrap(async (req, res) => res.json({ ok: true, ...(await updateDemoDocs(req.params.id, req.body, { client })) })));
+  r.post('/demo-tenants/:id/convert', wrap(async (req, res) => res.json({ ok: true, ...(await convertDemoTenant(req.params.id, req.body, { client })) })));
   r.put('/inbound-forward/:id', wrap(async (req, res) => res.json({ ok: true, ...setInboundForward(req.params.id, req.body) })));
   r.delete('/demo-tenants/:id', wrap(async (req, res) => {
     const out = await deleteDemoTenant(req.params.id, { client });

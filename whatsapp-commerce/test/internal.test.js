@@ -242,3 +242,27 @@ test('inbound forward: demo number messages go to the external service (signed),
   assert.deepEqual((await call('PUT', `/inbound-forward/${sender.id}`, { url: null })).body, { ok: true, enabled: false });
   sink.close();
 });
+
+test('docs: refresh replaces website pages but keeps Q&A entries; Dify synced once; convert renames and re-prompts', async () => {
+  const r = await call('POST', '/demo-tenants', { name: 'Acme Garden Shop', ref: 'job-7', difyAllowed: true, docs: pages(3) });
+  const id = r.body.tenantId;
+  const qa = await call('POST', `/demo-tenants/${id}/docs`, { docs: [{ name: 'Q&A: Do you deliver to Jersey?', text: 'Q: Do you deliver to Jersey?\nA: Yes, Channel Islands delivery costs £12.' }] });
+  assert.equal(qa.status, 200, JSON.stringify(qa.body));
+  assert.equal(qa.body.added, 1);
+  const refresh = await call('POST', `/demo-tenants/${id}/docs`, { replace: true, docs: pages(2).map((p) => ({ ...p, text: `${p.text} Updated this week.` })) });
+  assert.deepEqual([refresh.body.added, refresh.body.removed], [2, 3]);
+  const live = listDocs(id).map((d) => d.name).sort();
+  assert.deepEqual(live, ['Page 1', 'Page 2', 'Q&A: Do you deliver to Jersey?']);
+  assert.equal(S.datasetCreates, 1, 'same dataset');
+  assert.equal((await call('POST', `/demo-tenants/${id}/docs`, { docs: [] })).status, 400);
+
+  const conv = await call('POST', `/demo-tenants/${id}/convert`, { name: 'Acme Garden Shop', systemPrompt: 'LIVE PROMPT', clientRef: 'client-1' });
+  assert.deepEqual([conv.body.converted, conv.body.renamed, conv.body.prompt], [true, true, true]);
+  const appId = r.body.ai.appId;
+  assert.equal(S.apps[appId].name, 'Client · Acme Garden Shop');
+  assert.equal(S.configs[appId].pre_prompt, 'LIVE PROMPT');
+  const t = tenants.getTenant(id);
+  assert.equal(t.settings.demo.converted, true);
+  assert.equal(t.settings.demo.source, 'demo-engine', 'still managed (and deletable) by demo-engine');
+  assert.equal((await call('POST', '/demo-tenants/nope/convert', {})).status, 404);
+});

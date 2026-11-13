@@ -1,7 +1,7 @@
 import { config } from './config.js';
 import { getDb } from './db.js';
 import { createTenant, getTenant, updateTenantSettings, deleteTenant } from './tenants.js';
-import { addTextDoc, syncKnowledge, datasetKey } from './knowledge.js';
+import { addTextDoc, removeDoc, syncKnowledge, datasetKey } from './knowledge.js';
 import { provisionDifyBot, consoleConfigured, buildModelConfig } from './dify/provision.js';
 import { DifyConsole } from './dify/console.js';
 import { removeDocIndex, retrieve as localRetrieve } from './ai/rag.js';
@@ -235,6 +235,66 @@ export function setInboundForward(tenantId, body) {
   if (secret.length < 32) throw err(400, 'secret must be at least 32 characters');
   updateTenantSettings(tenantId, { inboundForward: { url: url.toString(), secret } });
   return { enabled: true, url: url.toString() };
+}
+
+export const MAX_UPDATE_DOCS = 300;
+
+/**
+ * Add documents to a demo-engine shop, or refresh its website pages (demo-engine's weekly re-crawl and the
+ * owner's corrections). replace: true removes the existing website pages (source "url") first; Q&A entries and
+ * other text documents stay. Dify shops are synced once at the end (no race).
+ * Returns { added, removed, skipped, synced }.
+ */
+export async function updateDemoDocs(tenantId, body, { client } = {}) {
+  demoOr404(tenantId);
+  const b = body || {};
+  if (!Array.isArray(b.docs) || !b.docs.length) throw err(400, 'docs must be a non-empty array of { name, text, url? }');
+  if (b.docs.length > MAX_UPDATE_DOCS) throw err(400, `at most ${MAX_UPDATE_DOCS} docs`);
+  const docs = b.docs.map((d, i) => ({ name: String(d?.name || `Document ${i + 1}`).slice(0, 120), text: String(d?.text || ''), url: d?.url ? String(d.url).slice(0, 2000) : null }));
+  const d = getDb();
+  let removed = 0;
+  if (b.replace === true) {
+    for (const { id } of d.prepare("SELECT id FROM knowledge_docs WHERE tenant_id = ? AND source = 'url' AND status NOT IN ('deleted', 'to_delete')").all(tenantId)) if (removeDoc(tenantId, id)) removed++;
+  }
+  const added = [];
+  const skipped = [];
+  for (const doc of docs) {
+    try {
+      addTextDoc(tenantId, { name: doc.name, text: doc.url ? `Source: ${doc.url}\n\n${doc.text}` : doc.text, source: doc.url ? 'url' : 'text', url: doc.url });
+      added.push(doc.name);
+    } catch (e) { skipped.push({ name: doc.name, reason: e.message }); }
+  }
+  const t = getTenant(tenantId);
+  let synced = null;
+  if (t.settings.dify?.managed && (consoleConfigured() || client?.injected)) {
+    try { synced = (await syncKnowledge(tenantId, { client: client || new DifyConsole() })).synced ?? 0; } catch (e) { synced = `failed: ${e.message}`; }
+  }
+  return { added: added.length, removed, skipped, synced };
+}
+
+/**
+ * A demo shop becomes a paying client's shop: it stays under demo-engine's management (and can still be deleted
+ * through these endpoints), but is marked converted, renamed, and gets the live assistant prompt.
+ */
+export async function convertDemoTenant(tenantId, body, { client } = {}) {
+  const t = demoOr404(tenantId);
+  const name = String(body?.name || t.name).trim().slice(0, 80);
+  updateTenantSettings(tenantId, { demo: { ...t.settings.demo, converted: true, convertedAt: new Date().toISOString(), clientRef: body?.clientRef ? String(body.clientRef).slice(0, 80) : null } });
+  const D = t.settings.dify || {};
+  const appId = D.appId || Object.values(D.appIds || {})[0];
+  const out = { converted: true, renamed: false, prompt: false };
+  if (appId && (consoleConfigured() || client?.injected)) {
+    const c = client || new DifyConsole();
+    try {
+      await c.updateApp(appId, { name: `Client · ${name}`.slice(0, 80), description: `Live assistant for ${t.settings.business?.website || name}, managed by demo-engine.` });
+      out.renamed = true;
+      if (body?.systemPrompt) {
+        await c.saveModelConfig(appId, { ...buildModelConfig(getTenant(tenantId), D.model, { datasetId: D.datasetId }), pre_prompt: String(body.systemPrompt).slice(0, 12000) });
+        out.prompt = true;
+      }
+    } catch (e) { out.error = e.message; }
+  }
+  return out;
 }
 
 export const listDemoTenants = () => getDb().prepare('SELECT id FROM tenants').all().map((r) => getTenant(r.id)).filter((t) => t.settings.demo?.source === 'demo-engine').map((t) => ({ id: t.id, name: t.name, createdAt: t.createdAt, ref: t.settings.demo.ref || null, engine: t.settings.dify?.managed ? 'dify' : 'direct' }));
