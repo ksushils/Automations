@@ -1,0 +1,240 @@
+import { config } from './config.js';
+import { getDb } from './db.js';
+import { createTenant, getTenant, updateTenantSettings, deleteTenant } from './tenants.js';
+import { addTextDoc, syncKnowledge, datasetKey } from './knowledge.js';
+import { provisionDifyBot, consoleConfigured, buildModelConfig } from './dify/provision.js';
+import { DifyConsole } from './dify/console.js';
+import { removeDocIndex, retrieve as localRetrieve } from './ai/rag.js';
+
+/*
+ * Short-lived demo shops for demo-engine (see demo-engine's REUSE.md).
+ *
+ * Why a dedicated flow instead of the public tenant endpoints:
+ *  - POST /knowledge/text fires knowledgeChanged() in the background for every document, so adding pages quickly
+ *    can race two ensureDataset() calls into creating two Dify datasets. Here documents are inserted first and the
+ *    Dify sync + bot provisioning run once, in order.
+ *  - DELETE /tenants/:id leaves the Dify app and dataset behind. deleteDemoTenant removes them too.
+ *
+ * Dify is only used when the operator may run it multi-tenant (DIFY_LICENSED=true) or the caller explicitly sets
+ * difyAllowed – the same gate as POST /api/tenants. Otherwise the demo shop answers with the built-in Direct AI and
+ * the local knowledge index, which needs no Dify at all.
+ */
+
+export const MAX_DEMO_DOCS = 60;
+
+function err(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+export function validateDemoInput(body) {
+  const b = body || {};
+  const name = String(b.name || '').trim().slice(0, 80);
+  if (!name) throw err(400, 'name required');
+  let website = null;
+  if (b.website) {
+    try { website = new URL(String(b.website)).origin; } catch { throw err(400, 'website must be an absolute http(s) URL'); }
+    if (!/^https?:/.test(website)) throw err(400, 'website must be an absolute http(s) URL');
+  }
+  if (!Array.isArray(b.docs) || !b.docs.length) throw err(400, 'docs must be a non-empty array of { name, text }');
+  if (b.docs.length > MAX_DEMO_DOCS) throw err(400, `at most ${MAX_DEMO_DOCS} docs`);
+  const docs = b.docs.map((d, i) => ({ name: String(d?.name || `Page ${i + 1}`).slice(0, 120), text: String(d?.text || ''), url: d?.url ? String(d.url).slice(0, 2000) : null }));
+  const mode = b.mode === 'agent' ? 'agent' : 'assist';
+  const systemPrompt = b.systemPrompt ? String(b.systemPrompt).slice(0, 12000) : null;
+  const tags = (Array.isArray(b.tags) ? b.tags : []).map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 5);
+  return { name, website, docs, mode, systemPrompt, tags, ref: b.ref ? String(b.ref).slice(0, 80) : null, about: b.about ? String(b.about).slice(0, 1000) : null, difyAllowed: b.difyAllowed === true };
+}
+
+/**
+ * Create a demo shop with its knowledge base and (when allowed) its Dify app.
+ * Returns { tenantId, engine: 'dify' | 'direct', docs: { added, skipped }, ai }.
+ */
+export async function createDemoTenant(body, { client } = {}) {
+  const input = validateDemoInput(body);
+  const { tenant } = createTenant({ name: input.name, plan: 'pro' });
+  updateTenantSettings(tenant.id, {
+    business: { name: input.name, ...(input.website ? { website: input.website } : {}) },
+    ...(input.about ? { ai: { about: input.about } } : {}),
+    demo: { source: 'demo-engine', ref: input.ref, createdAt: new Date().toISOString() },
+  });
+
+  const added = [];
+  const skipped = [];
+  for (const d of input.docs) {
+    try {
+      // addTextDoc only updates the local search index; nothing is pushed to Dify yet
+      addTextDoc(tenant.id, { name: d.name, text: d.url ? `Source: ${d.url}\n\n${d.text}` : d.text, source: d.url ? 'url' : 'text', url: d.url });
+      added.push(d.name);
+    } catch (e) {
+      skipped.push({ name: d.name, reason: e.message });
+    }
+  }
+  if (!added.length) {
+    deleteDemoTenantLocal(tenant.id);
+    throw err(400, `No usable documents: ${skipped.map((s) => s.reason).join('; ')}`);
+  }
+
+  const wantDify = config.difyLicensed || input.difyAllowed;
+  let ai = { engine: 'direct', reason: wantDify ? 'Dify console access is not configured on the server' : 'Dify not allowed for demo shops (set DIFY_LICENSED=true or pass difyAllowed)' };
+  if (wantDify && (consoleConfigured() || client?.injected)) {
+    if (input.difyAllowed) updateTenantSettings(tenant.id, { difyAllowed: true });
+    const c = client || new DifyConsole();
+    try {
+      const kb = await syncKnowledge(tenant.id, { client: c }); // one dataset, created once
+      const bot = await provisionDifyBot(tenant.id, { client: c, mode: input.mode }); // attaches that dataset
+      const label = ['Demo', input.ref, input.name].filter(Boolean).join(' · ').slice(0, 80);
+      await c.updateApp(bot.appId, { name: label, description: `Demo assistant${input.ref ? ` (${input.ref})` : ''} for ${input.website || input.name}, created by demo-engine. Deleted when the demo expires.` });
+      if (input.systemPrompt) {
+        // The caller's prompt replaces the shop-assistant prompt; model, inputs and dataset stay as provisioned.
+        await c.saveModelConfig(bot.appId, { ...buildModelConfig(getTenant(tenant.id), bot.model, { datasetId: bot.datasetId }), pre_prompt: input.systemPrompt });
+      }
+      const tagged = input.tags.length ? await applyDifyTags(c, input.tags, { appId: bot.appId, datasetId: bot.datasetId }) : null;
+      ai = { engine: 'dify', appId: bot.appId, datasetId: bot.datasetId, mode: bot.mode, model: bot.model, synced: kb.synced, failed: kb.failed, label, tagged };
+    } catch (e) {
+      // keep the shop on Direct AI rather than failing the whole demo; the caller sees why
+      ai = { engine: 'direct', reason: `Dify setup failed: ${e.message}` };
+    }
+  }
+  return { tenantId: tenant.id, engine: ai.engine, docs: { added: added.length, skipped }, ai };
+}
+
+/** Local rows only (used on failure paths and after the Dify clean-up). */
+function deleteDemoTenantLocal(tenantId) {
+  const d = getDb();
+  for (const { id } of d.prepare('SELECT id FROM knowledge_docs WHERE tenant_id = ?').all(tenantId)) removeDocIndex(id);
+  for (const table of ['knowledge_docs', 'knowledge_chunks', 'consents', 'flows', 'scheduled', 'campaigns', 'message_status', 'store_events', 'staff']) d.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(tenantId);
+  d.prepare('DELETE FROM kv WHERE key = ?').run(`tpl:${tenantId}`);
+  deleteTenant(tenantId);
+}
+
+/**
+ * Delete a demo shop: its Dify apps and dataset first, then every local row.
+ * Refuses tenants that were not created by createDemoTenant, so a wrong id can never remove a real shop.
+ * Returns { deleted: true, dify: { apps, dataset, errors } }.
+ */
+export async function deleteDemoTenant(tenantId, { client } = {}) {
+  const t = getTenant(tenantId);
+  if (!t) throw err(404, 'tenant not found');
+  if (t.settings.demo?.source !== 'demo-engine') throw err(403, 'not a demo tenant');
+  const D = t.settings.dify || {};
+  const out = { apps: 0, dataset: false, errors: [] };
+  const appIds = [...new Set([...Object.values(D.appIds || {}), D.appId].filter(Boolean))];
+  if ((appIds.length || D.datasetId) && (consoleConfigured() || client?.injected)) {
+    const c = client || new DifyConsole();
+    for (const id of appIds) {
+      try { await c.deleteApp(id); out.apps++; } catch (e) { if (e.status === 404) out.apps++; else out.errors.push(`app ${id}: ${e.message}`); }
+    }
+    if (D.datasetId) {
+      try {
+        const key = await datasetKey(c);
+        const res = await fetch(`${config.difyConsoleUrl}/v1/datasets/${encodeURIComponent(D.datasetId)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000) });
+        if (res.ok || res.status === 404) out.dataset = true;
+        else out.errors.push(`dataset ${D.datasetId}: HTTP ${res.status}`);
+      } catch (e) { out.errors.push(`dataset ${D.datasetId}: ${e.message}`); }
+    }
+  }
+  // Keep the shop (and its Dify ids) when Dify clean-up failed, so a retry can finish the job.
+  if (out.errors.length) return { deleted: false, dify: out };
+  deleteDemoTenantLocal(tenantId);
+  return { deleted: true, dify: out };
+}
+
+/** Best-effort Dify tags on the app (type "app") and dataset (type "knowledge"); never fails provisioning. */
+async function applyDifyTags(c, names, { appId, datasetId }) {
+  const out = { app: [], knowledge: [], errors: [] };
+  for (const [type, target] of [['app', appId], ['knowledge', datasetId]]) {
+    if (!target) continue;
+    try {
+      const existing = await c.request('GET', `/tags?type=${type}`);
+      const list = Array.isArray(existing) ? existing : existing.data || [];
+      const ids = [];
+      for (const name of names) {
+        let t = list.find((x) => x.name === name);
+        if (!t) t = await c.request('POST', '/tags', { name, type });
+        if (t?.id) ids.push(t.id);
+      }
+      if (ids.length) await c.request('POST', '/tags/binding/create', { tag_ids: ids, target_id: target, type });
+      out[type] = names;
+    } catch (e) { out.errors.push(`${type}: ${e.message}`); }
+  }
+  return out;
+}
+
+const demoOr404 = (tenantId) => {
+  const t = getTenant(tenantId);
+  if (!t) throw err(404, 'tenant not found');
+  if (t.settings.demo?.source !== 'demo-engine') throw err(403, 'not a demo tenant');
+  return t;
+};
+
+/**
+ * Indexing progress for polling. Dify shops: refreshes document status from Dify (pushes anything still pending).
+ * Direct shops: a document is ready once the local search index has chunks for it.
+ * Returns { engine, ready, total, done, failed, docs: [{ name, status, error }] }.
+ */
+export async function demoKnowledgeStatus(tenantId, { client } = {}) {
+  const t = demoOr404(tenantId);
+  const dify = !!(t.settings.dify?.managed && t.settings.dify?.datasetId);
+  if (dify && (consoleConfigured() || client?.injected)) await syncKnowledge(tenantId, { client: client || new DifyConsole() }).catch((e) => console.warn('[demo status]', e.message));
+  const d = getDb();
+  const docs = d.prepare("SELECT id, name, status, error FROM knowledge_docs WHERE tenant_id = ? AND status != 'deleted' ORDER BY id").all(tenantId).map((r) => {
+    if (dify) return { name: r.name, status: r.status === 'ready' ? 'ready' : r.status === 'error' ? 'error' : 'indexing', error: r.error || null };
+    const chunks = d.prepare('SELECT COUNT(*) AS n FROM knowledge_chunks WHERE doc_id = ?').get(r.id).n;
+    return { name: r.name, status: chunks ? 'ready' : 'indexing', error: null };
+  });
+  const done = docs.filter((x) => x.status === 'ready').length;
+  const failed = docs.filter((x) => x.status === 'error').length;
+  return { engine: dify ? 'dify' : 'direct', ready: docs.length > 0 && done + failed === docs.length, total: docs.length, done, failed, docs };
+}
+
+/**
+ * Retrieve the passages that best match a question, from the shop's Dify dataset (or the local index for
+ * Direct shops, or when Dify retrieval fails). The dataset key never leaves this service.
+ * Returns { via: 'dify' | 'local', chunks: [{ text, source, url, score }] }.
+ */
+export async function demoRetrieve(tenantId, query, { topK = 5, client } = {}) {
+  const t = demoOr404(tenantId);
+  const q = String(query || '').trim().slice(0, 1000);
+  if (!q) throw err(400, 'query required');
+  const k = Math.max(1, Math.min(10, Number(topK) || 5));
+  const D = t.settings.dify || {};
+  if (D.managed && D.datasetId) {
+    try {
+      const key = await datasetKey(client || new DifyConsole());
+      const res = await fetch(`${config.difyConsoleUrl}/v1/datasets/${encodeURIComponent(D.datasetId)}/retrieve`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q, retrieval_model: { search_method: D.datasetTechnique === 'high_quality' ? 'hybrid_search' : 'keyword_search', reranking_enable: false, top_k: k, score_threshold_enabled: false } }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`Dify retrieve ${res.status}: ${data.message || ''}`);
+      const chunks = (data.records || []).map((r) => ({ text: String(r.segment?.content || ''), source: r.segment?.document?.name || null, url: null, score: r.score ?? null })).filter((c) => c.text);
+      return { via: 'dify', chunks };
+    } catch (e) {
+      console.warn('[demo retrieve] falling back to local index:', e.message);
+    }
+  }
+  const rows = await localRetrieve(tenantId, q, { k });
+  return { via: 'local', chunks: rows.map((r) => ({ text: r.text, source: r.doc, url: r.url || null, score: null })) };
+}
+
+/**
+ * Route a tenant's inbound WhatsApp messages to an external service instead of the shop bot (used for the
+ * operator's demo number). { url, secret } enables it; { url: null } turns it off.
+ */
+export function setInboundForward(tenantId, body) {
+  if (!getTenant(tenantId)) throw err(404, 'tenant not found');
+  if (body?.url === null || body?.url === '') {
+    updateTenantSettings(tenantId, { inboundForward: { url: null, secret: null } });
+    return { enabled: false };
+  }
+  let url;
+  try { url = new URL(String(body?.url)); } catch { throw err(400, 'url must be an absolute http(s) URL'); }
+  if (!/^https?:$/.test(url.protocol)) throw err(400, 'url must be an absolute http(s) URL');
+  const secret = String(body?.secret || '');
+  if (secret.length < 32) throw err(400, 'secret must be at least 32 characters');
+  updateTenantSettings(tenantId, { inboundForward: { url: url.toString(), secret } });
+  return { enabled: true, url: url.toString() };
+}
+
+export const listDemoTenants = () => getDb().prepare('SELECT id FROM tenants').all().map((r) => getTenant(r.id)).filter((t) => t.settings.demo?.source === 'demo-engine').map((t) => ({ id: t.id, name: t.name, createdAt: t.createdAt, ref: t.settings.demo.ref || null, engine: t.settings.dify?.managed ? 'dify' : 'direct' }));

@@ -254,6 +254,7 @@ export const SECRET_FIELDS = [
   'store.woocommerce.webhookSecret',
   'payments.stripe.secretKey',
   'payments.stripe.webhookSecret',
+  'inboundForward.secret',
 ];
 
 function walk(obj, pathStr, fn) {

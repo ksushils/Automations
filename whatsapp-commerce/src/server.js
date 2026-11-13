@@ -12,6 +12,7 @@ import { startJobs } from './jobs.js';
 import { publicRouter, customDomainMiddleware } from './routes/public.js';
 import { webRouter, rateLimit } from './routes/web.js';
 import { webchatRouter } from './routes/webchat.js';
+import { internalRouter } from './routes/internal.js';
 import { securityHeaders, installCrashAlerts, alert, backup } from './ops.js';
 import { getDb } from './db.js';
 import { loadPlatformSetup } from './platformSetup.js';
@@ -19,7 +20,7 @@ import { siteRouter } from './site.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp() {
+export function createApp(opts = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', true);
@@ -38,6 +39,7 @@ export function createApp() {
   app.use('/webhooks/whatsapp', whatsappRouter());
   app.use('/webhooks/store', storeWebhookRouter());
   app.use('/tools', toolsRouter());
+  app.use('/api/internal', internalRouter(opts.internal)); // demo-engine, super-admin key (see routes/internal.js)
   app.use('/api', rateLimit({ max: 600, windowMs: 60000 }), adminRouter());
   // Serve the Dify custom-tool schema with this deployment's URL filled in – paste this URL into Dify.
   app.get('/dify/store-tools.openapi.json', (req, res) => {

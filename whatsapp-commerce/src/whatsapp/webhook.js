@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import { findTenantByPhoneNumberId, findTenantByWabaId, getTenant, bumpUsage, updateTenantSettings } from '../tenants.js';
 import { alert } from '../ops.js';
 import { config } from '../config.js';
@@ -19,9 +20,27 @@ export function enqueue(key, job) {
   return next;
 }
 
+/**
+ * Tenants with settings.inboundForward.url (the operator's demo number) hand inbound messages to that service
+ * instead of the shop bot. Body is signed: X-Signature: sha256=<hmac(secret, raw body)>. The service replies
+ * through POST /api/tenants/:id/messages. A failed forward leaves the message unprocessed so recovery retries it.
+ */
+export async function forwardInbound(tenant, ev, waMessageId) {
+  const F = tenant.settings.inboundForward;
+  const body = JSON.stringify({ tenantId: tenant.id, from: ev.waId, messageId: waMessageId, kind: ev.kind, text: String(ev.text || '').slice(0, 4096), profileName: ev.profileName || null, timestamp: ev.timestamp || null });
+  const sig = 'sha256=' + crypto.createHmac('sha256', F.secret).update(body).digest('hex');
+  const res = await fetch(F.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Signature': sig }, body, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`inbound forward → ${res.status}`);
+}
+
 /** Handle one stored inbound message and mark it processed (also used by crash recovery). */
 async function processStored(tenant, ev, waMessageId, send) {
   getDb().prepare('UPDATE messages SET attempts = attempts + 1 WHERE tenant_id = ? AND wa_message_id = ? AND direction = ?').run(tenant.id, waMessageId, 'in');
+  if (tenant.settings.inboundForward?.url && tenant.settings.inboundForward?.secret) {
+    await forwardInbound(tenant, ev, waMessageId); // throws → stays processed = 0 for recoverUnprocessed()
+    getDb().prepare('UPDATE messages SET processed = 1 WHERE tenant_id = ? AND wa_message_id = ? AND direction = ?').run(tenant.id, waMessageId, 'in');
+    return;
+  }
   markRead(tenant, waMessageId, { typing: true });
   try {
     await handleInbound(tenant, ev, send);
