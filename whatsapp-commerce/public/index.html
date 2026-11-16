@@ -393,7 +393,25 @@ async function ai() {
       <p><button class="btn" id="aisave">${info.provider === 'direct' ? 'Save' : d.managed ? 'Save & update AI chatbot' : 'Save & create AI chatbot'}</button> <button class="btn ghost" id="aitest">Try it in Test bot →</button></p>
       <pre id="aires" class="mute" style="white-space:pre-wrap"></pre>
     </div>
+    <div class="card" id="qcard"><h2>✅ Answer check</h2><p class="mute">Loading…</p></div>
     <div class="card"><h2>Generated instructions (sent to the AI)</h2><pre style="white-space:pre-wrap" class="mute">${esc(info.prompt)}</pre></div>`;
+  const qcard = async () => {
+    const q = await api(T('/quality')).catch(() => null);
+    if (!q || !$('#qcard')) return;
+    const L = q.last;
+    const tone = (v) => (v === 'good' ? '✅' : v === 'weak' ? '🟡' : '❌');
+    $('#qcard').innerHTML = `<h2>✅ Answer check</h2><p class="mute">Every week we ask your assistant real questions your customers asked (nothing is sent to anyone) and a second AI marks each answer against your own information.</p>
+      ${q.running ? '<p>⏳ Checking your answers now… (about a minute)</p>' : L ? `<p style="font-size:1.1em"><b>${L.score}/100</b> · ${L.good} good · ${L.weak} could be better · ${L.wrong} wrong${L.previousScore != null ? ` <span class="mute">(last time ${L.previousScore})</span>` : ''} <span class="mute">· ${esc(L.at)} UTC</span></p>
+        ${L.results.filter((r) => r.verdict !== 'good').length ? `<p><b>To improve</b> – add the missing facts on the Knowledge base tab:</p>${L.results.filter((r) => r.verdict !== 'good').map((r) => `<details style="margin:6px 0"><summary>${tone(r.verdict)} ${esc(r.question)} <span class="mute">– ${esc(r.reason)}</span></summary><pre style="white-space:pre-wrap" class="mute">${esc(r.answer)}</pre></details>`).join('')}` : '<p>🎉 Every answer was good.</p>'}
+        <details><summary class="mute">All questions</summary>${L.results.map((r) => `<div class="mute">${tone(r.verdict)} ${esc(r.question)}</div>`).join('')}</details>` : '<p>Not checked yet.</p>'}
+      ${S.role === 'owner' ? `<p><button class="btn ghost" id="qrun" ${q.running ? 'disabled' : ''}>Check my answers now</button></p>` : ''}`;
+    if ($('#qrun')) $('#qrun').onclick = async () => {
+      try { await api(T('/quality/run'), { method: 'POST' }); toast('Checking your answers…'); } catch (e) { return toast(e.message); }
+      qcard();
+      const poll = setInterval(async () => { const s = await api(T('/quality')).catch(() => null); if (!s?.running) { clearInterval(poll); if (S.tab === 'ai') qcard(); } }, 5000);
+    };
+  };
+  qcard();
   $('#aitest').onclick = () => { S.tab = 'simulator'; render(); };
   $('#aiprov').onchange = async () => { S.tenant = (await api(T('/settings?sync=0'), { method: 'PATCH', body: { ai: { provider: $('#aiprov').value } } })).tenant; ai(); };
   $('#aisave').onclick = async () => {
@@ -595,6 +613,7 @@ const FIELDS = [
   ['Notifications', [['notifications.alertEmails', 'Email order alerts to (comma; empty = your sign-up email)', 'csv'], ['notifications.staffWaIds', 'Staff WhatsApp numbers for alerts (comma)', 'csv'], ['notifications.webhookUrl', 'Order webhook URL (n8n / Zapier / Make)'], ['notifications.abandonedCartMinutes', 'Abandoned cart reminder after minutes (0 = off)', 'number'], ['notifications.winBack.enabled', 'Win-back offers to lapsed customers', 'bool'], ['notifications.winBack.template', 'Win-back template name (approved in Meta)'], ['notifications.winBack.afterDays', 'Send after days without an order', 'number'], ['notifications.defaultCountryCode', 'Default country code for local numbers (44 = UK)']]],
   ['Bookings in the chat', [['bookings.enabled', 'Take bookings in the chat (customers pick a day and time)', 'bool'], ['bookings.services', 'Services (JSON) – [{"name":"Test day","minutes":60,"price":120,"deposit":30}] (deposit needs Stripe)', 'json'], ['bookings.times', 'Start times (comma, e.g. 09:00,11:00,14:00)', 'csv'], ['bookings.days', 'Days ahead to offer (default 14)', 'number'], ['bookings.closedDays', 'Closed days (comma, 0 = Sunday … 6 = Saturday)', 'csvnum'], ['bookings.leadHours', 'Minimum notice (hours)', 'number'], ['bookings.perSlot', 'Bookings per time slot (default 1)', 'number'], ['bookings.autoConfirm', 'Confirm automatically (otherwise you confirm on the Bookings tab)', 'bool'], ['bookings.reminderHours', 'Reminder hours before (0 = off, default 24)', 'number'], ['bookings.reminderTemplate', 'Reminder template for customers outside the 24h window (vars: name, when, shop)'], ['bookings.rebookDays', '"Book again" message days after a visit (0 = off)', 'number'], ['bookings.rebookTemplate', '"Book again" template (approved marketing template, var: name)']]],
   ['Google review requests', [['notifications.reviewRequest.enabled', 'Ask for a review after an order is delivered / completed', 'bool'], ['notifications.reviewRequest.url', 'Your Google review link (Google Business Profile → Ask for reviews)'], ['notifications.reviewRequest.afterHours', 'Hours after delivery', 'number'], ['notifications.reviewRequest.text', 'Message ({{name}} = first name, {{shop}} = shop name)', 'textarea'], ['notifications.reviewRequest.template', 'Template for customers outside the 24h window (vars: name, shop) – optional']]],
+  ['Morning briefing (WhatsApp)', [['briefing.enabled', 'Send me a morning briefing: yesterday in numbers and what needs me (to the staff WhatsApp numbers above)', 'bool'], ['briefing.hour', 'Hour to send it (0–23, shop time, default 8)', 'number'], ['briefing.email', 'Also email it to me', 'bool']]],
   ['Monthly report', [['report.monthlyEmail', 'Email me the monthly "what your assistant did" report', 'bool'], ['report.unansweredEmail', 'Email me questions the assistant could not answer (Mondays)', 'bool'], ['report.minutesPerReply', 'Minutes a person would spend per reply (default 1.5)', 'number'], ['report.hourlyRate', 'Staff cost per hour (default £12.71)', 'number'], ['report.openHour', 'Working hours start (0–23, default 9)', 'number'], ['report.closeHour', 'Working hours end (0–23, default 17)', 'number']]],
   ['Messages outside the 24-hour window (approved templates)', [['notifications.templates.orderUpdate', 'Order update template (vars: name, order, status) – e.g. order_update'], ['notifications.templates.paymentReminder', 'Payment reminder template (vars: name, order, total, link)'], ['notifications.templates.staffAlert', 'Staff alert template (var: alert text) – e.g. staff_alert']]],
   ['Website order notifications (Shopify / WooCommerce)', [['notifications.storeTemplates.orderConfirmation.enabled', 'Send order confirmation on WhatsApp', 'bool'], ['notifications.storeTemplates.orderConfirmation.template', 'Confirmation template (vars: name, order, shop, total)'], ['notifications.storeTemplates.shipping.enabled', 'Send shipping update', 'bool'], ['notifications.storeTemplates.shipping.template', 'Shipping template (vars: name, order, tracking link)'], ['notifications.storeTemplates.abandonedCheckout.enabled', 'Recover abandoned Shopify checkouts', 'bool'], ['notifications.storeTemplates.abandonedCheckout.template', 'Abandoned checkout template (vars: name, shop, checkout link)'], ['notifications.storeTemplates.abandonedCheckout.afterMinutes', 'Send after minutes', 'number'], ['notifications.storeTemplates.abandonedCheckout.requireMarketingConsent', 'Only customers who accepted marketing', 'bool'], ['store.shopify.webhookSecret', 'Shopify webhook signing secret (optional)', 'secret'], ['store.woocommerce.webhookSecret', 'WooCommerce webhook secret (optional)', 'secret']]],
@@ -814,17 +833,22 @@ async function shopGuide(t) {
         const code = `<script src="${location.origin}/chat-widget/${t.id}.js" async><\/script>`;
         const where = {
           shopify: '<b>Shopify:</b> Online Store → Themes → ⋯ → Edit code → open <code>theme.liquid</code> → paste just above <code>&lt;/body&gt;</code> → Save.',
-          wordpress: '<b>WordPress / WooCommerce:</b> Plugins → Add new → install the free <b>WPCode</b> plugin → Code Snippets → Header &amp; Footer → paste in <b>Footer</b> → Save.',
+          wordpress: '<b>WordPress / WooCommerce:</b> easiest: <button class="btn ghost" data-wpzip="1" style="padding:4px 10px">⬇ Download our plugin</button> then Plugins → Add New → Upload Plugin → choose the file → Activate. Done, no code. (Or paste the code with the free WPCode plugin → Header &amp; Footer → Footer.)',
           wix: '<b>Wix:</b> Settings → Custom code → Add code → paste → All pages, Body end → Apply.',
           squarespace: '<b>Squarespace:</b> Settings → Advanced → Code injection → paste in <b>Footer</b> → Save.',
+          webflow: '<b>Webflow:</b> Site settings → Custom code → paste in <b>Footer code</b> → Save → Publish.',
+          godaddy: '<b>GoDaddy Website Builder:</b> Edit website → Add section → HTML → paste → Done → Publish.',
+          gtm: '<b>Google Tag Manager:</b> Tags → New → Custom HTML → paste → Trigger: All Pages → Save → Submit.',
           other: '<b>Any other website:</b> paste it just above <code>&lt;/body&gt;</code> on every page, or in the site footer.',
         };
         const first = /shopify/.test(d.storeType || s.store.type) ? 'shopify' : s.store.type === 'woocommerce' ? 'wordpress' : null;
         const order = [first, ...Object.keys(where).filter((k) => k !== first)].filter(Boolean);
+        S.installWhere = where;
         const mail = `mailto:?subject=${encodeURIComponent('Please add our chat to the website')}&body=${encodeURIComponent(`Hi,\n\nPlease paste this code on every page of our website, just above </body> (or in the footer):\n\n${code}\n\nIt adds a small chat button in the bottom corner. Thank you!`)}`;
         if (d.seenOn) return `<p>✅ We can see your chat on <b>${esc(d.seenOn)}</b>. Customers can now ask questions and order there.</p>
           <p class="mute">Open your website and try the chat button in the corner. Change its colour and wording in <a href="#" data-gtab="grow">Grow</a>.</p>`;
         return `<p>Add a chat button to your website, so customers can ask questions and order today. WhatsApp isn't needed for this. It's one copy and paste, done once.</p>
+        <div id="g-plat"></div>
         ${stepNo(1, `<b>Copy this code</b><div style="display:flex;gap:6px;margin-top:6px"><input readonly value="${esc(code)}"><button class="btn" data-gcopy="${esc(code)}">Copy</button></div>`)}
         ${stepNo(2, `<b>Paste it into your website</b><div class="mute" style="margin-top:4px">${order.map((k) => '• ' + where[k]).join('<br>')}</div>
           <p class="mute">Someone else looks after your website? <a class="btn ghost" href="${esc(mail)}">✉️ Email these steps to them</a></p>`)}
@@ -934,6 +958,20 @@ async function shopGuide(t) {
     if (!r.ok) return res('⚠️ ' + esc(r.error) + ' Check the address and both keys.');
     res('✅ Connected to WooCommerce'); setTimeout(() => reload(false), 1500);
   });
+  if ($('#g-plat') && S.installWhere) api(T('/install/detect')).then((p) => {
+    const W = S.installWhere; const names = { shopify: 'Shopify', wordpress: 'WordPress', wix: 'Wix', squarespace: 'Squarespace', webflow: 'Webflow', godaddy: 'GoDaddy', gtm: 'Google Tag Manager' };
+    if (!p.platform || !W[p.platform] || !$('#g-plat')) return;
+    $('#g-plat').innerHTML = `<div class="card" style="margin:0 0 10px;border-color:var(--brand)"><b>🔎 Your website is built with ${names[p.platform]}.</b> Here's exactly what to do:<div style="margin-top:6px">${W[p.platform]}</div></div>`;
+  }).catch(() => {});
+  document.querySelectorAll('[data-wpzip]').forEach((b) => (b.onclick = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await fetch('/api' + T('/install/wordpress-plugin.zip'), { headers: { Authorization: 'Bearer ' + S.key } });
+      if (!r.ok) throw new Error('Download failed');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'ai-chat-assistant.zip'; a.click();
+      toast('Downloaded – now upload it in WordPress → Plugins → Add New → Upload Plugin');
+    } catch (err) { toast(err.message); }
+  }));
   on('g-recheck', async () => { res('Checking…'); const g2 = await api(T('/onboarding')); const w = g2.steps.find((x) => x.key === 'website'); if (w.data.seenOn || w.done) return reload(true); res('Not yet. Open your website in a new tab after saving the change there, then press Check now again.'); });
   on('g-skgo', async () => {
     res('Connecting to Stripe…');
@@ -1198,6 +1236,8 @@ async function analytics(days = Number(store.get('wc_days')) || 30) {
       <div><div class="mute">Helped out of hours</div><div class="stat">${v.afterHoursChats}</div><div class="mute">${esc(v.assumptions.hours)}</div></div>
       <div><div class="mute">Staff time saved</div><div class="stat">${v.hoursSaved} h</div><div class="mute">≈ ${M0(v.staffValue)}</div></div>
       <div><div class="mute">Orders in chat</div><div class="stat">${v.orders.count}</div><div class="mute">${M0(v.orders.value)}</div></div>
+      ${v.websiteSales ? `<div><div class="mute">Website sales from the chat</div><div class="stat">${M0(v.websiteSales.value)}</div><div class="mute">${v.websiteSales.orders} orders (Shopify)</div></div>` : ''}
+      ${v.links?.linksSent ? `<div><div class="mute">Shop links opened</div><div class="stat">${v.links.linksClicked}</div><div class="mute">${v.links.checkoutsStarted} checkouts started</div></div>` : ''}
       <div><div class="mute">Recovered sales</div><div class="stat">${M0(v.recovered)}</div><div class="mute">${v.recoveredCarts.count + v.recoveredCheckouts.count} carts · ${v.paidAfterReminder.count} chased payments</div></div></div>
     ${v.unanswered ? `<p class="mute">❓ ${v.unanswered} question${v.unanswered > 1 ? 's' : ''} it couldn't answer – add the answers on the <a href="#" data-goto="knowledge">Knowledge base</a> tab.</p>` : ''}
     <p class="mute" style="font-size:12px">Staff time counts ${v.assumptions.minutesPerReply} min per reply at ${sym}${v.assumptions.hourlyRate}/hour (change in Settings → Monthly report). This report is emailed to you on the 1st of each month.</p></div>` : '';

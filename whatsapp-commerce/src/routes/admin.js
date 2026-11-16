@@ -21,8 +21,11 @@ import { listOrders, updateOrder, orderUpdateMessage, sendOrderUpdate } from '..
 import { createStaff, listStaff, deleteStaff, authenticateStaff, ROLES } from '../staff.js';
 import { toCsv, productsFromCsv } from '../csv.js';
 import { analytics } from '../analytics.js';
-import { valueReport, reportText, listUnanswered, getUnanswered, setUnanswered } from '../insights.js';
+import { valueReport, reportText, listUnanswered, getUnanswered, setUnanswered, assistantSales } from '../insights.js';
+import { runQualityCheck, lastQuality, qualityRunning } from '../quality.js';
 import { listBookings, setBookingStatus } from '../bookings.js';
+import { claimDemo, isDemo } from '../instantDemo.js';
+import { wordpressPlugin, detectPlatform } from '../install.js';
 import { listFlows, getFlow, saveFlow, deleteFlow, validateFlow, getContact, updateContact } from '../bot/flows.js';
 import { createCampaign, listCampaigns, cancelCampaign, resolveAudience, campaignStats } from '../campaigns.js';
 import { listTemplates, createTemplate, deleteTemplate, TEMPLATE_LIBRARY, numberHealth, getBusinessProfile, updateBusinessProfile, templateWarnings, cachedTemplates } from '../templates.js';
@@ -119,6 +122,16 @@ export function adminRouter() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Please enter a valid email' });
     if (!req.body?.acceptTerms) return res.status(400).json({ error: 'Please accept the terms' });
     const plan = PLANS[req.body?.plan] ? req.body.plan : 'starter';
+    // Came from "your assistant in 60 seconds": keep that shop (everything it learnt) instead of starting empty
+    const claimed = req.body?.demo ? claimDemo(String(req.body.demo), { name, email }) : null;
+    if (claimed) {
+      updateTenantMeta(claimed.tenant.id, { plan });
+      const website = claimed.tenant.settings.business?.website;
+      if (website) onboardFromWebsite(claimed.tenant.id, website).catch((e) => console.warn('[signup onboarding]', e.message)); // the rest of the site
+      let checkoutUrl = null;
+      if (billingConfigured() && config.stripePrices[plan]) checkoutUrl = await createSubscriptionCheckout(getTenant(claimed.tenant.id), plan).catch(() => null);
+      return res.status(201).json({ tenantId: claimed.tenant.id, adminKey: claimed.adminKey, checkoutUrl, trialDays: config.trialDays, fromDemo: true });
+    }
     const { tenant, adminKey } = createTenant({ name, plan });
     getDb().prepare("UPDATE tenants SET owner_email = ?, trial_ends_at = datetime('now', ?), subscription_status = 'trialing' WHERE id = ?").run(email, `+${config.trialDays} days`, tenant.id);
     // Website given → detect the shop, connect its catalogue, import policy/FAQ pages; then build the AI chatbot
@@ -170,7 +183,7 @@ export function adminRouter() {
   }));
 
   // ----- super admin: tenant management -----
-  r.get('/tenants', requireSuper, (req, res) => res.json({ tenants: listTenants().map(view) }));
+  r.get('/tenants', requireSuper, (req, res) => { const all = listTenants(); res.json({ tenants: all.filter((t) => req.query.demos === '1' || !isDemo(t)).map(view), demos: all.filter(isDemo).length }); });
   r.post('/tenants', requireSuper, wrap(async (req, res) => {
     if (!req.body?.name) return res.status(400).json({ error: 'name required' });
     const { tenant, adminKey, toolKey } = createTenant({ name: String(req.body.name).slice(0, 80), plan: req.body.plan });
@@ -428,9 +441,17 @@ export function adminRouter() {
   // ----- analytics & exports -----
   r.get('/tenants/:tenantId/analytics', requireTenant, (req, res) => res.json(analytics(req.tenant.id, req.query.days)));
   // "What your assistant did for you" – the monthly money-made report (also emailed on the 1st)
-  r.get('/tenants/:tenantId/value-report', requireTenant, (req, res) => {
+  r.get('/tenants/:tenantId/value-report', requireTenant, wrap(async (req, res) => {
     const rep = valueReport(req.tenant.id, req.query.month);
+    rep.websiteSales = await assistantSales(req.tenant, rep.month);
     res.json({ report: rep, text: reportText(rep, req.tenant.settings.business?.name || req.tenant.name) });
+  }));
+  // Automatic answer check (replays real questions, marks the answers)
+  r.get('/tenants/:tenantId/quality', requireTenant, (req, res) => res.json({ last: lastQuality(req.tenant.id), running: qualityRunning(req.tenant.id) }));
+  r.post('/tenants/:tenantId/quality/run', requireTenant, requireOwner, (req, res) => {
+    if (qualityRunning(req.tenant.id)) return res.status(409).json({ error: 'Already checking – give it a minute' });
+    runQualityCheck(req.tenant.id).catch((e) => console.warn('[quality]', e.message));
+    res.status(202).json({ started: true });
   });
   // Questions the assistant couldn't answer: answer once, and it knows from then on
   r.get('/tenants/:tenantId/unanswered', requireTenant, (req, res) => res.json({ items: listUnanswered(req.tenant.id, { status: req.query.status === 'answered' ? 'answered' : 'open' }) }));
@@ -448,6 +469,19 @@ export function adminRouter() {
       res.json({ ok: true, doc });
     } catch (e) { kbErr(res, e); }
   });
+  // One-click website installs
+  r.get('/tenants/:tenantId/install/wordpress-plugin.zip', requireTenant, (req, res) => {
+    res.set('Content-Disposition', 'attachment; filename="ai-chat-assistant.zip"').type('application/zip').send(wordpressPlugin(req.tenant));
+  });
+  r.get('/tenants/:tenantId/install/detect', requireTenant, wrap(async (req, res) => {
+    const key = `platform:${req.tenant.id}`;
+    const cached = getDb().prepare('SELECT value FROM kv WHERE key = ?').get(key)?.value;
+    if (cached && req.query.fresh !== '1') return res.json(JSON.parse(cached));
+    const website = req.tenant.settings.business?.website;
+    const out = { website: website || null, platform: await detectPlatform(website) };
+    if (out.platform) getDb().prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(out));
+    res.json(out);
+  }));
   // Bookings taken in the chat
   r.get('/tenants/:tenantId/bookings', requireTenant, (req, res) => res.json({ bookings: listBookings(req.tenant.id, { past: req.query.past === '1' }) }));
   r.post('/tenants/:tenantId/bookings/:id/status', requireTenant, wrap(async (req, res) => {
