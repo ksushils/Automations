@@ -97,8 +97,21 @@ export async function createDemoTenant(body, { client } = {}) {
   return { tenantId: tenant.id, engine: ai.engine, docs: { added: added.length, skipped }, ai };
 }
 
+/**
+ * Only shops that demo-engine created (createDemoTenant stamps settings.demo.source = 'demo-engine') may be
+ * deleted through the internal API. Anything else – a live shop, an instant demo, an unknown id that happens to
+ * exist – is refused with 409 before a single Dify call or DELETE statement runs.
+ */
+function assertDeletableDemo(tenantId) {
+  const t = getTenant(tenantId);
+  if (!t) throw err(404, 'tenant not found');
+  if (t.settings?.demo?.source !== 'demo-engine') throw err(409, `${tenantId} was not created by demo-engine – refusing to delete it`);
+  return t;
+}
+
 /** Local rows only (used on failure paths and after the Dify clean-up). */
 function deleteDemoTenantLocal(tenantId) {
+  assertDeletableDemo(tenantId); // checked again here: the raw DELETEs below must never touch a real shop
   const d = getDb();
   for (const { id } of d.prepare('SELECT id FROM knowledge_docs WHERE tenant_id = ?').all(tenantId)) removeDocIndex(id);
   for (const table of ['knowledge_docs', 'knowledge_chunks', 'consents', 'flows', 'scheduled', 'campaigns', 'message_status', 'store_events', 'staff']) d.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(tenantId);
@@ -108,13 +121,12 @@ function deleteDemoTenantLocal(tenantId) {
 
 /**
  * Delete a demo shop: its Dify apps and dataset first, then every local row.
- * Refuses tenants that were not created by createDemoTenant, so a wrong id can never remove a real shop.
+ * Refuses (409) tenants that were not created by createDemoTenant, so a wrong id can never remove a real shop;
+ * the check runs first, before any Dify clean-up or local DELETE.
  * Returns { deleted: true, dify: { apps, dataset, errors } }.
  */
 export async function deleteDemoTenant(tenantId, { client } = {}) {
-  const t = getTenant(tenantId);
-  if (!t) throw err(404, 'tenant not found');
-  if (t.settings.demo?.source !== 'demo-engine') throw err(403, 'not a demo tenant');
+  const t = assertDeletableDemo(tenantId);
   const D = t.settings.dify || {};
   const out = { apps: 0, dataset: false, errors: [] };
   const appIds = [...new Set([...Object.values(D.appIds || {}), D.appId].filter(Boolean))];

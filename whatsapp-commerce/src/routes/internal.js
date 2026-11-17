@@ -11,7 +11,7 @@ import { createDemoTenant, deleteDemoTenant, listDemoTenants, demoKnowledgeStatu
  *
  *   POST   /api/internal/demo-tenants      { name, website?, about?, ref?, mode?, difyAllowed?, docs: [{ name, text, url? }] }
  *   GET    /api/internal/demo-tenants
- *   DELETE /api/internal/demo-tenants/:id
+ *   DELETE /api/internal/demo-tenants/:id      only shops demo-engine created (settings.demo.source); others → 409
  *   GET    /api/internal/demo-tenants/:id/status     indexing progress (poll until ready)
  *   POST   /api/internal/demo-tenants/:id/retrieve   { query, topK? } → passages from the shop's knowledge base
  *   POST   /api/internal/demo-tenants/:id/docs      { docs, replace? } add documents / refresh website pages (Q&A kept)

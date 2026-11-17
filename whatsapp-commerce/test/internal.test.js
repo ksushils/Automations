@@ -157,12 +157,39 @@ test('delete keeps the shop when Dify clean-up fails, so it can be retried', asy
 test('delete refuses real (non-demo) shops; list shows only demo shops', async () => {
   const real = makeTenant();
   const r = await call('DELETE', `/demo-tenants/${real.id}`);
-  assert.equal(r.status, 403);
+  assert.equal(r.status, 409);
   assert.ok(tenants.getTenant(real.id));
   await call('POST', '/demo-tenants', { name: 'Listed', ref: 'job-7', docs: pages(1) });
   const list = (await call('GET', '/demo-tenants')).body.tenants;
   assert.ok(list.some((t) => t.ref === 'job-7'));
   assert.ok(!list.some((t) => t.id === real.id));
+});
+
+test('delete on a live shop leaves it completely untouched: tenant, messages, knowledge docs, Dify app and dataset', async () => {
+  const { addTextDoc } = await import('../src/knowledge.js');
+  // A live shop with its own Dify app + dataset, a conversation and a knowledge base – like rc-shopper-vger.
+  const live = makeTenant({ business: { name: 'RC Shopper', website: 'https://rcshopper.com' }, dify: { managed: true, appId: 'liveApp', datasetId: 'liveDs' } });
+  // ...and an instant demo (settings.demo, but not demo-engine's) is not demo-engine's to delete either.
+  const instant = makeTenant({ demo: { expiresAt: new Date(Date.now() + 3600e3).toISOString(), url: 'https://rcshopper.com' } });
+  for (const t of [live, instant]) {
+    addTextDoc(t.id, { name: 'Shipping', text: 'We ship RC cars across the UK, next-day delivery before 2pm.', source: 'url', url: 'https://rcshopper.com/shipping' });
+    getDb().prepare("INSERT INTO messages (tenant_id, wa_id, direction, type, body) VALUES (?, '447700900111', 'in', 'text', 'is the buggy in stock?')").run(t.id);
+  }
+  const count = (table, id) => getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE tenant_id = ?`).get(id).n;
+  const snapshot = (id) => ({ tenant: JSON.stringify(tenants.getTenant(id)), messages: count('messages', id), docs: count('knowledge_docs', id), chunks: count('knowledge_chunks', id) });
+  const before = { live: snapshot(live.id), instant: snapshot(instant.id) };
+  assert.ok(before.live.docs > 0 && before.live.messages > 0 && before.live.chunks > 0);
+
+  for (const t of [live, instant]) {
+    const r = await call('DELETE', `/demo-tenants/${t.id}`);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /not created by demo-engine/);
+  }
+  assert.deepEqual({ live: snapshot(live.id), instant: snapshot(instant.id) }, before);
+  assert.equal(S.calls, 0, 'no Dify call at all – the live app and dataset were not deleted');
+  assert.deepEqual([S.deletedApps, S.deletedDatasets], [[], []]);
+  assert.equal(searchKnowledge(live.id, 'do you ship next-day delivery')[0]?.doc, 'Shipping', 'search index still answers');
+  assert.equal((await call('DELETE', '/demo-tenants/no-such-shop')).status, 404);
 });
 
 test('internal calls are audited', async () => {
