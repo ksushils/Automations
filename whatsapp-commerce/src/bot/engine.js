@@ -1,4 +1,7 @@
 import { getStore } from '../stores/index.js';
+import { LEAD_STATES, leadAction, leadText, leadOffer, leadSettings, topicSummary } from '../leads.js';
+import { reorderOffer, reorder, claimHandoff, forgetMemory, rememberFacts } from '../continuity.js';
+import { siteCartFor, siteCartMessage } from '../siteCart.js';
 import { isAiPaused } from '../coexistence.js';
 import { difyChat } from '../dify/client.js';
 import { createSessionToken } from '../session.js';
@@ -15,10 +18,10 @@ import { alert } from '../ops.js';
 import { emailShop } from '../email.js';
 import { searchKnowledge, topicOf, topicDoc } from '../knowledge.js';
 import { recordConsent, defaultWording } from '../consent.js';
-import { directConfigured, directTurn, suggestChoices } from '../ai/direct.js';
+import { directConfigured, directTurn, suggestChoices, summarizeTopic, extractMemory } from '../ai/direct.js';
 import { isUnsure, recordUnanswered } from '../insights.js';
 import { voiceConfigured, transcribe } from '../ai/voice.js';
-import { bookingsEnabled, bookingAction, bookingText } from '../bookings.js';
+import { bookingsEnabled, bookingAction, bookingText, bookingFromText } from '../bookings.js';
 import { ownerCommand } from '../briefing.js';
 import { visionConfigured, describeForSearch } from '../ai/vision.js';
 import { difyAllowed } from '../ai/gate.js';
@@ -97,7 +100,14 @@ async function runMenuOption(ctx, i) {
   const v = String(o.value || '').trim();
   switch (o.action) {
     case 'answer': return ctx.reply({ type: 'text', text: v });
-    case 'link': return ctx.reply({ type: 'cta', text: o.description || o.label, buttonText: String(o.buttonText || 'Open').slice(0, 20), url: v });
+    case 'link': {
+      // answer in the chat first (from the shop's own pages), then the page, then "how can we help?"
+      const label = String(o.label).replace(/^[^\p{L}\p{N}]+/u, '').trim();
+      const summary = await topicSummary(ctx, o, { ai: (l, u) => summarizeTopic(ctx, l, u) }).catch(() => null);
+      ctx.reply({ type: 'cta', text: summary || o.description || o.label, buttonText: String(o.buttonText || (summary ? 'Know more' : 'Open')).slice(0, 20), url: v });
+      if (leadSettings(ctx.S).enabled && o.leadOffer !== false) return ctx.reply(leadOffer(ctx, label, `Would you like our team to help with ${label.toLowerCase()}?`));
+      return;
+    }
     case 'ask': return v ? handleText(ctx, v) : handleAction(ctx, 'ask');
     default: return handleAction(ctx, o.action); // book, status, browse, human, cart
   }
@@ -214,7 +224,9 @@ async function showProduct(ctx, productId) {
   ctx.reply({
     type: 'buttons',
     text: p.image ? 'Would you like to add this to your cart?' : caption,
-    buttons: [{ id: `v:${p.id}|${variants[0].id}`, title: '➕ Add to cart' }, { id: 'browse', title: '🛍️ Browse' }, { id: 'cart', title: '🛒 View cart' }],
+    buttons: siteCartFor(ctx)
+      ? [{ id: `v:${p.id}|${variants[0].id}`, title: '➕ Add to basket' }, ...(p.url ? [] : [{ id: 'browse', title: '🛍️ Browse' }])]
+      : [{ id: `v:${p.id}|${variants[0].id}`, title: '➕ Add to cart' }, { id: 'browse', title: '🛍️ Browse' }, { id: 'cart', title: '🛒 View cart' }],
   });
 }
 
@@ -240,6 +252,15 @@ function addPending(ctx, qty) {
     if (qty + inCart > Number(pending.stock)) return ctx.reply({ type: 'text', text: `Sorry, we only have ${Math.max(0, Number(pending.stock) - inCart)} more of ${pending.title} in stock. Please pick a smaller quantity.` });
   }
   const { stock: _stock, ...item } = pending;
+  // on the shop's own Shopify / WooCommerce site: straight into the site's real basket
+  const site = siteCartFor(ctx);
+  const msg = site && siteCartMessage(ctx, site, item, qty);
+  if (msg) {
+    delete ctx.conv.data.pending;
+    ctx.conv.state = 'idle';
+    ctx.conv.data.siteCartAdds = (ctx.conv.data.siteCartAdds || 0) + 1;
+    return ctx.reply(msg);
+  }
   addToCart(ctx.conv.cart, { ...item, quantity: qty });
   delete ctx.conv.data.pending;
   ctx.conv.data.reminded = false;
@@ -440,7 +461,11 @@ export function extractChoices(answer) {
   const choices = [...new Set(m[1].split('|').map((c) => c.replace(/\s+/g, ' ').trim()).filter((c) => c && c.length <= 40))].slice(0, 3);
   return { text: String(answer).slice(0, m.index).trim(), choices };
 }
-const choiceButtons = (text, choices) => ({ type: 'buttons', text, buttons: choices.map((c) => ({ id: `say:${c.slice(0, 200)}`, title: c.slice(0, 20) })) });
+const choiceButtons = (text, choices, topic = 'general') => ({ type: 'buttons', text, buttons: choices.map((c) => ({
+  id: /call\s*(me)?\s*back|callback|phone me|ring me/i.test(c) ? `lead:call:${topic}` : /e-?mail me|brochure|send (me )?(the )?details/i.test(c) ? `lead:email:${topic}` : `say:${c.slice(0, 200)}`,
+  title: c.slice(0, 20),
+})) });
+const leadTopic = (ctx, text) => String(ctx.conv.data.lastTopic || text || 'general').replace(/[\r\n]+/g, ' ').slice(0, 60);
 
 /** Where a website visitor is right now (sent by the chat widget), for the AI. */
 export function pageNote(conv) {
@@ -497,7 +522,7 @@ async function askAi(ctx, text) {
   }
   const { text: said, choices } = extractChoices(answer);
   if (products.length) ctx.reply(productList(ctx, products, said || 'Here are some products you might like:'));
-  else if (choices.length) ctx.reply(choiceButtons(said || 'Which is closest?', choices));
+  else if (choices.length) ctx.reply(choiceButtons(said || 'Which is closest?', choices, leadTopic(ctx, text)));
   else ctx.reply({ type: 'text', text: said || "Sorry, I didn't catch that. Type *menu* to see options." });
 }
 
@@ -531,6 +556,8 @@ async function handleAction(ctx, id) {
   switch (cmd) {
     case 'menu': return ctx.reply(mainMenu(ctx));
     case 'wm': return runMenuOption(ctx, Number(arg));
+    case 'lead': return leadAction(ctx, arg);
+    case 'reorder': return reorder(ctx, arg, { checkout: startCheckout });
     case 'say': return arg.trim() ? handleText(ctx, arg.slice(0, 200)) : ctx.reply(mainMenu(ctx)); // a choice the AI offered
     case 'open': { // website chat opened from the pop-up greeting: the greeting, then the menu as quick replies
       const m = mainMenu(ctx, openerFor(ctx.S, ctx.conv.data.page?.url));
@@ -539,8 +566,8 @@ async function handleAction(ctx, id) {
     case 'more': return ctx.reply(moreMenu());
     case 'browse': if (bookingsOnly(ctx)) return bookingsEnabled(ctx.S) ? bookingAction(ctx, 'bstart') : bookInfo(ctx); return showCategories(ctx);
     case 'book': return bookingsEnabled(ctx.S) ? bookingAction(ctx, 'bstart') : bookInfo(ctx);
-    case 'bstart': case 'bsvc': case 'bday': case 'btime': case 'bconfirm': case 'bcxl':
-      if (!bookingsEnabled(ctx.S) && cmd !== 'bcxl') return bookInfo(ctx);
+    case 'bstart': case 'bsvc': case 'bday': case 'btime': case 'bconfirm': case 'bcxl': case 'bdays': case 'bslot': case 'bmine': case 'bcal': case 'bresch':
+      if (!bookingsEnabled(ctx.S) && !['bcxl', 'bmine', 'bcal'].includes(cmd)) return bookInfo(ctx);
       return bookingAction(ctx, cmd, arg);
     case 'ask': return ctx.reply({ type: 'text', text: 'Sure, type your question and I\'ll answer from our information. 🙂' });
     case 'cat': return showCategory(ctx, arg);
@@ -627,10 +654,27 @@ async function handleText(ctx, raw) {
   const text = String(raw || '').trim();
   const t = norm(text);
   if (!t) return ctx.reply(mainMenu(ctx));
+  // "Hi! I'd like to continue my chat (ref ABC123)" – the website chat moving to WhatsApp
+  const continued = claimHandoff(ctx, text);
+  if (continued) { ctx.conv.data.greeted = true; ctx.conv.state = 'idle'; return ctx.reply(mainMenu(ctx, continued)); }
+  if (/^(forget me|forget (what you know|everything)( about me)?|delete my memory)[.!]?$/.test(t)) {
+    forgetMemory(ctx.tenant.id, ctx.conv.waId);
+    return ctx.reply({ type: 'text', text: "Done – I've forgotten what I'd remembered about you (likes, sizes and so on). To have all your data deleted, type *human* and our team will do it." });
+  }
 
   // State-driven input first
+  if (LEAD_STATES.has(ctx.conv.state)) {
+    if (GREETING.test(t) || COMMANDS.has(t)) ctx.conv.state = 'idle'; // they moved on
+    else { const r = await leadText(ctx, text); if (r !== false) return r; } // false: a question instead – answer it normally
+  }
   if (ctx.conv.state === 'booking_name' && !GREETING.test(t) && !COMMANDS.has(t)) return bookingText(ctx, text);
   if (bookingsEnabled(ctx.S) && /^(book|booking|book now|make a booking|i want to book|i'?d like to book|reserve|book a (slot|table|session|appointment))[.!]?$/.test(t)) return bookingAction(ctx, 'bstart');
+  if (/^(my|see my|change my|check my|cancel my|reschedule( my)?) (booking|bookings|appointment|reservation)s?\b|^my bookings?$/.test(t)) return bookingAction(ctx, 'bmine');
+  // a day/time typed while choosing ("Friday afternoon"), or "book … next Tuesday at 2"
+  if (bookingsEnabled(ctx.S) && ((ctx.conv.data.booking && !ctx.conv.data.booking.time && 'service' in ctx.conv.data.booking) || /\b(book|booking|appointment|reserve|slot)\b/.test(t))) {
+    const r = bookingFromText(ctx, text);
+    if (r !== false) return r;
+  }
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
@@ -672,7 +716,10 @@ async function handleText(ctx, raw) {
     ctx.conv.data.greeted = true;
     ctx.conv.state = 'idle';
     const welcome = (ctx.S.business.welcomeMessage || 'Welcome!').replace('{{name}}', ctx.customer.name ? ` ${ctx.customer.name.split(' ')[0]}` : '');
-    return ctx.reply(mainMenu(ctx, first ? welcome : undefined));
+    ctx.reply(mainMenu(ctx, first ? welcome : undefined));
+    const again = reorderOffer(ctx); // returning customer: one tap to repeat the last order
+    if (again) ctx.reply(again);
+    return;
   }
   if (['cart', 'basket', 'my cart', 'view cart', 'bag'].includes(t)) return handleAction(ctx, 'cart');
   if (['checkout', 'check out', 'pay', 'order now', 'place order'].includes(t)) return handleAction(ctx, 'checkout');
@@ -731,6 +778,7 @@ export async function handleInbound(tenant, event, send) {
   const replies = [];
   const ctx = buildCtx(tenant, conv, customer, send, replies);
   ctx.event = event;
+  if (event.utm && !conv.data.utm) conv.data.utm = event.utm; // first touch
   if (event.page?.url) conv.data.page = { url: String(event.page.url).slice(0, 300), title: String(event.page.title || '').slice(0, 150), at: new Date().toISOString() };
 
   // Click-to-WhatsApp ad attribution (first touch wins)
@@ -946,13 +994,17 @@ async function askDirect(ctx, text) {
   // The tappable list should be the products the AI talked about: those it named (matched against what it was shown,
   // or looked up by the bolded names it wrote), else — only if it pointed to the list — the search results.
   const { text: plain, choices: offered } = extractChoices(out);
+  if (ctx.S.ai?.memory !== false && !/^qa:/.test(ctx.conv.waId)) {
+    ctx.conv.data.memTurns = (ctx.conv.data.memTurns || 0) + 1;
+    if (ctx.conv.data.memTurns % 4 === 2) extractMemory(ctx.tenant, ctx.conv.waId).then((f) => f?.length && rememberFacts(ctx.tenant.id, ctx.conv.waId, f)).catch(() => {});
+  }
   const named = await namedProducts(ctx, plain, products);
   const shown = named.length ? named : /view products/i.test(plain) || S_agent(ctx) ? products : [];
   const say = shown.length ? plain : plain.replace(/\n*\s*Tap \*?View products\*? below to order\s*👇?[.!\s]*$/i, '').trim();
   // the model forgot the tap options on a question: ask for them (not when products are shown or a person has taken over)
   const choices = offered.length || shown.length || ctx.conv.humanHandover || ctx.S.ai?.suggestChoices === false ? offered : await suggestChoices(ctx, say);
   if (shown.length && !ctx.conv.humanHandover) { ctx.conv.data.lastList = shown.slice(0, 10).map((p) => p.id); ctx.reply(productList(ctx, shown, say || 'Here are some products you might like:')); }
-  else if (choices.length) ctx.reply(choiceButtons(say || 'Which is closest?', choices));
+  else if (choices.length) ctx.reply(choiceButtons(say || 'Which is closest?', choices, leadTopic(ctx, text)));
   else ctx.reply({ type: 'text', text: say || "Sorry, I didn't catch that. Type *menu* to see options." });
 }
 

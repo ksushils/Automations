@@ -7,6 +7,7 @@ import { handleInbound, menuOptions, openerFor, PAGE_OPENERS, DEFAULT_OPENER } f
 import { enqueue } from '../whatsapp/webhook.js';
 import { rateLimit } from './web.js';
 import { isDemo, DEMO_MESSAGE_CAP } from '../instantDemo.js';
+import { createHandoff } from '../continuity.js';
 
 /*
  * Website AI chat: the same bot (AI, knowledge base, catalogue, cart, flows, human hand-over) on the shop's own site.
@@ -24,6 +25,14 @@ function cors(req, res, next) {
 }
 
 const visitorId = (sessionId) => `web:${sessionId}`;
+
+/** Campaign tags from the page the visitor landed on (utm_*, gclid, fbclid) – kept for lead attribution. */
+export function cleanUtm(u) {
+  if (!u || typeof u !== 'object') return null;
+  const out = {};
+  for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'fbclid']) if (u[k]) out[k] = String(u[k]).replace(/[^\w .:/@+-]/g, '').slice(0, 80);
+  return Object.keys(out).length ? out : null;
+}
 
 /** The page the visitor is on (from the widget): same-site URL without query string, and the page title. */
 export function cleanPage(p) {
@@ -67,6 +76,7 @@ export function webchatRouter() {
     if (!t?.active || t.settings.webchat?.enabled === false) return res.status(404).json({ error: 'chat unavailable' });
     const { sessionId, text, actionId } = req.body || {};
     const page = cleanPage(req.body?.page);
+    const utm = cleanUtm(req.body?.utm);
     if (!SESSION.test(String(sessionId || ''))) return res.status(400).json({ error: 'invalid session' });
     if (!text && !actionId) return res.status(400).json({ error: 'empty message' });
     if (isDemo(t)) {
@@ -77,8 +87,8 @@ export function webchatRouter() {
     if (!withinLimit(t, 'inbound')) return res.json({ replies: [{ type: 'text', text: `Thanks for your message! The ${t.settings.business.name} team will get back to you soon.` }] });
     const waId = visitorId(sessionId);
     const ev = actionId
-      ? { waId, kind: 'action', id: String(actionId).slice(0, 200), text: '', page }
-      : { waId, kind: 'text', text: String(text).slice(0, 2000), profileName: null, page };
+      ? { waId, kind: 'action', id: String(actionId).slice(0, 200), text: '', page, utm }
+      : { waId, kind: 'text', text: String(text).slice(0, 2000), profileName: null, page, utm };
     logMessage(t.id, waId, 'in', { type: ev.kind, text: ev.kind === 'text' ? ev.text : `[${ev.id}]`, channel: 'web' });
     bumpUsage(t.id, 'inbound');
     const sink = [];
@@ -87,6 +97,33 @@ export function webchatRouter() {
     await enqueue(`${t.id}:${waId}`, () => handleInbound(t, ev, (to, m) => (to === waId ? toVisitor(to, m) : real(to, m))));
     const lastId = getDb().prepare('SELECT MAX(id) AS id FROM messages WHERE tenant_id = ? AND wa_id = ?').get(t.id, waId).id || 0;
     res.json({ replies: sink, lastId });
+  });
+
+  // The widget added (or failed to add) an item to the shop's own basket: note it in the chat for the inbox and reports
+  r.post('/chat/:tenantId/event', limiter, (req, res) => {
+    const t = getTenant(req.params.tenantId);
+    const sessionId = String(req.body?.sessionId || '');
+    if (!t?.active) return res.sendStatus(404);
+    if (!SESSION.test(sessionId)) return res.status(400).json({ error: 'invalid session' });
+    const ev = req.body || {};
+    if (ev.type !== 'site_cart') return res.status(400).json({ error: 'unknown event' });
+    const ok = ev.ok === true;
+    const title = String(ev.title || 'item').slice(0, 120), qty = Math.max(1, Math.min(99, Number(ev.quantity) || 1));
+    logMessage(t.id, visitorId(sessionId), 'in', { type: 'event', text: `[site basket: ${ok ? 'added' : 'could not add'} ${qty} × ${title}${ok && ev.itemCount ? ` – ${Number(ev.itemCount)} item(s) in basket` : ''}]`, channel: 'web', siteCart: { ok, title, qty, error: ok ? undefined : String(ev.error || '').slice(0, 200) } });
+    if (ok) bumpUsage(t.id, 'site_cart_adds');
+    res.json({ ok: true });
+  });
+
+  // "Continue on WhatsApp": a one-use code that carries this chat (basket, page, what was said) across
+  r.post('/chat/:tenantId/handoff', limiter, (req, res) => {
+    const t = getTenant(req.params.tenantId);
+    const num = String(t?.settings?.business?.whatsappNumber || '').replace(/\D/g, '');
+    const sessionId = String(req.body?.sessionId || '');
+    if (!t?.active || !num) return res.status(404).json({ error: 'WhatsApp is not connected for this shop' });
+    if (!SESSION.test(sessionId)) return res.status(400).json({ error: 'invalid session' });
+    const code = createHandoff(t.id, visitorId(sessionId));
+    const text = `Hi! I'd like to continue my chat from your website (ref ${code})`;
+    res.json({ code, url: `https://wa.me/${num}?text=${encodeURIComponent(text)}` });
   });
 
   // New messages for the visitor (staff replies from the inbox, reminders)
@@ -144,24 +181,67 @@ var css='.wc{position:fixed;bottom:20px;'+C.position+':20px;z-index:2147483000;f
 '.wc-q.u{align-self:flex-end;background:'+C.color+';color:#fff}.wc-q.a{align-self:flex-start;background:#fff;box-shadow:0 1px 1px rgba(0,0,0,.06)}.wc-q img{max-width:100%;border-radius:8px;display:block;margin-bottom:4px}'+
 '.wc-c{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.wc-c button,.wc-c a{border:1px solid #d6ddd9;background:#fff;color:'+C.color+';border-radius:9px;padding:5px 9px;cursor:pointer;font:inherit;font-size:13px;text-decoration:none}'+
 '.wc-f{display:flex;gap:6px;padding:8px;border-top:1px solid #e3e8e5;background:#fff}.wc-f input{flex:1;border:1px solid #d6ddd9;border-radius:10px;padding:9px;font:inherit}.wc-f button{border:0;background:'+C.color+';color:#fff;border-radius:10px;padding:0 14px;cursor:pointer;font:inherit}'+
+'.wc-cal{margin-top:8px}.wc-cal b{font-size:13px}.wc-g{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:4px;text-align:center;font-size:12px}.wc-g i{font-style:normal;color:#889}.wc-g button{border:1px solid '+C.color+';background:#fff;color:'+C.color+';border-radius:8px;padding:0;min-height:32px;cursor:pointer;font:inherit;font-weight:600}.wc-g button:hover{background:'+C.color+';color:#fff}.wc-g .x{color:#c8ced0;line-height:32px}'+
 '.wc-w{font-size:12px;text-align:center;padding:4px;color:#667}.wc-w a{color:inherit}.wc-t{align-self:flex-start;color:#889;font-size:12px}';
 var st=d.createElement('style');st.textContent=css;d.head.appendChild(st);
 var w=d.createElement('div');w.className='wc';
-w.innerHTML='<div class="wc-p" role="dialog" aria-label="Chat"><div class="wc-h"><button class="wc-x" aria-label="Close">×</button><b></b><span></span></div><div class="wc-m" aria-live="polite"></div><form class="wc-f"><input placeholder="Type a message…" aria-label="Message" maxlength="1000"><button>Send</button></form>'+(C.whatsapp?'<div class="wc-w">Prefer WhatsApp? <a target="_blank" rel="noopener" href="https://wa.me/'+C.whatsapp+'">Chat there</a></div>':'')+'</div>'+(C.launcher||C.opener?'<div class="wc-l" role="button" tabindex="0"><button class="wc-lx" aria-label="Hide message">×</button><span></span></div>':'')+'<button class="wc-b" aria-label="Open chat">💬</button>';
+w.innerHTML='<div class="wc-p" role="dialog" aria-label="Chat"><div class="wc-h"><button class="wc-x" aria-label="Close">×</button><b></b><span></span></div><div class="wc-m" aria-live="polite"></div><form class="wc-f"><input placeholder="Type a message…" aria-label="Message" maxlength="1000"><button>Send</button></form>'+(C.whatsapp?'<div class="wc-w">📱 <a class="wc-wa" target="_blank" rel="noopener" href="https://wa.me/'+C.whatsapp+'">Continue on WhatsApp</a> – your chat comes with you</div>':'')+'</div>'+(C.launcher||C.opener?'<div class="wc-l" role="button" tabindex="0"><button class="wc-lx" aria-label="Hide message">×</button><span></span></div>':'')+'<button class="wc-b" aria-label="Open chat">💬</button>';
 w.querySelector('.wc-h b').textContent=C.title;w.querySelector('.wc-h span').textContent=C.subtitle;
 var P=w.querySelector('.wc-p'),M=w.querySelector('.wc-m'),F=w.querySelector('form'),I=F.querySelector('input');
 function mark(k,v,ss){try{(ss?sessionStorage:localStorage).setItem(k,v)}catch(e){}}
 function got(k,ss){try{return (ss?sessionStorage:localStorage).getItem(k)}catch(e){return null}}
 function pg(){return{url:location.origin+location.pathname,title:String(d.title||'').slice(0,150)}}
+var UTM=null;try{var q=new URLSearchParams(location.search),u={};['utm_source','utm_medium','utm_campaign','utm_term','utm_content','gclid','fbclid'].forEach(function(k){if(q.get(k))u[k]=q.get(k).slice(0,80)});if(Object.keys(u).length)sessionStorage.setItem(K+'-utm',JSON.stringify(u));UTM=JSON.parse(sessionStorage.getItem(K+'-utm')||'null')}catch(e){}
 function esc(s){var e=d.createElement('div');e.textContent=s==null?'':String(s);return e.innerHTML}
 function fmt(s){return esc(s).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/(^|\s)_([^_\n]+)_/g,'$1<i>$2</i>').replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>')}
 function add(html,cls){var b=d.createElement('div');b.className='wc-q '+cls;b.innerHTML=html;M.appendChild(b);M.scrollTop=M.scrollHeight;return b}
+function cal(c){var free={};c.days.forEach(function(x){free[x.ymd]=x.free});var keys=Object.keys(free).sort(),h='',p2=function(n){return (n<10?'0':'')+n};
+  var f=new Date(keys[0]+'T12:00:00Z'),l=new Date(keys[keys.length-1]+'T12:00:00Z'),cur=new Date(Date.UTC(f.getUTCFullYear(),f.getUTCMonth(),1,12));
+  while(cur<=l){var y=cur.getUTCFullYear(),mo=cur.getUTCMonth(),pad=(cur.getUTCDay()+6)%7,n=new Date(Date.UTC(y,mo+1,0,12)).getUTCDate();
+    h+='<div class="wc-cal"><b>'+esc(cur.toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}))+'</b><div class="wc-g" role="grid">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(function(x){return '<i>'+x+'</i>'}).join('');
+    for(var i=0;i<pad;i++)h+='<span></span>';
+    for(var dd=1;dd<=n;dd++){var k=y+'-'+p2(mo+1)+'-'+p2(dd),lab=new Date(k+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
+      h+=free[k]?'<button data-a="'+esc(c.idPrefix+k)+'" data-l="'+esc(lab)+'" aria-label="'+esc(lab+', '+free[k]+' free')+'">'+dd+'</button>':'<span class="x" aria-hidden="true">'+dd+'</span>'}
+    h+='</div></div>';cur=new Date(Date.UTC(y,mo+1,1,12))}
+  return h}
+function siteAdd(m){
+  var b=add(esc(m.text),'a'),it=m.items[0];
+  var done=function(ok,count,err){
+    b.innerHTML=ok?'✅ Added '+esc(m.quantity+' × '+m.title)+' to your basket'+(count?' ('+count+' item'+(count>1?'s':'')+' in it)':'')+'.'+(err?'<br><small>'+esc(err)+'</small>':'')+'<div class="wc-c"><a href="'+esc(m.cartUrl)+'">🛒 View basket</a><a href="'+esc(m.checkoutUrl)+'">💳 Checkout</a></div>'
+      :'Sorry, I couldn\'t add it to the basket automatically. <div class="wc-c"><a href="'+esc(m.cartUrl)+'">🛒 Open the basket</a></div>';
+    fetch(C.api+'/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid,type:'site_cart',ok:ok,title:m.title,quantity:m.quantity,itemCount:count||0,error:err||''})}).catch(function(){});
+  };
+  var secs=function(S){if(!S)return;try{Object.keys(S).forEach(function(k){var el=d.getElementById(k)||d.getElementById('shopify-section-'+k);if(!el||!S[k])return;var tmp=d.createElement('div');tmp.innerHTML=S[k];var inner=tmp.querySelector('#'+k)||tmp.firstElementChild;if(inner&&k==='cart-icon-bubble')el.innerHTML=inner.innerHTML})}catch(e){}};
+  // Shopify's standard cart actions (2026 themes) refresh the drawer and count themselves
+  try{if(m.platform==='shopify'&&window.Shopify&&Shopify.actions&&typeof Shopify.actions.updateCart==='function'){m.std=1}}catch(e){}
+  var refresh=function(){try{if(m.std&&Shopify.actions.getCart)Shopify.actions.getCart()}catch(e){}['cart:refresh','cart:updated','cart:change'].forEach(function(n){try{d.dispatchEvent(new CustomEvent(n,{bubbles:true}))}catch(e){}});
+    try{if(window.jQuery){window.jQuery(d.body).trigger('wc_fragment_refresh')}}catch(e){}};
+  if(m.platform==='shopify'){
+    fetch('/cart/add.js',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({items:[{id:Number(it.id),quantity:it.quantity,properties:{_via_chat:'yes'}}],sections:'cart-icon-bubble,cart-drawer'})})
+    .then(function(r){return r.json().then(function(j){if(!r.ok){m.note=j.description||j.message||'';if(r.status!==422)throw new Error(m.note||('HTTP '+r.status))}else secs(j.sections);return j})})
+    .then(function(){return fetch('/cart/update.js',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({attributes:{'Chat assistant':'yes'}})}).catch(function(){})})
+    .then(function(){return fetch('/cart.js',{credentials:'same-origin'}).then(function(r){return r.json()})})
+    .then(function(c){var n=c&&c.item_count,line=(c&&c.items||[]).filter(function(x){return String(x.variant_id)===String(it.id)})[0];
+      // Shopify says 422 when there isn't enough stock but may still add what it has: trust the basket
+      if(!line){throw new Error(m.note||'not in basket')}
+      if(line.quantity<m.quantity){m.quantity=line.quantity}
+      d.querySelectorAll('[data-cart-count],.cart-count-bubble span[aria-hidden],.cart-count,.cart_count').forEach(function(el){if(n!=null)el.textContent=n});refresh();done(true,n,m.note)})
+    .catch(function(e){done(false,0,String(e&&e.message||e))});
+  }else{
+    var fd=new FormData();fd.append('product_id',it.id);fd.append('quantity',it.quantity);
+    fetch('/?wc-ajax=add_to_cart',{method:'POST',credentials:'same-origin',body:fd}).then(function(r){return r.json()})
+    .then(function(j){if(!j||j.error)throw new Error('not added');try{if(window.jQuery)window.jQuery(d.body).trigger('added_to_cart',[j.fragments,j.cart_hash])}catch(e){}refresh();done(true,0)})
+    .catch(function(e){done(false,0,String(e&&e.message||e))});
+  }
+}
 function render(m){
   if(!m)return;var h='',acts=[];
   if(m.type==='image')h=(m.url?'<img alt="" src="'+esc(m.url)+'">':'')+fmt(m.caption||'');
   else if(m.type==='buttons'){h=(m.header?'<b>'+esc(m.header)+'</b>\n':'')+fmt(m.text);acts=m.buttons.map(function(b){return '<button data-a="'+esc(b.id)+'" data-l="'+esc(b.title)+'">'+esc(b.title)+'</button>'})}
+  else if(m.type==='list'&&m.calendar&&m.calendar.days&&m.calendar.days.length){h=fmt(m.text)+cal(m.calendar)}
   else if(m.type==='list'){h=fmt(m.text);acts=[].concat.apply([],m.sections.map(function(s){return s.rows.map(function(r){return '<button data-a="'+esc(r.id)+'" data-l="'+esc(r.title)+'" title="'+esc(r.description||'')+'">'+esc(r.title)+'</button>'})}))}
   else if(m.type==='cta'){h=fmt(m.text);acts=['<a href="'+esc(m.url)+'" target="_blank" rel="noopener">'+esc(m.buttonText||'Open')+' ↗</a>']}
+  else if(m.type==='site_cart'){siteAdd(m);return}
   else if(m.type==='template'||m.type==='flow')h=fmt(m.text||'');
   else h=fmt(m.text||'');
   if(!h&&!acts.length)return;
@@ -171,11 +251,12 @@ function send(body,label){
   if(label)add(esc(label),'u');
   var typing=add('…','a wc-t');busy++;
   if(body.text||(body.actionId&&body.actionId!=='open'))mark(K+'-chatted','1',1);
-  fetch(C.api+'/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({sessionId:sid,page:pg()},body))})
+  fetch(C.api+'/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({sessionId:sid,page:pg(),utm:UTM||undefined},body))})
   .then(function(r){return r.json()}).then(function(r){busy--;typing.remove();(r.replies||[]).forEach(render);if(r.lastId)last=Math.max(last,r.lastId)})
   .catch(function(){busy--;typing.remove();add('Sorry – connection problem, please try again.','a')});
 }
 function poll(){if(busy)return;fetch(C.api+'/poll?sessionId='+sid+'&after='+last).then(function(r){return r.json()}).then(function(r){if(last&&r.messages)r.messages.forEach(render);last=Math.max(last,r.lastId||0)}).catch(function(){})}
+var WA=w.querySelector('.wc-wa');if(WA)WA.onclick=function(e){e.preventDefault();var win=window.open('','_blank');fetch(C.api+'/handoff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid})}).then(function(r){return r.json()}).then(function(r){var u=r.url||WA.href;if(win)win.location=u;else location.href=u}).catch(function(){if(win)win.location=WA.href})};
 M.addEventListener('click',function(e){var b=e.target.closest('button[data-a]');if(b)send({actionId:b.dataset.a},b.dataset.l)});
 F.onsubmit=function(e){e.preventDefault();var v=I.value.trim();if(!v)return;I.value='';send({text:v},v)};
 var O=C.opener;

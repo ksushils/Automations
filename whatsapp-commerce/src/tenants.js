@@ -189,7 +189,7 @@ export function deleteTenant(id, { force = false } = {}) {
   if (t && !force && !t.settings?.demo) throw Object.assign(new Error(`${id} is a live shop, not a demo – it can only be deleted from the super admin dashboard`), { status: 409 });
   const d = getDb();
   d.prepare('DELETE FROM knowledge_fts WHERE tenant_id = ?').run(id);
-  for (const table of ['messages', 'orders', 'conversations', 'customers', 'usage', 'knowledge_chunks', 'knowledge_docs', 'bookings', 'unanswered', 'consents', 'store_events', 'flows', 'scheduled', 'campaigns', 'message_status', 'staff', 'link_clicks', 'quality_runs']) d.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(id);
+  for (const table of ['messages', 'orders', 'conversations', 'customers', 'usage', 'knowledge_chunks', 'knowledge_docs', 'bookings', 'unanswered', 'consents', 'store_events', 'flows', 'scheduled', 'campaigns', 'message_status', 'staff', 'link_clicks', 'chat_leads', 'quality_runs']) d.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(id);
   d.prepare('DELETE FROM tenants WHERE id = ?').run(id);
 }
 
@@ -207,7 +207,7 @@ export function authenticateToolKey(tenantId, key) {
 const period = () => new Date().toISOString().slice(0, 7);
 
 export function bumpUsage(tenantId, field, n = 1) {
-  if (!['inbound', 'outbound', 'ai_calls', 'orders', 'ai_tokens', 'ai_cost_micro'].includes(field)) return;
+  if (!['inbound', 'outbound', 'ai_calls', 'orders', 'ai_tokens', 'ai_cost_micro', 'site_cart_adds'].includes(field)) return;
   getDb()
     .prepare(`INSERT INTO usage (tenant_id, period, ${field}) VALUES (?, ?, ?) ON CONFLICT(tenant_id, period) DO UPDATE SET ${field} = ${field} + excluded.${field}`)
     .run(tenantId, period(), n);
