@@ -4,6 +4,8 @@ import { config } from './config.js';
 
 /** Plans you sell. Limits are per calendar month. null = unlimited. */
 export const PLANS = {
+  // Free: do-it-yourself website chat (the AI sets it up from the website). No WhatsApp, no card, no trial end.
+  free: { label: 'Free', priceGbp: 0, monthlyConversationsIn: 100, aiCalls: 100, aiBudgetUsd: 1, knowledgeDocs: 15, broadcasts: false, whatsapp: false, badge: true, storeTypes: ['manual', 'shopify_public', 'shopify', 'woocommerce', 'custom', 'none'] },
   starter: { label: 'Starter', priceGbp: 29, monthlyConversationsIn: 1000, aiCalls: 300, aiBudgetUsd: 5, knowledgeDocs: 20, broadcasts: false, storeTypes: ['manual', 'shopify_public', 'shopify', 'woocommerce', 'custom', 'none'] },
   growth: { label: 'Growth', priceGbp: 79, monthlyConversationsIn: 5000, aiCalls: 3000, aiBudgetUsd: 20, knowledgeDocs: 100, broadcasts: true, storeTypes: ['manual', 'shopify_public', 'shopify', 'woocommerce', 'custom', 'none'] },
   pro: { label: 'Managed', priceGbp: 249, monthlyConversationsIn: null, aiCalls: 20000, aiBudgetUsd: 80, knowledgeDocs: 500, broadcasts: true, storeTypes: ['manual', 'shopify_public', 'shopify', 'woocommerce', 'custom', 'none'] },
@@ -83,7 +85,9 @@ export function defaultSettings(name) {
     },
     notifications: {
       staffWaIds: [], // staff phone numbers (international, digits only) that get new-order alerts
-      webhookUrl: '', // optional: POST every new order as JSON (Zapier/n8n/Make)
+      webhookUrl: '', // optional: POST every new lead, booking and order as JSON (Zapier/n8n/Make)
+      webhookSecret: '', // optional: signs each webhook (X-Signature: sha256=HMAC of the body)
+      sheetsUrl: '', // optional: a Google Sheets Apps Script web app URL – each lead/booking/order becomes a row
       abandonedCartMinutes: 120, // 0 disables reminders
       // Win-back: approved template sent to opted-in customers who haven't ordered for N days
       winBack: { enabled: false, template: '', language: 'en_GB', afterDays: 30 },

@@ -37,6 +37,7 @@ import { currentKeyId } from '../crypto.js';
 import { directConfigured } from '../ai/direct.js';
 import { difyAllowed } from '../ai/gate.js';
 import { listChatLeads, setLeadStatus } from '../leads.js';
+import { sendHook, SHEETS_SCRIPT } from '../hooks.js';
 import { googleConfigured, calendarConnected, authUrl, disconnectCalendar, redirectUri } from '../gcal.js';
 import { resumeAi } from '../coexistence.js';
 import { estimateCampaign, monthEstimate } from '../metaPricing.js';
@@ -127,16 +128,20 @@ export function adminRouter() {
     const plan = PLANS[req.body?.plan] ? req.body.plan : 'starter';
     // Came from "your assistant in 60 seconds": keep that shop (everything it learnt) instead of starting empty
     const claimed = req.body?.demo ? claimDemo(String(req.body.demo), { name, email }) : null;
+    const free = plan === 'free';
+    const markFree = (id) => getDb().prepare("UPDATE tenants SET trial_ends_at = NULL, subscription_status = 'free' WHERE id = ?").run(id);
     if (claimed) {
       updateTenantMeta(claimed.tenant.id, { plan });
+      if (free) markFree(claimed.tenant.id);
       const website = claimed.tenant.settings.business?.website;
       if (website) onboardFromWebsite(claimed.tenant.id, website).catch((e) => console.warn('[signup onboarding]', e.message)); // the rest of the site
       let checkoutUrl = null;
-      if (billingConfigured() && config.stripePrices[plan]) checkoutUrl = await createSubscriptionCheckout(getTenant(claimed.tenant.id), plan).catch(() => null);
-      return res.status(201).json({ tenantId: claimed.tenant.id, adminKey: claimed.adminKey, checkoutUrl, trialDays: config.trialDays, fromDemo: true });
+      if (!free && billingConfigured() && config.stripePrices[plan]) checkoutUrl = await createSubscriptionCheckout(getTenant(claimed.tenant.id), plan).catch(() => null);
+      return res.status(201).json({ tenantId: claimed.tenant.id, adminKey: claimed.adminKey, checkoutUrl, trialDays: free ? 0 : config.trialDays, plan, fromDemo: true });
     }
     const { tenant, adminKey } = createTenant({ name, plan });
     getDb().prepare("UPDATE tenants SET owner_email = ?, trial_ends_at = datetime('now', ?), subscription_status = 'trialing' WHERE id = ?").run(email, `+${config.trialDays} days`, tenant.id);
+    if (free) markFree(tenant.id);
     // Website given → detect the shop, connect its catalogue, import policy/FAQ pages; then build the AI chatbot
     const website = String(req.body?.website || '').trim();
     (async () => {
@@ -144,8 +149,8 @@ export function adminRouter() {
       if (consoleConfigured() && config.difyLicensed) await provisionDifyBot(tenant.id).catch((e) => console.warn('[signup ai]', e.message));
     })();
     let checkoutUrl = null;
-    if (billingConfigured() && config.stripePrices[plan]) checkoutUrl = await createSubscriptionCheckout(getTenant(tenant.id), plan).catch((e) => { console.warn('[signup billing]', e.message); return null; });
-    res.status(201).json({ tenantId: tenant.id, adminKey, checkoutUrl, trialDays: config.trialDays });
+    if (!free && billingConfigured() && config.stripePrices[plan]) checkoutUrl = await createSubscriptionCheckout(getTenant(tenant.id), plan).catch((e) => { console.warn('[signup billing]', e.message); return null; });
+    res.status(201).json({ tenantId: tenant.id, adminKey, checkoutUrl, trialDays: free ? 0 : config.trialDays, plan });
   }));
 
   // Who am I? Super admin gets tenant list, tenant admin gets their tenant.
@@ -650,6 +655,18 @@ export function adminRouter() {
     res.json({ ...out, tenant: (await import('../tenants.js')).getTenant(req.tenant.id) });
   }));
   r.get('/tenants/:tenantId/leads', requireTenant, (req, res) => res.json({ leads: listChatLeads(req.tenant.id) }));
+  r.get('/tenants/:tenantId/export/leads.csv', requireTenant, (req, res) => {
+    const cell = (v) => { const s = String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&"); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const cols = [['created_at', 'Date'], ['kind', 'Wants'], ['topic', 'Topic'], ['name', 'Name'], ['email', 'Email'], ['phone', 'Phone'], ['call_time', 'Best time'], ['message', 'Message'], ['summary', 'Chat summary'], ['page', 'Page'], ['channel', 'Channel'], ['marketing_opt_in', 'Offers by email'], ['status', 'Status']];
+    const rows = listChatLeads(req.tenant.id, { limit: 10000 }).map((l) => cols.map(([k]) => cell(k === 'marketing_opt_in' ? (l[k] ? 'Yes' : 'No') : k === 'kind' ? (l[k] === 'call' ? 'Call back' : 'Details') : l[k])).join(','));
+    res.type('text/csv').set('Content-Disposition', `attachment; filename="leads-${new Date().toISOString().slice(0, 10)}.csv"`).send('\ufeff' + [cols.map((c) => c[1]).join(','), ...rows].join('\r\n'));
+  });
+  r.get('/tenants/:tenantId/hooks/sheets-script', requireTenant, (req, res) => res.json({ script: SHEETS_SCRIPT }));
+  r.post('/tenants/:tenantId/hooks/test', requireTenant, requireOwner, async (req, res) => {
+    const results = await sendHook(req.tenant, 'test', { message: `Test from ${req.tenant.settings.business.name} – it works!` });
+    if (!results.length) return res.status(400).json({ error: 'Add a webhook address or a Google Sheets address first, and save.' });
+    res.json({ results });
+  });
   r.patch('/tenants/:tenantId/leads/:id', requireTenant, (req, res) => { setLeadStatus(req.tenant.id, req.params.id, String(req.body?.status || '')); res.json({ ok: true }); });
   r.post('/tenants/:tenantId/conversations/:waId/resume', requireTenant, (req, res) => {
     const c = resumeAi(req.tenant.id, req.params.waId);
