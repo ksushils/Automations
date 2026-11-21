@@ -43,6 +43,9 @@ import { ratingSummary, ratingAsk, ratingsOn } from '../ratings.js';
 import { isTyping, typingDraft, liveVisitors, sayHello } from './webchat.js';
 import { teamStatus } from '../hours.js';
 import { suggestReply, translateText } from '../ai/assist.js';
+import { listArticles, getArticle, saveArticle, deleteArticle, draftArticles } from '../help.js';
+import { searchGuides, askGuides } from '../platformHelp.js';
+import { listTickets, getTicket, ticketEvents, createTicket, updateTicket, ticketStats } from '../tickets.js';
 import { googleConfigured, calendarConnected, authUrl, disconnectCalendar, redirectUri } from '../gcal.js';
 import { resumeAi } from '../coexistence.js';
 import { estimateCampaign, monthEstimate } from '../metaPricing.js';
@@ -627,7 +630,7 @@ export function adminRouter() {
   r.get('/tenants/:tenantId/conversations', requireTenant, (req, res) => {
     const rows = getDb()
       .prepare(
-        `SELECT c.wa_id, c.state, c.human_handover, c.ai_paused_until, c.cart, c.updated_at, c.assigned_to, cu.name,
+        `SELECT c.wa_id, c.state, c.human_handover, c.ai_paused_until, c.cart, c.updated_at, c.assigned_to, cu.name, json_extract(c.state_data, '$.unhappyAt') AS unhappy_at,
            (SELECT body FROM messages m WHERE m.tenant_id = c.tenant_id AND m.wa_id = c.wa_id ORDER BY id DESC LIMIT 1) AS last_body,
            (SELECT created_at FROM messages m WHERE m.tenant_id = c.tenant_id AND m.wa_id = c.wa_id AND direction = 'in' ORDER BY id DESC LIMIT 1) AS last_inbound_at
          FROM conversations c LEFT JOIN customers cu ON cu.tenant_id = c.tenant_id AND cu.wa_id = c.wa_id
@@ -676,6 +679,9 @@ export function adminRouter() {
     res.type('text/csv').set('Content-Disposition', `attachment; filename="leads-${new Date().toISOString().slice(0, 10)}.csv"`).send('\ufeff' + [cols.map((c) => c[1]).join(','), ...rows].join('\r\n'));
   });
   r.get('/trades', (req, res) => res.json({ trades: tradeList() }));
+  // our own help for the dashboard's "❓ Help" panel
+  r.get('/platform-help', (req, res) => res.json({ guides: searchGuides(String(req.query.q || ''), 6).map((g) => ({ title: g.title, url: `/guides/${g.slug}` })) }));
+  r.post('/platform-help/ask', wrap(async (req, res) => res.json(await askGuides(req.body?.question))));
   r.post('/tenants/:tenantId/trade', requireTenant, requireOwner, (req, res) => {
     const out = applyTrade(req.tenant.id, String(req.body?.trade || ''), { force: req.body?.force === true });
     if (!out) return res.status(400).json({ error: 'Unknown business type' });
@@ -703,6 +709,18 @@ export function adminRouter() {
     res.json({ ok: true, humanHandover: c.humanHandover, ratingAsked: asked });
   }));
   r.get('/tenants/:tenantId/conversations/:waId/typing', requireTenant, (req, res) => res.json({ typing: isTyping(req.tenant.id, req.params.waId), draft: typingDraft(req.tenant.id, req.params.waId) }));
+  // ----- Help centre -----
+  r.get('/tenants/:tenantId/help', requireTenant, (req, res) => res.json({ articles: listArticles(req.tenant.id), url: `${config.publicUrl}/help/${encodeURIComponent(req.tenant.id)}`, enabled: req.tenant.settings.help?.enabled !== false }));
+  r.get('/tenants/:tenantId/help/:id', requireTenant, (req, res) => { const a = getArticle(req.tenant.id, req.params.id); return a ? res.json({ article: a }) : res.status(404).json({ error: 'not found' }); });
+  r.post('/tenants/:tenantId/help', requireTenant, requireOwner, (req, res) => { try { res.json({ article: saveArticle(req.tenant.id, req.body || {}) }); } catch (e) { res.status(e.status || 400).json({ error: e.message }); } });
+  r.put('/tenants/:tenantId/help/:id', requireTenant, requireOwner, (req, res) => { try { res.json({ article: saveArticle(req.tenant.id, { ...(req.body || {}), id: req.params.id }) }); } catch (e) { res.status(e.status || 400).json({ error: e.message }); } });
+  r.delete('/tenants/:tenantId/help/:id', requireTenant, requireOwner, (req, res) => res.json({ ok: deleteArticle(req.tenant.id, req.params.id) }));
+  r.post('/tenants/:tenantId/help-draft', requireTenant, requireOwner, wrap(async (req, res) => res.json({ articles: await draftArticles(req.tenant, { max: Math.min(10, Number(req.body?.max) || 6) }) })));
+  // ----- Tickets -----
+  r.get('/tenants/:tenantId/tickets', requireTenant, (req, res) => res.json({ tickets: listTickets(req.tenant.id, { status: String(req.query.status || 'active'), q: String(req.query.q || '').slice(0, 80) }), stats: ticketStats(req.tenant.id), enabled: req.tenant.settings.tickets?.enabled === true }));
+  r.get('/tenants/:tenantId/tickets/:number', requireTenant, (req, res) => { const t = getTicket(req.tenant.id, req.params.number); return t ? res.json({ ticket: t, events: ticketEvents(t.id) }) : res.status(404).json({ error: 'not found' }); });
+  r.post('/tenants/:tenantId/tickets', requireTenant, (req, res) => { try { const b = req.body || {}; res.status(201).json({ ticket: createTicket(req.tenant, { name: b.name, email: b.email, phone: b.phone, subject: b.subject, description: b.description, priority: b.priority, channel: 'dashboard' }) }); } catch (e) { res.status(e.status || 400).json({ error: e.message }); } });
+  r.patch('/tenants/:tenantId/tickets/:number', requireTenant, wrap(async (req, res) => { const b = req.body || {}; res.json(await updateTicket(req.tenant, req.params.number, { status: b.status, priority: b.priority, assignedTo: b.assignedTo, reply: b.reply, note: b.note, by: req.staff?.name || (req.isSuper ? 'Support' : 'Owner') })); }));
   r.get('/tenants/:tenantId/visitors', requireTenant, (req, res) => res.json({ enabled: req.tenant.settings.webchat?.liveVisitors === true, visitors: liveVisitors(req.tenant.id), team: teamStatus(req.tenant.settings) }));
   r.post('/tenants/:tenantId/visitors/:sessionId/hello', requireTenant, (req, res) => {
     const text = String(req.body?.text || '').trim();
@@ -710,6 +728,25 @@ export function adminRouter() {
     if (!sayHello(req.tenant.id, req.params.sessionId, text)) return res.status(404).json({ error: 'That visitor has left the site' });
     res.json({ ok: true });
   });
+  // "Teach the bot": a team answer becomes knowledge (and optionally a help-centre draft)
+  r.post('/tenants/:tenantId/teach', requireTenant, requireOwner, (req, res) => {
+    const q = String(req.body?.question || '').trim().slice(0, 500), a = String(req.body?.answer || '').trim().slice(0, 4000);
+    if (q.length < 3 || a.length < 2) return res.status(400).json({ error: 'Add the question and the answer' });
+    try {
+      const doc = addTextDoc(req.tenant.id, { name: `Q&A: ${q.slice(0, 80)}`, text: `Question: ${q}\nAnswer: ${a}` });
+      getDb().prepare("UPDATE unanswered SET status = 'answered' WHERE tenant_id = ? AND status = 'open' AND lower(question) = lower(?)").run(req.tenant.id, q);
+      kbChanged(req.tenant.id);
+      let article = null;
+      if (req.body?.article) article = saveArticle(req.tenant.id, { title: q.replace(/^\w/, (c) => c.toUpperCase()).slice(0, 150), category: 'General', body: a, status: 'draft', source: 'team' });
+      res.json({ ok: true, doc, article });
+    } catch (e) { kbErr(res, e); }
+  });
+  r.post('/tenants/:tenantId/conversations/:waId/summary', requireTenant, wrap(async (req, res) => {
+    const { summarizeChat } = await import('../ai/direct.js');
+    const s = await summarizeChat(req.tenant, req.params.waId).catch(() => null);
+    if (!s) return res.status(400).json({ error: 'Not enough chat to summarise yet (or the AI is not set up)' });
+    res.json({ summary: s });
+  }));
   r.post('/tenants/:tenantId/conversations/:waId/suggest', requireTenant, wrap(async (req, res) => res.json(await suggestReply(req.tenant, req.params.waId))));
   r.post('/tenants/:tenantId/translate', requireTenant, wrap(async (req, res) => res.json(await translateText(req.tenant, String(req.body?.text || ''), String(req.body?.to || 'English')))));
   r.get('/tenants/:tenantId/ratings', requireTenant, (req, res) => res.json(ratingSummary(req.tenant.id, Math.min(365, Number(req.query.days) || 30))));
