@@ -4,7 +4,7 @@ import { getDb, redactSettings, json } from '../db.js';
 import { safeEqual, sha256 } from '../crypto.js';
 import { onboardingStatus, connectShopStripe } from '../onboarding.js';
 import { refreshWebsite, refreshRunning, lastRefresh } from '../refresh.js';
-import { sendEmail, alertEmails, emailConfigured } from '../email.js';
+import { sendEmail, alertEmails, emailConfigured, emailLog, retryEmail } from '../email.js';
 import { siteAssistantKnowledge } from '../site.js';
 import { setupStatus, savePlatformSetup, testAi, autoSetupStripe } from '../platformSetup.js';
 import {
@@ -57,6 +57,14 @@ import { resumeAi } from '../coexistence.js';
 import { estimateCampaign, monthEstimate } from '../metaPricing.js';
 import { recordConsent, consentHistory, HAS_CONSENT_SQL } from '../consent.js';
 import { createTopupCheckout } from '../platform.js';
+import { billingHistory } from '../platform.js';
+import { checkConnection, connectionStatus, connectionBanner } from '../waHealth.js';
+import { entitlements, staffSeatsLeft } from '../entitlements.js';
+import { listOpportunities, setOpportunityState } from '../opportunities.js';
+import { listAnswers, answerStats } from '../verified.js';
+import { automationLog } from '../outreach.js';
+import { askCopilot, SUGGESTIONS } from '../copilot.js';
+import { resultsBreakdown } from '../results.js';
 import { billingInfo, createSubscriptionCheckout, createBillingPortal, billingConfigured, completeEmbeddedSignup, activateNumber, embeddedSignupConfigured, billingBanner } from '../platform.js';
 import { rateLimit } from './web.js';
 import { systemStatus, backup, alert } from '../ops.js';
@@ -230,6 +238,8 @@ export function adminRouter() {
   });
   r.post('/tenants/:tenantId/rotate-keys', requireSuper, (req, res) => res.json(rotateKeys(req.params.tenantId)));
   r.get('/system/status', requireSuper, (req, res) => res.json(systemStatus()));
+  r.get('/system/email-log', requireSuper, (req, res) => res.json({ configured: emailConfigured(), emails: emailLog({ status: req.query.status ? String(req.query.status) : undefined, limit: 200 }) }));
+  r.post('/system/email-log/:id/retry', requireSuper, wrap(async (req, res) => { try { res.json(await retryEmail(req.params.id)); } catch (e) { res.status(e.status || 400).json({ error: e.message }); } }));
   r.get('/system/audit', requireSuper, (req, res) => res.json({ audit: listAudit(null, { limit: 500 }) }));
   r.post('/system/rotate-encryption', requireSuper, (req, res) => res.json({ ok: true, keyId: currentKeyId(), ...rotateEncryption() }));
   r.get('/system/dead-letters', requireSuper, (req, res) => res.json({ messages: getDb().prepare("SELECT tenant_id, wa_id, wa_message_id, attempts, created_at, body FROM messages WHERE direction = 'in' AND processed = -1 ORDER BY id DESC LIMIT 200").all().map((m) => ({ ...m, body: json(m.body, {}) })) }));
@@ -238,7 +248,7 @@ export function adminRouter() {
   r.delete('/tenants/:tenantId', requireSuper, (req, res) => { deleteTenant(req.params.tenantId, { force: true }); res.json({ ok: true }); });
 
   // ----- tenant scoped -----
-  r.get('/tenants/:tenantId', requireTenant, (req, res) => res.json({ tenant: view(req.tenant), role: req.role, staffName: req.staff?.name || null, banner: billingBanner(req.tenant.id) }));
+  r.get('/tenants/:tenantId', requireTenant, (req, res) => res.json({ tenant: view(req.tenant), role: req.role, staffName: req.staff?.name || null, banner: billingBanner(req.tenant.id) || connectionBanner(req.tenant.id) }));
 
   // ----- the shop owner's step-by-step guide -----
   r.get('/tenants/:tenantId/onboarding', requireTenant, requireOwner, (req, res) => res.json(onboardingStatus(req.tenant)));
@@ -299,7 +309,42 @@ export function adminRouter() {
   }));
 
   // ----- billing (your SaaS subscription) -----
-  r.get('/tenants/:tenantId/billing', requireTenant, requireOwner, (req, res) => res.json({ billing: billingInfo(req.tenant.id), plans: PLANS }));
+  r.get('/tenants/:tenantId/billing', requireTenant, requireOwner, (req, res) => res.json({ billing: billingInfo(req.tenant.id), plans: PLANS, history: billingHistory(req.tenant.id) }));
+  r.get('/tenants/:tenantId/opportunities', requireTenant, (req, res) => res.json(listOpportunities(req.tenant, { includeClosed: req.query.all === '1' })));
+  r.post('/tenants/:tenantId/opportunities/:key/:action', requireTenant, (req, res) => {
+    try {
+      const out = setOpportunityState(req.tenant.id, req.params.key, req.params.action, { hours: req.body?.hours });
+      audit({ tenantId: req.tenant.id, actor: req.staff?.name || 'owner', role: req.role, action: `opportunity.${req.params.action}`, target: String(req.params.key).slice(0, 100), ip: req.ip });
+      res.json(out);
+    } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+  });
+  r.get('/tenants/:tenantId/copilot', requireTenant, (req, res) => res.json({ suggestions: SUGGESTIONS }));
+  r.post('/tenants/:tenantId/copilot', requireTenant, (req, res) => {
+    const q = String(req.body?.question || '').trim().slice(0, 300);
+    if (!q) return res.status(400).json({ error: 'Ask a question' });
+    const out = askCopilot(req.tenant, q);
+    audit({ tenantId: req.tenant.id, actor: req.staff?.name || 'owner', role: req.role, action: 'copilot.ask', detail: { intent: out.intent }, ip: req.ip });
+    res.json(out);
+  });
+  const CHURN = ['too_expensive', 'not_enough_value', 'missing_feature', 'too_hard_to_set_up', 'ai_answers_not_good_enough', 'switching_tool', 'business_closed_or_paused', 'other'];
+  r.post('/tenants/:tenantId/churn-feedback', requireTenant, requireOwner, (req, res) => {
+    const reason = String(req.body?.reason || '');
+    if (!CHURN.includes(reason)) return res.status(400).json({ error: 'Choose a reason' });
+    getDb().prepare('INSERT INTO churn_feedback (tenant_id, reason, detail, plan) VALUES (?, ?, ?, ?)').run(req.tenant.id, reason, String(req.body?.detail || '').slice(0, 1000) || null, req.tenant.plan);
+    res.json({ ok: true });
+  });
+  r.get('/system/churn', requireSuper, (req, res) => res.json({
+    reasons: getDb().prepare("SELECT reason, COUNT(*) AS n FROM churn_feedback WHERE created_at > datetime('now', '-365 days') GROUP BY reason ORDER BY n DESC").all(),
+    recent: getDb().prepare('SELECT f.reason, f.detail, f.plan, f.created_at, t.name FROM churn_feedback f LEFT JOIN tenants t ON t.id = f.tenant_id ORDER BY f.id DESC LIMIT 50').all(),
+    subscriptions: getDb().prepare("SELECT COALESCE(subscription_status, 'none') AS status, COUNT(*) AS n FROM tenants GROUP BY 1").all(),
+  }));
+  r.get('/tenants/:tenantId/automation-log', requireTenant, (req, res) => res.json({ settings: { maxPerDay: Number(req.tenant.settings.followUps?.maxPerDay) || 2, quietStart: req.tenant.settings.followUps?.quietStart ?? 21, quietEnd: req.tenant.settings.followUps?.quietEnd ?? 8, enabled: req.tenant.settings.followUps?.enabled !== false }, log: automationLog(req.tenant.id, { waId: req.query.waId ? String(req.query.waId) : undefined, limit: req.query.limit }) }));
+  r.get('/tenants/:tenantId/answers', requireTenant, (req, res) => res.json({ stats: answerStats(req.tenant.id), answers: listAnswers(req.tenant.id, { flagged: req.query.flagged === '1', limit: req.query.limit }) }));
+  r.get('/tenants/:tenantId/results', requireTenant, (req, res) => res.json(resultsBreakdown(req.tenant, req.query.month ? String(req.query.month) : undefined)));
+  r.get('/tenants/:tenantId/entitlements', requireTenant, (req, res) => res.json(entitlements(req.tenant)));
+  r.get('/tenants/:tenantId/whatsapp/connection', requireTenant, wrap(async (req, res) => res.json({ connection: req.query.refresh ? await checkConnection(req.tenant) : connectionStatus(req.tenant.id) })));
+  // emails sent for this business (alerts, quotes, tickets, follow-ups): status only, never other businesses' mail
+  r.get('/tenants/:tenantId/email-log', requireTenant, requireOwner, (req, res) => res.json({ configured: emailConfigured(), emails: emailLog({ tenantId: req.tenant.id, limit: 50 }) }));
   r.post('/tenants/:tenantId/billing/checkout', requireTenant, requireOwner, wrap(async (req, res) => {
     try { res.json({ url: await createSubscriptionCheckout(req.tenant, req.body?.plan) }); } catch (e) { res.status(400).json({ error: e.message }); }
   }));
@@ -326,7 +371,10 @@ export function adminRouter() {
 
   // ----- team (staff logins) -----
   r.get('/tenants/:tenantId/staff', requireTenant, requireOwner, (req, res) => res.json({ staff: listStaff(req.tenant.id), roles: ROLES }));
-  r.post('/tenants/:tenantId/staff', requireTenant, requireOwner, (req, res) => {
+  r.post('/tenants/:tenantId/staff', requireTenant, requireOwner, (req, res, next) => {
+    if (!req.isSuper && staffSeatsLeft(req.tenant) <= 0) return res.status(403).json({ error: `Your plan includes ${PLANS[req.tenant.plan]?.staffSeats} team member key(s). Remove one or upgrade to add more.` });
+    next();
+  }, (req, res) => {
     if (!req.body?.name) return res.status(400).json({ error: 'name required' });
     res.status(201).json({ ...createStaff(req.tenant.id, req.body), note: 'Give this key to the team member – it is shown once.' });
   });

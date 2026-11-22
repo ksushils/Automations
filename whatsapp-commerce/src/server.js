@@ -12,8 +12,12 @@ import { startJobs } from './jobs.js';
 import { publicRouter, customDomainMiddleware } from './routes/public.js';
 import { webRouter, rateLimit } from './routes/web.js';
 import { webchatRouter } from './routes/webchat.js';
+<<<<<<< HEAD
 import { internalRouter } from './routes/internal.js';
 import { securityHeaders, installCrashAlerts, alert, backup } from './ops.js';
+=======
+import { securityHeaders, installCrashAlerts, alert, backup, jobHealth, recordCspReport } from './ops.js';
+>>>>>>> origin/main
 import { getDb } from './db.js';
 import { loadPlatformSetup } from './platformSetup.js';
 import { trackingRouter } from './tracking.js';
@@ -31,8 +35,9 @@ export function createApp(opts = {}) {
   app.use(express.json({ limit: '15mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
   app.use(securityHeaders);
+  app.post('/csp-report', rateLimit({ max: 60 }), express.json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '20kb' }), (req, res) => { recordCspReport(req.body); res.sendStatus(204); });
   app.get('/health', (req, res) => {
-    try { getDb().prepare('SELECT 1').get(); res.json({ ok: true }); } catch (e) { res.status(503).json({ ok: false, error: e.message }); }
+    try { getDb().prepare('SELECT 1').get(); const bad = jobHealth().filter((j) => j.state === 'failing' || j.state === 'stale').length; res.json({ ok: true, jobs: bad ? 'degraded' : 'ok' }); } catch (e) { res.status(503).json({ ok: false, error: 'database unavailable' }); }
   });
   app.use(customDomainMiddleware());
   app.use(trackingRouter()); // /go/:code – counted links to the shop's own website
@@ -74,7 +79,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // …and an encrypted copy off the server when BACKUP_S3_* is set (src/offsite.js)
   const doBackup = () => {
     let b = null;
-    try { b = backup(); if (b) console.log('[backup]', b.file); } catch (e) { alert(`Backup failed: ${e.message}`); }
+    try { b = backup(); if (b) console.log('[backup]', b.file); getDb().prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('backup:local', JSON.stringify({ ok: true, file: b?.file, at: new Date().toISOString() })); } catch (e) { alert(`Backup failed: ${e.message}`); try { getDb().prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('backup:local', JSON.stringify({ ok: false, error: e.message, at: new Date().toISOString() })); } catch {} }
     if (b) import('./offsite.js').then(({ uploadBackup }) => uploadBackup(b.file)).then((u) => {
       if (!u) return;
       console.log('[backup] off-server copy', u.key, u.bytes);

@@ -103,6 +103,18 @@ async function api(path, opts = {}) {
   return data;
 }
 const T = (p) => `/tenants/${encodeURIComponent(S.tenantId)}${p}`;
+// WhatsApp photos on a quote: fetched with the dashboard key (never a public link), opened in a new tab
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-qmedia]');
+  if (!b) return;
+  const w = window.open('', '_blank');
+  try {
+    const r = await fetch('/api' + T(`/media/${encodeURIComponent(b.dataset.qmedia)}`), { headers: { Authorization: 'Bearer ' + S.key } });
+    if (!r.ok) throw new Error('Photo not available (WhatsApp keeps media for a limited time)');
+    const url = URL.createObjectURL(await r.blob());
+    if (w) w.location = url; else window.open(url, '_blank');
+  } catch (x) { if (w) w.close(); toast(x.message); }
+});
 
 // ---------- login ----------
 function loginView() {
@@ -133,9 +145,9 @@ async function boot() {
 }
 $('#logout').onclick = () => { store.set('wc_key', null); store.set('wc_tenant', null); store.set('wc_tab', null); S.key = null; S.tenant = null; S.tenantId = null; S.setup = null; loginView(); };
 
-const TABS = [['overview', 'Overview'], ['analytics', 'Analytics'], ['inbox', 'Inbox'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['tickets', 'Tickets'], ['orders', 'Orders'], ['bookings', 'Bookings'], ['contacts', 'Contacts'], ['automations', 'Automations'], ['campaigns', 'Campaigns'], ['templates', 'Templates'], ['grow', 'Grow'], ['knowledge', 'Knowledge base'], ['help', 'Help centre'], ['ai', 'AI assistant'], ['simulator', 'Test bot'], ['catalogue', 'Catalogue'], ['settings', 'Settings'], ['team', 'Team'], ['billing', 'Billing']];
-const STAFF_TABS = new Set(['overview', 'analytics', 'simulator', 'inbox', 'leads', 'quotes', 'tickets', 'orders', 'bookings', 'contacts']);
-const MAIN_TABS = new Set(['overview', 'analytics', 'inbox', 'leads', 'orders', 'simulator', 'ai', 'settings']);
+const TABS = [['overview', 'Overview'], ['opportunities', 'Opportunities'], ['analytics', 'Analytics'], ['inbox', 'Inbox'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['tickets', 'Tickets'], ['orders', 'Orders'], ['bookings', 'Bookings'], ['contacts', 'Contacts'], ['automations', 'Automations'], ['campaigns', 'Campaigns'], ['templates', 'Templates'], ['grow', 'Grow'], ['knowledge', 'Knowledge base'], ['help', 'Help centre'], ['ai', 'AI assistant'], ['simulator', 'Test bot'], ['catalogue', 'Catalogue'], ['settings', 'Settings'], ['team', 'Team'], ['billing', 'Billing']];
+const STAFF_TABS = new Set(['overview', 'opportunities', 'analytics', 'simulator', 'inbox', 'leads', 'quotes', 'tickets', 'orders', 'bookings', 'contacts']);
+const MAIN_TABS = new Set(['overview', 'opportunities', 'analytics', 'inbox', 'leads', 'orders', 'simulator', 'ai', 'settings']);
 // The dashboard as an app: service worker for phone notifications
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {});
 async function enablePush() {
@@ -219,7 +231,7 @@ function render() {
   $('#nav').innerHTML = tabs.map(([k, l]) => `<button data-t="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('') + (hasMore ? `<button id="moretabs">${showAll ? '‹ Fewer' : 'More ›'}</button>` : '');
   $('#nav').querySelectorAll('button[data-t]').forEach((b) => (b.onclick = () => { S.fromGuide = false; S.tab = b.dataset.t; store.set('wc_tab', S.tab); render(); }));
   if ($('#moretabs')) $('#moretabs').onclick = () => { store.set('wc_alltabs', showAll ? null : '1'); if (showAll && !MAIN_TABS.has(S.tab)) S.tab = 'overview'; render(); };
-  ({ setup, tenants, overview, analytics, team, billing, knowledge, ai, automations, contacts, campaigns, templates, grow, simulator, inbox, leads, quotes, tickets, help, orders, bookings, catalogue, settings, broadcast })[S.tab]().catch((e) => toast(e.message));
+  ({ setup, tenants, overview, opportunities, analytics, team, billing, knowledge, ai, automations, contacts, campaigns, templates, grow, simulator, inbox, leads, quotes, tickets, help, orders, bookings, catalogue, settings, broadcast })[S.tab]().catch((e) => toast(e.message));
 }
 
 // ---------- super admin: guided platform setup ----------
@@ -351,13 +363,14 @@ async function setup() {
 // ---------- super admin ----------
 async function tenants() {
   const { tenants } = await api('/tenants');
+  setTimeout(() => systemHealth().catch(() => {}), 0);
   setTimeout(async () => {
     let box = document.getElementById('partnersbox'); if (!box) { box = document.createElement('div'); box.className = 'card'; box.id = 'partnersbox'; $('#app').appendChild(box); }
     const r = await api('/system/referrals').catch(() => null); if (!r) return;
     box.innerHTML = `<h2>🤝 Partners and referrals</h2><p class="mute">Agencies and businesses that send you customers earn ${r.percent}% of each referred plan while it pays (set REFERRAL_PERCENT on the server). You pay them – this keeps the numbers.</p>
       <div class="row"><div><label>Partner name</label><input id="pn" placeholder="Bright Web Design"></div><div><label>Email</label><input id="pe"></div><div><label>Code (optional)</label><input id="pc" placeholder="BRIGHTWEB"></div></div><p><button class="btn ghost" id="padd">Add partner</button></p>
       <div class="tablewrap"><table><tr><th>Who</th><th>Link</th><th>Sign-ups</th><th>Paying</th><th>Owed / month</th></tr>${[...r.partners.map((p) => ({ who: `🤝 ${p.name}`, link: p.link, ...p })), ...r.businesses.map((b) => ({ who: `🏪 ${b.referrer}`, link: '', ...b }))].map((x) => `<tr><td>${esc(x.who)}</td><td style="font-size:12px">${esc(x.link)}</td><td>${x.signups}</td><td>${x.paying}</td><td>£${x.monthlyEarnings}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">None yet</td></tr>'}</table></div>`;
-    document.getElementById('padd').onclick = async () => { try { const p = await api('/system/partners', { method: 'POST', body: { name: $('#pn').value, email: $('#pe').value, code: $('#pc').value } }); toast(`Partner link: ${p.link}`); tenants(); } catch (e) { toast(e.message); } };
+    box.querySelector('#padd').onclick = async () => { try { const p = await api('/system/partners', { method: 'POST', body: { name: $('#pn').value, email: $('#pe').value, code: $('#pc').value } }); toast(`Partner link: ${p.link}`); tenants(); } catch (e) { toast(e.message); } };
   }, 0);
   const { plans } = await api('/plans');
   const st = S.setup;
@@ -388,6 +401,109 @@ async function tenants() {
 }
 
 // ---------- overview ----------
+// ---------- Automatic messages log (Automations tab) ----------
+async function automationLogCard() {
+  const r = await api(T('/automation-log?limit=60'));
+  const box = await waitFor('#autolog'); if (!box) return;
+  const when = (s) => new Date(s).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  const st = { sent: 'Sent', skipped: 'Not sent', failed: 'Failed' };
+  box.className = 'card';
+  box.innerHTML = `<h2>📬 Automatic messages</h2><p class="mute">Every follow-up the system sent by itself, and the ones it held back. ${r.settings.enabled ? `Reminders and follow-ups: at most <b>${r.settings.maxPerDay}</b> per customer in 24 hours, none between ${r.settings.quietStart}:00 and ${r.settings.quietEnd}:00. Appointment reminders and alerts the customer asked for (back in stock) are not held back.` : '<b>Automatic follow-ups are switched off.</b>'} Change this in Settings → Automatic follow-ups.</p>
+    ${r.log.length ? `<div class="tablewrap"><table><tr><th>When</th><th>Customer</th><th>Message</th><th>Result</th></tr>${r.log.map((x) => `<tr><td>${when(x.at)}</td><td>${esc(x.customer || x.waId || '–')}</td><td>${esc(x.label)}${x.channel === 'email' ? ' (email)' : ''}</td><td>${x.status === 'sent' ? 'Sent' : `<span class="pill warn">${esc(st[x.status] || x.status)}</span>`}${x.detail ? `<div class="mute" style="font-size:12px">${esc(x.detail)}</div>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="mute">Nothing sent automatically yet.</p>'}`;
+}
+
+// ---------- Results: verified vs assisted vs estimated vs potential (Analytics tab) ----------
+async function resultsCard() {
+  const r = await api(T('/results'));
+  const sym = r.currencySymbol;
+  const row = (f) => `<tr><td>${esc(f.label)}</td><td>${f.count}</td><td>${f.value == null ? '–' : sym + Number(f.value).toFixed(2)}</td><td class="mute" style="font-size:13px">${esc(f.how)}${f.records.length ? ` <span title="Record ids: ${esc(f.records.slice(0, 50).join(', '))}">(${f.records.length} record${f.records.length === 1 ? '' : 's'})</span>` : ''}</td></tr>`;
+  const group = (title, g, extra = '') => `<h3 style="margin:16px 0 4px">${title}${g.total != null ? ` <span class="mute" style="font-weight:normal">· ${sym}${Number(g.total).toFixed(2)}</span>` : ''}</h3><p class="mute" style="margin:0 0 6px">${esc(g.note)}</p>${g.figures.length ? `<div class="tablewrap"><table><tr><th>What</th><th>How many</th><th>Value</th><th>How it's worked out</th></tr>${g.figures.map(row).join('')}</table></div>` : ''}${extra}`;
+  const box = await waitFor('#resultsbox'); if (!box) return;
+  box.className = 'card';
+  box.innerHTML = `<h2>📈 Results for ${esc(r.month)}</h2><p class="mute">Four separate groups, so nothing estimated is ever counted as money earned. Every number links back to the records it came from.</p>
+    ${group('✅ Verified – completed and recorded', r.verified)}${group('🤝 Assisted – the assistant helped, outcome not proven', r.assisted)}${group('🧮 Estimated', r.estimated)}${group('🎯 Potential – still open', r.potential)}`;
+}
+async function waitFor(sel, ms = 6000) { for (let t = 0; t < ms; t += 100) { const el = document.querySelector(sel); if (el) return el; await new Promise((r) => setTimeout(r, 100)); } return null; }
+
+// ---------- Verified answers: what the AI said and which of your sources backed it (Knowledge tab) ----------
+async function answersCard(flagged = false) {
+  const r = await api(T(`/answers?limit=30${flagged ? '&flagged=1' : ''}`));
+  const FLAG = { no_source: 'No source found', weak_support: 'Sources barely match', unsupported_figures: 'Figure not in your information', stale_source: 'Source not checked for 90+ days', price_blocked: 'Unconfirmed price removed before sending' };
+  const when = (s) => new Date(s).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  const box = await waitFor('#answersbox'); if (!box) return;
+  box.className = 'card';
+  const s = r.stats;
+  box.innerHTML = `<h2>🔎 Verified answers</h2><p class="mute">The assistant's recent answers, the sources from your own information it was given, and automatic checks. Last 30 days: ${s.answers} answers · ${s.unsupportedFigures} with a figure not found in your information · ${s.noSource} with no source · ${s.staleSource} using an old source.</p>
+    <p><a href="#" id="ansflag">${flagged ? 'Show all answers' : 'Show only answers that need checking'}</a></p>
+    ${r.answers.length ? r.answers.map((a) => `<details style="border-top:1px solid var(--line);padding:8px 0"><summary><b>${esc(a.question.slice(0, 120))}</b> <span class="mute" style="font-size:12px">${when(a.at)}</span> ${a.flags.map((f) => `<span class="pill warn">${esc(FLAG[f] || f)}</span>`).join(' ') || '<span class="pill">Backed by your information</span>'}</summary>
+      <p style="white-space:pre-wrap;margin:8px 0">${esc(a.answer)}</p>
+      ${a.unsupported.length ? `<p class="pill warn" style="display:inline-block">Not found in your information: ${esc(a.unsupported.join(', '))}</p>` : ''}
+      ${a.sources.length ? `<div class="tablewrap"><table><tr><th>Source</th><th>Match</th><th>Last checked</th><th>Passage</th></tr>${a.sources.map((x) => `<tr><td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.doc)}</a>` : esc(x.doc)}</td><td>${Math.round(x.support * 100)}%${x.figures.length ? ` · ${esc(x.figures.join(', '))}` : ''}</td><td>${x.lastChecked ? new Date(x.lastChecked).toLocaleDateString('en-GB') : '–'}${x.stale ? ' <span class="pill warn">old</span>' : ''}</td><td class="mute" style="font-size:12px">${esc(x.excerpt)}</td></tr>`).join('')}</table></div>` : '<p class="mute">No source was found for this question.</p>'}
+      <div style="display:flex;gap:6px;margin-top:6px"><input placeholder="Correct answer (teaches the assistant)" data-fixq="${esc(a.question)}" style="flex:1"><button class="btn ghost" data-fixbtn style="width:auto">Save correction</button></div></details>`).join('') : '<p class="mute">No AI answers recorded yet. They appear here as customers chat.</p>'}`;
+  box.querySelector('#ansflag').onclick = (e) => { e.preventDefault(); answersCard(!flagged); };
+  box.querySelectorAll('[data-fixbtn]').forEach((b) => (b.onclick = async () => {
+    const inp = b.previousElementSibling;
+    if (!inp.value.trim()) return toast('Write the correct answer first');
+    try { await api(T('/teach'), { method: 'POST', body: { question: inp.dataset.fixq, answer: inp.value.trim() } }); toast('Saved – the assistant uses this answer from now on'); inp.value = ''; } catch (e) { toast(e.message); }
+  }));
+}
+
+// ---------- Owner copilot: questions answered from the business's own records (read-only) ----------
+async function copilotBox(lastQ, last) {
+  const box = await waitFor('#copilot'); if (!box) return;
+  const { suggestions } = await api(T('/copilot'));
+  box.innerHTML = `<h2>💬 Ask about your business</h2><p class="mute">Answers come straight from your own chats, leads, quotes, bookings and tickets. It only looks – it never sends or changes anything. Team numbers saved in Settings can ask the same questions on WhatsApp.</p>
+    <div style="display:flex;gap:6px"><input id="cpq" placeholder="e.g. Which customers need callbacks?" value="${esc(lastQ || '')}"><button class="btn" id="cpgo" style="width:auto">Ask</button></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${suggestions.map((s) => `<button class="btn ghost" data-cps="${esc(s)}" style="width:auto;font-size:13px;padding:4px 10px">${esc(s)}</button>`).join('')}</div>
+    ${last ? `<div style="margin-top:12px;padding:12px;background:var(--soft,#f5f7f6);border-radius:10px"><p style="margin:0">${esc(last.answer)}</p>${last.items.length ? `<ul style="margin:8px 0 0 18px;padding:0">${last.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}</div>` : ''}`;
+  const ask = async (q) => { if (!q.trim()) return; try { copilotBox(q, await api(T('/copilot'), { method: 'POST', body: { question: q } })); } catch (e) { toast(e.message); } };
+  box.querySelector('#cpgo').onclick = () => ask(box.querySelector('#cpq').value);
+  box.querySelector('#cpq').onkeydown = (e) => { if (e.key === 'Enter') ask(e.target.value); };
+  box.querySelectorAll('[data-cps]').forEach((b) => (b.onclick = () => ask(b.dataset.cps)));
+}
+
+// ---------- Opportunities: what needs the business today, from its own records ----------
+async function opportunities(showAll = false) {
+  const r = await api(T(`/opportunities${showAll ? '?all=1' : ''}`));
+  const age = (m) => (m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} day${m >= 2880 ? 's' : ''} ago`);
+  const pill = { high: '<span class="pill warn">Urgent</span>', medium: '<span class="pill">Today</span>', low: '<span class="pill" style="opacity:.7">When you can</span>' };
+  const btn = (o, a) => {
+    const c = o.customer || {}, s = o.source || {};
+    const map = {
+      view: c.waId && `<button class="btn ghost" data-oview="${esc(c.waId)}" style="width:auto">View chat</button>`,
+      call: c.phone && `<a class="btn ghost" href="tel:${esc(c.phone)}" style="width:auto">Call ${esc(c.phone)}</a>`,
+      mark_contacted: s.id && `<button class="btn ghost" data-olead="${s.id}" style="width:auto">Mark as contacted</button>`,
+      open_quote: `<button class="btn ghost" data-otab="quotes" style="width:auto">Open quote Q-${esc(s.number)}</button>`,
+      confirm_booking: s.id && `<button class="btn" data-obook="${s.id}" style="width:auto">Confirm booking</button>`,
+      open_bookings: '<button class="btn ghost" data-otab="bookings" style="width:auto">Open bookings</button>',
+      open_unanswered: '<button class="btn" data-otab="knowledge" style="width:auto">Add the answers</button>',
+      open_ticket: '<button class="btn ghost" data-otab="tickets" style="width:auto">Open tickets</button>',
+      open_order: '<button class="btn ghost" data-otab="orders" style="width:auto">Open orders</button>',
+    };
+    return map[a] || '';
+  };
+  setTimeout(() => copilotBox().catch(() => {}), 0);
+  $('#app').innerHTML = `<div class="card" id="copilot"></div><div class="card"><h2>🎯 Opportunities</h2><p class="mute">Customers and jobs that need you, found in your own chats, leads, quotes, bookings and tickets. ${esc(r.note)}</p>
+    <p>${r.counts.total ? `<b>${r.counts.total}</b> to look at${r.counts.high ? ` · <b>${r.counts.high}</b> urgent` : ''}` : '✅ Nothing waiting right now.'} <a href="#" id="oall" style="margin-left:8px">${showAll ? 'Hide resolved and snoozed' : 'Show resolved and snoozed'}</a></p></div>
+    ${r.items.map((o) => `<div class="card" style="border-left:4px solid ${o.priority === 'high' ? 'var(--warn,#c0392b)' : 'var(--line,#dfe5e1)'}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div>${pill[o.priority]} <b>${esc(o.title)}</b></div><span class="mute" style="font-size:13px">${age(o.ageMinutes)}${o.status !== 'open' ? ` · ${esc(o.status)}` : ''}</span></div>
+      <p style="margin:8px 0 4px">${esc(o.reason)}</p>
+      ${o.evidence ? `<p class="mute" style="margin:4px 0;font-style:italic">“${esc(o.evidence)}”</p>` : ''}
+      <p class="mute" style="margin:4px 0;font-size:13px">${o.customer?.name ? `👤 ${esc(o.customer.name)} ` : ''}${o.customer?.phone ? `· ${esc(o.customer.phone)} ` : ''}${o.customer?.email ? `· ${esc(o.customer.email)} ` : ''}${o.valueText ? `· 💷 ${esc(o.valueText)} <span title="${esc(o.valueBasis)}">(${esc(o.valueBasis)})</span>` : ''}</p>
+      <p style="margin:6px 0"><b>Next:</b> ${esc(o.next)}</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${o.actions.map((a) => btn(o, a)).join('')}
+        ${o.status === 'open' ? `<button class="btn ghost" data-ores="${esc(o.key)}" style="width:auto">Done</button><button class="btn ghost" data-osnz="${esc(o.key)}" style="width:auto">Snooze 1 day</button>` : `<button class="btn ghost" data-oreo="${esc(o.key)}" style="width:auto">Reopen</button>`}</div></div>`).join('')}`;
+  const act = async (key, action, body) => { try { await api(T(`/opportunities/${encodeURIComponent(key)}/${action}`), { method: 'POST', body: body || {} }); opportunities(showAll); } catch (e) { toast(e.message); } };
+  $('#oall').onclick = (e) => { e.preventDefault(); opportunities(!showAll); };
+  $('#app').querySelectorAll('[data-ores]').forEach((b) => (b.onclick = () => act(b.dataset.ores, 'resolve')));
+  $('#app').querySelectorAll('[data-osnz]').forEach((b) => (b.onclick = () => act(b.dataset.osnz, 'snooze', { hours: 24 })));
+  $('#app').querySelectorAll('[data-oreo]').forEach((b) => (b.onclick = () => act(b.dataset.oreo, 'reopen')));
+  $('#app').querySelectorAll('[data-otab]').forEach((b) => (b.onclick = () => { S.tab = b.dataset.otab; store.set('wc_tab', S.tab); render(); }));
+  $('#app').querySelectorAll('[data-oview]').forEach((b) => (b.onclick = () => { S.tab = 'inbox'; store.set('wc_tab', 'inbox'); render(); setTimeout(() => inbox(b.dataset.oview).catch(() => {}), 50); }));
+  $('#app').querySelectorAll('[data-olead]').forEach((b) => (b.onclick = async () => { try { await api(T(`/leads/${b.dataset.olead}`), { method: 'PATCH', body: { status: 'contacted' } }); toast('Marked as contacted'); opportunities(showAll); } catch (e) { toast(e.message); } }));
+  $('#app').querySelectorAll('[data-obook]').forEach((b) => (b.onclick = async () => { try { await api(T(`/bookings/${b.dataset.obook}/status`), { method: 'POST', body: { status: 'confirmed' } }); toast('Booking confirmed (WhatsApp customers get a message automatically)'); opportunities(showAll); } catch (e) { toast(e.message); } }));
+}
+
 async function overview() {
   const t = (S.tenant = (await api(T(''))).tenant);
   const lim = t.planLimits || {};
@@ -671,6 +787,7 @@ async function quotes(sel) {
   $('#qdetail').innerHTML = `<h2>Q-${q.number} <span class="mute" style="font-size:14px">${pill[q.status]}</span></h2>
     <p class="mute">${esc([q.name, q.email, q.phone].filter(Boolean).join(' · ') || 'No contact details')} · valid until ${esc(q.valid_until || '')}${q.status !== 'draft' ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Customer's page ↗</a>` : ''}</p>
     <p><b>They asked for:</b> ${esc(q.request || '')}</p>
+    ${(q.photos || []).length ? `<div><b>📷 Photos from the chat</b> <span class="mute" style="font-size:12px">(the description is the AI's guess – check the photo yourself)</span><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">${q.photos.map((p) => p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(p.hint || '')}"><img src="${esc(p.url)}" alt="${esc(p.hint || 'Customer photo')}" style="width:110px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line)"></a>` : `<button class="btn ghost" data-qmedia="${esc(p.mediaId)}" style="width:auto">Open WhatsApp photo</button>`).join('')}</div>${q.photos.some((p) => p.hint) ? `<p class="mute" style="font-size:13px">${q.photos.filter((p) => p.hint).map((p) => esc(p.hint)).join(' · ')}</p>` : ''}</div>` : ''}
     <label>Lines (one per line: item | quantity | price each – leave the price empty for "to confirm")</label>
     <textarea id="qlines" style="min-height:140px">${esc(q.items.map((i) => `${i.item} | ${i.qty} | ${i.price ?? ''}`).join('\n'))}</textarea>
     <label>Notes for the customer</label><input id="qnotes" value="${esc(q.notes || '')}">
@@ -926,6 +1043,9 @@ const FIELDS = [
   ['Promo codes & delivery zones', [['ordering.promoCodes', 'Promo codes (JSON) – [{"code":"WELCOME10","type":"percent|fixed|free_delivery","value":10,"minSpend":0,"expires":"2026-12-31","maxUses":0,"oncePerCustomer":true}]', 'json'], ['ordering.deliveryZones', 'Delivery zones (JSON, empty = deliver anywhere) – [{"name":"Central London","postcodes":["SW1","W1","EC"],"fee":3.5,"minOrder":15,"freeOver":50}]', 'json']]],
   ['Delivery / collection time slots', [['ordering.slots.enabled', 'Ask customers to pick a time slot', 'bool'], ['ordering.slots.times', 'Time windows (comma, e.g. 10:00-12:00,14:00-16:00)', 'csv'], ['ordering.slots.days', 'Days ahead to offer', 'number'], ['ordering.slots.leadHours', 'Minimum notice (hours)', 'number'], ['ordering.slots.closedDays', 'Closed days (comma, 0 = Sunday … 6 = Saturday)', 'csvnum']]],
   ['Card payments (Stripe – built-in catalogue & custom stores)', [['payments.stripe.secretKey', 'Stripe secret key (sk_live_… / rk_live_…)', 'secret'], ['payments.stripe.webhookSecret', 'Stripe webhook signing secret (whsec_…)', 'secret']]],
+  ['Automatic follow-ups', [['followUps.enabled', 'Send automatic follow-ups (cart, payment, quote, review reminders)', 'bool'], ['followUps.maxPerDay', 'Most automatic messages to one customer in 24 hours (default 2)', 'number'], ['followUps.quietStart', 'Quiet hours start (hour, default 21)', 'number'], ['followUps.quietEnd', 'Quiet hours end (hour, default 8)', 'number']]],
+  ['Service area', [['business.serviceAreas', 'Areas covered (comma: postcode areas like SW, SE1, CR0-CR4, or towns). Leave empty to skip the check', 'csv']]],
+  ['Results', [['results.averageJobValue', 'Average job or order value (optional – only used for estimates, always labelled as estimates)', 'number']]],
   ['Notifications', [['notifications.alertEmails', 'Email order alerts to (comma; empty = your sign-up email)', 'csv'], ['notifications.staffWaIds', 'Staff WhatsApp numbers for alerts (comma)', 'csv'], ['notifications.webhookUrl', 'Webhook URL for new leads, bookings and orders (n8n / Zapier / Make)'], ['notifications.abandonedCartMinutes', 'Abandoned cart reminder after minutes (0 = off)', 'number'], ['notifications.winBack.enabled', 'Win-back offers to lapsed customers', 'bool'], ['notifications.winBack.template', 'Win-back template name (approved in Meta)'], ['notifications.winBack.afterDays', 'Send after days without an order', 'number'], ['notifications.defaultCountryCode', 'Default country code for local numbers (44 = UK)']]],
   ['Bookings in the chat', [['bookings.enabled', 'Take bookings in the chat (customers pick a day and time)', 'bool'], ['bookings.services', 'Services (JSON) – [{"name":"Test day","minutes":60,"price":120,"deposit":30}] (deposit needs Stripe)', 'json'], ['bookings.times', 'Start times (comma, e.g. 09:00,11:00,14:00)', 'csv'], ['bookings.days', 'Days ahead to offer (default 14)', 'number'], ['bookings.closedDays', 'Closed days (comma, 0 = Sunday … 6 = Saturday)', 'csvnum'], ['bookings.leadHours', 'Minimum notice (hours)', 'number'], ['bookings.perSlot', 'Bookings per time slot (default 1)', 'number'], ['bookings.autoConfirm', 'Confirm automatically (otherwise you confirm on the Bookings tab)', 'bool'], ['bookings.reminderHours', 'Reminder hours before (0 = off, default 24)', 'number'], ['bookings.reminderTemplate', 'Reminder template for customers outside the 24h window (vars: name, when, shop)'], ['bookings.rebookDays', '"Book again" message days after a visit (0 = off)', 'number'], ['bookings.rebookTemplate', '"Book again" template (approved marketing template, var: name)', ['bookings.secondReminderHours', 'Second reminder this many hours before (e.g. 2; empty = none)', 'number']]]],
   ['Google review requests', [['notifications.reviewRequest.enabled', 'Ask for a review after an order is delivered / completed', 'bool'], ['notifications.reviewRequest.url', 'Your Google review link (Google Business Profile → Ask for reviews)'], ['notifications.reviewRequest.afterHours', 'Hours after delivery', 'number'], ['notifications.reviewRequest.text', 'Message ({{name}} = first name, {{shop}} = shop name)', 'textarea'], ['notifications.reviewRequest.template', 'Template for customers outside the 24h window (vars: name, shop) – optional']]],
@@ -982,7 +1102,8 @@ async function downloadCsv(kind) {
 // ---------- automations ----------
 async function automations() {
   const { flows } = await api(T('/flows'));
-  $('#app').innerHTML = `<div class="card"><h2>Automations <span class="mute" style="font-weight:400">– keyword auto-replies & chatbot flows</span></h2>
+  automationLogCard().catch(() => {});
+  $('#app').innerHTML = `<div id="autolog"></div><div class="card"><h2>Automations <span class="mute" style="font-weight:400">– keyword auto-replies & chatbot flows</span></h2>
     <p class="mute">Flows start when a customer sends a keyword (e.g. “hi”, “price list”), on their very first message, or when they arrive from a Click-to-WhatsApp ad. Anything not matched goes to the shop bot / AI.</p>
     <p><button class="btn" id="newflow">+ New flow</button> ${FLOW_PRESETS.map((p, i) => `<button class="btn ghost" data-preset="${i}">Use template: ${esc(p.name)}</button>`).join(' ')}</p></div>
     <div class="card"><div class="tablewrap"><table><tr><th>Name</th><th>Triggers</th><th>Blocks</th><th>Runs</th><th>Status</th><th></th></tr>
@@ -1341,6 +1462,7 @@ async function shopGuide(t) {
 
 // ---------- knowledge base ----------
 async function knowledge() {
+  answersCard().catch(() => {});
   const k = await api(T('/knowledge'));
   const owner = S.role === 'owner';
   const badge = { pending: '⏳ waiting', indexing: '🔄 learning', ready: '✅ ready', error: '⚠️ error', to_delete: '🗑️ removing' };
@@ -1358,7 +1480,7 @@ async function knowledge() {
     ${L?.changedPages?.length ? `<details><summary class="mute">What changed</summary><ul class="mute">${L.changedPages.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
     ${owner ? `<p><button class="btn ghost" id="krefresh" ${rf.running ? 'disabled' : ''}>Re-read my website now</button>
       <label style="display:inline-flex;gap:6px;align-items:center;margin-left:10px;color:var(--ink)"><input type="checkbox" id="kauto" style="width:auto" ${rf.auto ? 'checked' : ''}> Re-read automatically every week</label></p>` : ''}</div>`;
-  $('#app').innerHTML = `<div class="card"><h2>📚 Knowledge base</h2>
+  $('#app').innerHTML = `<div id="answersbox"></div><div class="card"><h2>📚 Knowledge base</h2>
       <p class="mute">Everything your AI chatbot should know: delivery & returns policies, FAQs, size guides, product manuals, opening hours… It is searched automatically for every customer question.</p>
       <p>${k.docs.length} / ${k.limit} documents · ${k.provider === 'direct' ? '✅ Searched in-app by your AI chatbot (direct mode)' : k.aiConnected ? (k.attached ? '✅ Connected to your AI chatbot' : '🔄 Will connect to your AI chatbot after the next sync') : '<span class="pill warn">AI not connected on the server – documents are saved and the built-in search answers simple questions</span>'}
       ${owner && k.aiConnected ? ' <button class="btn ghost" id="ksync">Sync now</button>' : ''}</p></div>
@@ -1494,7 +1616,7 @@ async function embeddedSignupButton(s) {
 
 // ---------- billing ----------
 async function billing() {
-  const { billing: b, plans } = await api(T('/billing'));
+  const { billing: b, plans, history = [] } = await api(T('/billing'));
   const rf = S.role === 'owner' ? await api(T('/referrals')).catch(() => null) : null;
   setTimeout(() => { const c = document.getElementById('refcopy'); if (c) c.onclick = () => navigator.clipboard.writeText($('#reflink').value).then(() => toast('Link copied'), () => $('#reflink').select()); }, 0);
   const status = b.subscription_status || 'none';
@@ -1513,6 +1635,59 @@ async function billing() {
   $('#app').querySelectorAll('[data-topup]').forEach((x) => (x.onclick = async () => { try { location.href = (await api(T('/billing/topup'), { method: 'POST', body: { usd: Number(x.dataset.topup) } })).url; } catch (e) { toast(e.message); } }));
   $('#app').querySelectorAll('[data-plan]').forEach((x) => (x.onclick = async () => { try { location.href = (await api(T('/billing/checkout'), { method: 'POST', body: { plan: x.dataset.plan } })).url; } catch (e) { toast(e.message); } }));
   if ($('#portal')) $('#portal').onclick = async () => { try { location.href = (await api(T('/billing/portal'), { method: 'POST' })).url; } catch (e) { toast(e.message); } };
+  if ($('#portal') && b.subscription_status && !['canceled', 'trial_expired'].includes(b.subscription_status)) $('#portal').insertAdjacentHTML('afterend', ' <a href="#" id="leaving" class="mute" style="margin-left:10px">Thinking of cancelling?</a>');
+  if ($('#leaving')) $('#leaving').onclick = (e) => {
+    e.preventDefault();
+    const R = [['too_expensive', 'Too expensive'], ['not_enough_value', 'Not getting enough customers or value from it'], ['missing_feature', 'Missing a feature I need'], ['too_hard_to_set_up', 'Too hard to set up'], ['ai_answers_not_good_enough', 'The AI answers aren\'t good enough'], ['switching_tool', 'Moving to another tool'], ['business_closed_or_paused', 'My business is closing or pausing'], ['other', 'Something else']];
+    $('#leaving').outerHTML = `<div class="card" style="margin-top:10px"><h3>Before you go – what's the main reason? <span class="mute" style="font-weight:normal">(optional)</span></h3>
+      ${R.map(([k, l]) => `<label style="display:block;font-weight:normal"><input type="radio" name="churn" value="${k}" style="width:auto"> ${l}</label>`).join('')}
+      <textarea id="churnd" placeholder="Anything we could have done better? (optional)" style="margin-top:6px"></textarea>
+      <p><button class="btn ghost" id="churngo" style="width:auto">Send and continue to cancel</button> <button class="btn ghost" id="churnskip" style="width:auto">Skip – continue to cancel</button></p>
+      <p class="mute">You cancel on the billing page on the next screen, which shows exactly when your plan ends.</p></div>`;
+    const go = async () => { try { location.href = (await api(T('/billing/portal'), { method: 'POST' })).url; } catch (x) { toast(x.message); } };
+    $('#churngo').onclick = async () => { const r = document.querySelector('input[name=churn]:checked'); if (r) await api(T('/churn-feedback'), { method: 'POST', body: { reason: r.value, detail: $('#churnd').value } }).catch(() => {}); go(); };
+    $('#churnskip').onclick = go;
+  };
+  billingExtras(b, history).catch(() => {});
+}
+
+async function billingExtras(b, history) {
+  const when = (s) => new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const em = await api(T('/email-log')).catch(() => null);
+  const ent = await api(T('/entitlements')).catch(() => null);
+  let html = '';
+  if (ent) {
+    const bar = (l) => { if (l.included == null) return `<b>${l.used ?? 0}</b> <span class="mute">(unlimited)</span>`; const pc = Math.min(100, Math.round(((l.used || 0) / Math.max(1, l.included)) * 100)); return `<b>${l.used ?? 0}</b> of ${l.included.toLocaleString()} <div style="height:6px;background:var(--line,#e3e8e5);border-radius:3px;margin-top:4px"><div style="height:6px;width:${pc}%;border-radius:3px;background:${pc >= 90 ? 'var(--warn,#c0392b)' : 'var(--accent,#128c4a)'}"></div></div>`; };
+    html += `<div class="card"><h2>Your usage this month</h2><p class="mute">${esc(ent.label)} plan · counts reset on ${new Date(ent.resetsOn).toLocaleDateString('en-GB')}</p><div class="tablewrap"><table><tr><th>What</th><th>Used</th><th>If you go over</th></tr>${ent.limits.map((l) => `<tr><td>${esc(l.label)} <span class="mute" style="font-size:12px">${esc(l.unit)}</span></td><td style="min-width:150px">${bar(l)}</td><td class="mute" style="font-size:13px">${esc(l.overage)}</td></tr>`).join('')}</table></div>
+      <p class="mute" style="margin-top:8px">Included: ${ent.features.whatsapp ? 'WhatsApp ✓' : 'WhatsApp ✗ (upgrade)'} · ${ent.features.campaigns ? 'Campaigns ✓' : 'Campaigns ✗'}${ent.features.poweredByBadge ? ' · "Powered by" link shown in your chat' : ''}</p>
+      <p class="mute">${ent.external.map((x) => `<b>${esc(x.label)}:</b> ${esc(x.text)}`).join('<br>')}</p></div>`;
+  }
+  if (b.payment_failed_at) html += `<div class="card"><h2>⚠️ Payment problem</h2><p>Your last payment didn't go through. ${b.graceEndsAt && Date.parse(b.graceEndsAt) > Date.now() ? `Your assistant keeps working until <b>${when(b.graceEndsAt)}</b>.` : 'Your assistant is paused until the payment goes through.'} Use <b>Manage billing, invoices & card</b> to update your card.</p></div>`;
+  if (history.length) html += `<div class="card"><h2>Billing history</h2><div class="tablewrap"><table><tr><th>Date</th><th>What happened</th></tr>${history.map((h) => `<tr><td>${when(h.at)}</td><td>${esc(h.note || h.type)}</td></tr>`).join('')}</table></div><p class="mute">Invoices and receipts are in "Manage billing". WhatsApp (Meta) message fees are billed to you by Meta, separately from this plan.</p></div>`;
+  if (em) {
+    const label = { sent: 'Sent', retrying: 'Retrying', failed: 'Not delivered', skipped: 'Not sent (email not set up)', queued: 'Sending' };
+    html += `<div class="card"><h2>Emails sent for you</h2>${em.emails.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>To</th><th>Subject</th><th>Status</th></tr>${em.emails.slice(0, 15).map((m) => `<tr><td>${when(m.created_at.replace(' ', 'T') + 'Z')}</td><td>${esc(m.to_addr)}</td><td>${esc(m.subject)}</td><td>${m.status === 'sent' ? 'Sent' : `<span class="pill warn">${esc(label[m.status] || m.status)}</span>`}${m.error && m.status !== 'sent' ? `<div class="mute" style="font-size:12px">${esc(m.error)}</div>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="mute">No emails yet. Order, lead, quote and ticket emails will show here with their delivery status.</p>'}</div>`;
+  }
+  if (html) $('#app').insertAdjacentHTML('beforeend', html);
+}
+
+// ---------- super admin: system health (jobs, emails, backups, billing webhook) ----------
+async function systemHealth() {
+  const st = await api('/system/status');
+  let box = document.getElementById('healthbox'); if (!box) { box = document.createElement('div'); box.className = 'card'; box.id = 'healthbox'; $('#app').prepend(box); }
+  const bad = st.jobs.filter((j) => j.state === 'failing' || j.state === 'stale');
+  const e = st.emails || {};
+  const fl = (e.failed || 0) ? await api('/system/email-log?status=failed').catch(() => ({ emails: [] })) : { emails: [] };
+  const when = (s) => (s ? new Date(s).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '–');
+  box.innerHTML = `<h2>🩺 System health</h2>
+    <p>${bad.length ? `<span class="pill warn">${bad.length} background job${bad.length === 1 ? '' : 's'} need attention</span>` : '<span class="pill">Background jobs OK</span>'}
+      ${st.integrity ? (st.integrity.ok ? ' <span class="pill">Database check OK</span>' : ' <span class="pill warn">Database check failed</span>') : ' <span class="pill">Database check runs daily</span>'}
+      ${st.emailConfigured ? '' : ' <span class="pill warn">Email not set up</span>'}${st.alertsConfigured ? '' : ' <span class="pill warn">No alert webhook</span>'}
+      ${st.offsiteBackup ? '' : ' <span class="pill warn">No off-server backup</span>'}</p>
+    <p class="mute">Emails (7 days): ${e.sent || 0} sent · ${e.retrying || 0} retrying · ${e.failed || 0} failed · ${e.skipped || 0} not sent (email not set up). Last billing webhook: ${st.billingWebhook ? esc(st.billingWebhook.type) + ' at ' + when(st.billingWebhook.received_at.replace(' ', 'T') + 'Z') : 'none yet'}. Up ${Math.round(st.uptimeSec / 3600)} h · ${st.memoryMb} MB · ${st.deadLetters} stuck message(s).</p>
+    ${bad.length ? `<div class="tablewrap"><table><tr><th>Job</th><th>State</th><th>Failures in a row</th><th>Last error</th><th>Last OK</th></tr>${bad.map((j) => `<tr><td>${esc(j.name)}</td><td>${esc(j.state)}</td><td>${j.failures}</td><td>${esc(j.lastError || '')}</td><td>${when(j.lastOk)}</td></tr>`).join('')}</table></div>` : ''}
+    ${fl.emails.length ? `<h3>Emails not delivered</h3><div class="tablewrap"><table><tr><th>When</th><th>To</th><th>Subject</th><th>Error</th><th></th></tr>${fl.emails.slice(0, 20).map((m) => `<tr><td>${when(m.created_at.replace(' ', 'T') + 'Z')}</td><td>${esc(m.to_addr)}</td><td>${esc(m.subject)}</td><td>${esc(m.error || '')}</td><td><button class="btn ghost" data-eretry="${m.id}" style="width:auto">Retry</button></td></tr>`).join('')}</table></div>` : ''}`;
+  box.querySelectorAll('[data-eretry]').forEach((b) => (b.onclick = async () => { try { const r = await api(`/system/email-log/${b.dataset.eretry}/retry`, { method: 'POST' }); toast(r.ok ? 'Sent' : r.retrying ? 'Still failing – will retry automatically' : r.error || 'Not sent'); systemHealth(); } catch (x) { toast(x.message); } }));
 }
 
 // ---------- grow: links, QR, widget, storefront ----------
@@ -1708,6 +1883,7 @@ function welcomeMenuEditor() {
 // ---------- analytics ----------
 async function analytics(days = Number(store.get('wc_days')) || 30) {
   const a = await api(T(`/analytics?days=${days}`));
+  setTimeout(() => resultsCard().catch(() => {}), 0);
   const sym = S.tenant.settings.business.currencySymbol || '£';
   const m = (n) => sym + Number(n || 0).toFixed(2);
   // fill every day so gaps show as zero
@@ -1743,7 +1919,7 @@ async function analytics(days = Number(store.get('wc_days')) || 30) {
   const adCard = ads.length ? `<div class="card"><h2>📣 Where your chats came from (last ${days} days)</h2><p class="mute">Click-to-WhatsApp ads, Google and Facebook ad clicks and campaign links (utm tags), and what each turned into.</p>
     <div class="tablewrap"><table><tr><th>Source</th><th>Chats</th><th>Leads</th><th>Bookings</th><th>Orders</th><th>Revenue</th></tr>${ads.map((g) => `<tr><td>${g.kind === 'ad' ? '📣 ' : g.kind === 'campaign' ? '🔗 ' : ''}${esc(g.label)}</td><td>${g.chats}</td><td>${g.leads}</td><td>${g.bookings}</td><td>${g.orders}</td><td>${M0(g.revenue)}</td></tr>`).join('')}</table></div>
     <p class="mute" style="font-size:12px">Tip: add <code>?utm_source=facebook&amp;utm_campaign=spring-offer</code> to the links in your ads and posts to see each campaign here.</p></div>` : '';
-  $('#app').innerHTML = valueCard + adCard + `<div class="card" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Period</b>${[7, 30, 90].map((d) => `<button class="btn ${d === days ? '' : 'ghost'}" data-days="${d}">Last ${d} days</button>`).join('')}</div>
+  $('#app').innerHTML = '<div id="resultsbox"></div>' + valueCard + adCard + `<div class="card" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Period</b>${[7, 30, 90].map((d) => `<button class="btn ${d === days ? '' : 'ghost'}" data-days="${d}">Last ${d} days</button>`).join('')}</div>
     <div class="row">
       <div class="card"><div class="mute">Revenue (after discounts)</div><div class="stat">${m(a.revenue)}</div><div class="mute">${m(a.paid_revenue)} paid</div></div>
       <div class="card"><div class="mute">Orders</div><div class="stat">${a.orders}</div><div class="mute">avg ${m(a.aov)}</div></div>
