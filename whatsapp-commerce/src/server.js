@@ -12,12 +12,8 @@ import { startJobs } from './jobs.js';
 import { publicRouter, customDomainMiddleware } from './routes/public.js';
 import { webRouter, rateLimit } from './routes/web.js';
 import { webchatRouter } from './routes/webchat.js';
-<<<<<<< HEAD
 import { internalRouter } from './routes/internal.js';
-import { securityHeaders, installCrashAlerts, alert, backup } from './ops.js';
-=======
 import { securityHeaders, installCrashAlerts, alert, backup, jobHealth, recordCspReport } from './ops.js';
->>>>>>> origin/main
 import { getDb } from './db.js';
 import { loadPlatformSetup } from './platformSetup.js';
 import { trackingRouter } from './tracking.js';
