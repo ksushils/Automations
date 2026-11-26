@@ -6,7 +6,8 @@ Read this first when you resume work. Item IDs (R0.1 and so on) are defined in `
 
 - **Last batch:** batch 16 (customer outcome tracker and read-only outcomes API for Demo Engine), 23 November 2026 – deployed with approval.
 - **Branch:** batches 1–9 are committed and pushed to `origin/main` and `claude/dazzling-darwin-uojvtj`.
-- **Deploy:** ✅ **batch 16 deployed to wa.karatit.com on 23 November 2026 with the owner's approval** (server commit `6f6604f`; 381/382 tests in the image, 1 skipped; health ok; no merge conflict; `/api/v1/outcomes` answers 401 `unauthorized` without a reporting key, including for admin-style keys; new tables, columns and booking triggers present; no reporting keys created on live businesses; data matches the pre-deploy snapshot – 7 businesses and 931 messages, the 5 fewer than yesterday being unclaimed instant demos that expired overnight and were cleaned up as designed).
+- **Deploy:** ✅ **P0 webhook security fix deployed 24 November 2026 with the owner's approval** (server `618fc8f` = reviewed merge `63c9775`; 388/389 tests in the image, 1 skipped; unsigned/forged webhook POSTs refused for all businesses on live; see `P0_WEBHOOK_SECURITY_2026-11-24.md`).
+- **Earlier:** batch 16 deployed to wa.karatit.com on 23 November 2026 with the owner's approval** (server commit `6f6604f`; 381/382 tests in the image, 1 skipped; health ok; no merge conflict; `/api/v1/outcomes` answers 401 `unauthorized` without a reporting key, including for admin-style keys; new tables, columns and booking triggers present; no reporting keys created on live businesses; data matches the pre-deploy snapshot – 7 businesses and 931 messages, the 5 fewer than yesterday being unclaimed instant demos that expired overnight and were cleaned up as designed).
 - **Earlier:** batch 15 deployed to wa.karatit.com on 22 November 2026** (server commit `6b4ed1b`; 376/377 tests in the image, 1 skipped; health ok; `/trades` and `/salons` live and in the sitemap; new lead and booking columns present; 12 businesses and 1,060 messages unchanged).
 - **Earlier:** batch 14 deployed to wa.karatit.com on 22 November 2026** (server commit `c73d241`; 372/373 tests in the image, 1 skipped; health ok; 12 businesses and 1,060 messages unchanged; no live business has WhatsApp connected yet, so no expiry warnings are due).
 - **Earlier:** batch 13 deployed to wa.karatit.com on 22 November 2026** (server commit `1e01ed4`; 371/372 tests in the image, 1 skipped; health ok; `/recover` answers honestly that email isn't set up; expired links refused; 12 businesses and 1,060 messages unchanged).
@@ -21,6 +22,12 @@ Read this first when you resume work. Item IDs (R0.1 and so on) are defined in `
 - **First deploy attempts:** one merge conflict with the demo-engine branch (`server.js` imports; both kept), and a calendar test that was flaky under load (fixed). The script stopped safely each time before restarting anything.
 - **Tests:** 367 of 367 pass locally on Node 24 (batch 16). They run again inside the Node 22 image during the deploy.
 - **Real-model AI evaluation on the live server:** 15/15 passed after two fixes (see `END_TO_END_TEST_RESULTS.md`).
+
+## Fix (26 Nov 2026): "More options" in the website pop-up
+
+- The pop-up greeting beside the chat button shows only 3 buttons (2 on phones). A business with a longer welcome menu (Travel Rise has 9 options) had the rest hidden until the visitor opened the chat.
+- When the menu has more options than fit, the last button is now "☰ More options", which opens the full menu in the chat (`openerConfig().menuTotal`, `chipsShown()` in the widget).
+- Test: `test/opener.test.js` (9-option menu: 3 buttons plus More; the full list has all 9; the widget script parses).
 
 ## Batch 16: customer outcome tracker for Demo Engine (measurement, not a new chatbot)
 - **Audited first:** enquiries, sources, conversations, bookings, quotes, orders and the "verified" money rules already existed. Demo Engine's own `/api/internal` endpoints (on the server branch) manage demo businesses with the super-admin key and have no outcome data. Nothing was rebuilt.
