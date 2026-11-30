@@ -61,6 +61,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   if (!open.ok) throw Object.assign(new Error(`Ordering ${open.mode}`), { userMessage: open.message, ordering: open.mode });
   const co = conv.data?.checkout || {};
   promoCode ??= co.promoCode;
+  const storeCode = co.storeCode || null; // a code made in Shopify / WooCommerce: the store applies it
   slot ??= co.slot;
   note ??= co.note;
   tip ??= co.tip;
@@ -73,7 +74,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   const lowStock = store.type === 'manual' ? adjustManualStock(tenant, items) : [];
   const slotLabel = slot?.label || (typeof slot === 'string' ? slot : '');
   const qa = answersText(answers);
-  const fullNote = [note && `Note: ${note}`, qa, slotLabel && `${fulfilment === 'pickup' ? 'Collection' : 'Delivery'} slot: ${slotLabel}`, q.promo && `Promo: ${q.promo.code} (-${money(q.discount, sym)})`, q.tip && `Tip: ${money(q.tip, sym)}`].filter(Boolean).join('\n');
+  const fullNote = [note && `Note: ${note}`, qa, slotLabel && `${fulfilment === 'pickup' ? 'Collection' : 'Delivery'} slot: ${slotLabel}`, q.promo && `Promo: ${q.promo.code} (-${money(q.discount, sym)})`, storeCode && `Shop discount code: ${storeCode}`, q.tip && `Tip: ${money(q.tip, sym)}`].filter(Boolean).join('\n');
   const fees = [q.serviceFee && { name: q.serviceLabel, amount: q.serviceFee }, q.tip && { name: 'Tip', amount: q.tip }].filter(Boolean);
 
   const result = await store.createOrder({
@@ -85,6 +86,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
     shippingFee: q.deliveryFee,
     discount: q.discount,
     promoCode: q.promo?.code || null,
+    storeCode,
     slot: slotLabel || null,
     fees, // service charge and tip: [{ name, amount }]
   });
@@ -97,7 +99,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
       `INSERT INTO orders (tenant_id, wa_id, store_order_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency, customer_name, address, checkout_url, discount, delivery_fee, service_fee, tip, promo_code, slot, notes, receipt_token)
        VALUES (?, ?, ?, ?, 'new', 'unpaid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(tenant.id, conv.waId, result.orderId, result.orderName, paymentMethod, fulfilment, JSON.stringify(items), total, result.currency || S.business.currency, customer.name || null, address || null, result.checkoutUrl || null, q.discount, q.deliveryFee, q.serviceFee, q.tip, q.promo?.code || null, slotLabel || null, [note, qa].filter(Boolean).join('\n') || null, token);
+    .run(tenant.id, conv.waId, result.orderId, result.orderName, paymentMethod, fulfilment, JSON.stringify(items), total, result.currency || S.business.currency, customer.name || null, address || null, result.checkoutUrl || null, q.discount, q.deliveryFee, q.serviceFee, q.tip, q.promo?.code || storeCode || null, slotLabel || null, [note, qa].filter(Boolean).join('\n') || null, token);
   const localId = Number(info.lastInsertRowid);
   if (conv.data?.reminded) d.prepare('UPDATE orders SET recovered = 1 WHERE id = ?').run(localId);
   const ref = result.orderName || `WA-${localId}`;

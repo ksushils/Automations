@@ -764,6 +764,20 @@ export function adminRouter() {
     res.json({ order: o, notified });
   }));
 
+  // Return requests from the chat (src/returns.js): list, and the team's decision (told to the customer)
+  r.get('/tenants/:tenantId/returns', requireTenant, wrap(async (req, res) => {
+    const { listReturns } = await import('../returns.js');
+    res.json({ returns: listReturns(req.tenant.id, { status: req.query.status || undefined, limit: Math.min(Number(req.query.limit) || 50, 200) }) });
+  }));
+  r.post('/tenants/:tenantId/returns/:returnId', requireTenant, wrap(async (req, res) => {
+    const { decideReturn } = await import('../returns.js');
+    try {
+      const r2 = await decideReturn(req.tenant, req.params.returnId, { status: req.body?.status, message: req.body?.message });
+      if (!r2) return res.status(404).json({ error: 'not found' });
+      res.json({ ok: true, return: r2, notified: r2.notified });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  }));
+
   // Conversations / inbox
   // light check every few seconds from the dashboard: the newest customer message and how many chats wait for a person
   r.get('/tenants/:tenantId/inbox/pulse', requireTenant, (req, res) => {

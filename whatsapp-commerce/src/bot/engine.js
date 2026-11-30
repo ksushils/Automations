@@ -17,6 +17,8 @@ import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
 import { applyWho, loginHello, orderProof, tameName } from '../identity.js';
+import { RETURN_INTENT, returnsOn, returnAction, returnText } from '../returns.js';
+import { groupsFor, groupMessage, pickExtra, typedExtras, extrasTotal, extrasLabel } from './addons.js';
 import { promoteAfterAnswer } from '../promote.js';
 import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
 import { captureLead } from '../leads.js';
@@ -262,6 +264,52 @@ async function chooseVariant(ctx, productId, variantId) {
   if (!p || !v || !v.available) return ctx.reply(mainMenu(ctx, 'Sorry, that option is no longer available.'));
   ctx.conv.state = 'awaiting_qty';
   ctx.conv.data.pending = { productId: p.id, variantId: v.id, title: v.title === p.title ? p.title : `${p.title} (${v.title})`, price: v.price, stock: v.stock ?? null };
+  // paid extras ("Extra cheese +£1", "Choose 2 sides") before the quantity – not for the shop's own website basket
+  const groups = siteCartFor(ctx) ? [] : groupsFor(ctx.S, p);
+  if (groups.length) {
+    Object.assign(ctx.conv.data.pending, { groups, gi: 0, extras: [] });
+    ctx.conv.state = 'choosing_extras';
+    return ctx.reply(groupMessage(groups[0], 0, [], { sym: ctx.S.business.currencySymbol || '£', title: ctx.conv.data.pending.title }));
+  }
+  return askQty(ctx);
+}
+
+/** Paid extras: a tap ("x:0:2" / "x:done") or a typed answer while choosing. */
+function extrasStep(ctx, arg, typed) {
+  const pd = ctx.conv.data.pending;
+  if (!pd?.groups) return ctx.reply(mainMenu(ctx));
+  const sym = ctx.S.business.currencySymbol || '£';
+  const g = pd.groups[pd.gi];
+  let next = false;
+  if (typed !== undefined) {
+    const got = typedExtras(g, typed);
+    if (!got) return ctx.reply({ ...groupMessage(g, pd.gi, pd.extras, { sym, title: pd.title }), text: `Sorry, I didn't catch that – tap an option below 👇\n\n${groupMessage(g, pd.gi, pd.extras, { sym, title: pd.title }).text}` });
+    if (got === 'done') next = true;
+    else for (const oi of got) next = pickExtra(pd.groups, pd.extras, pd.gi, oi).done || next;
+  } else if (arg === 'done') next = true;
+  else {
+    const [gi, oi] = String(arg).split(':').map(Number);
+    if (gi !== pd.gi) return ctx.reply(groupMessage(g, pd.gi, pd.extras, { sym, title: pd.title }));
+    next = pickExtra(pd.groups, pd.extras, gi, oi).done;
+  }
+  const chosen = pd.extras.filter((e) => e.group === g.name).length;
+  if (next && chosen < g.min) return ctx.reply(groupMessage(g, pd.gi, pd.extras, { sym, title: pd.title }));
+  if (!next) return ctx.reply(groupMessage(g, pd.gi, pd.extras, { sym, title: pd.title }));
+  pd.gi += 1;
+  if (pd.gi < pd.groups.length) return ctx.reply(groupMessage(pd.groups[pd.gi], pd.gi, pd.extras, { sym, title: pd.title }));
+  // all groups done: the extras go into the line's title and unit price
+  const extras = pd.extras;
+  delete pd.groups; delete pd.gi;
+  if (extras.length) {
+    pd.price = Math.round((Number(pd.price) + extrasTotal(extras)) * 100) / 100;
+    pd.title = `${pd.title} + ${extrasLabel(extras)}`.slice(0, 200);
+  } else delete pd.extras;
+  ctx.conv.state = 'awaiting_qty';
+  return askQty(ctx);
+}
+
+function askQty(ctx) {
+  const p = { id: ctx.conv.data.pending.productId };
   // from a one-message order: the quantity was already said
   const qq = ctx.conv.data.quickQty;
   if (qq && String(qq.productId) === String(p.id)) { delete ctx.conv.data.quickQty; return addPending(ctx, qq.quantity); }
@@ -510,11 +558,11 @@ function showSummary(ctx, intro) {
   const ready = readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot });
   const answered = (co.answers || []).filter((a) => a.answer).map((a) => `\n❓ ${a.question} ${a.answer}`).join('');
   ctx.conv.state = 'checkout_confirm';
-  const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled || ctx.S.vouchers?.enabled || ctx.S.referral?.enabled) && !q.promo ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
+  const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled || ctx.S.vouchers?.enabled || ctx.S.referral?.enabled || typeof ctx.store.checkDiscountCode === 'function') && !q.promo && !co.storeCode ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
   ctx.reply({
     type: 'buttons',
     header: 'Order summary',
-    text: `${intro ? intro + '\n\n' : ''}${formatCart(ctx.conv.cart, sym)}${q.discount ? `\nDiscount (${q.promo.code}): -${money(q.discount, sym)}` : ''}${co.fulfilment === 'delivery' ? `\nDelivery: ${q.deliveryFee ? money(q.deliveryFee, sym) : 'FREE'}` : ''}${co.fulfilment === 'online_checkout' ? '\n_Delivery is added at checkout._' : `${extras}\n*Total: ${money(q.total, sym)}*`}\n\n${co.fulfilment === 'online_checkout' ? '🚚 You’ll choose delivery and pay securely on our website checkout.' : co.fulfilment === 'delivery' ? `🚚 Deliver to: ${co.address}` : `🏬 Collection${O.pickupAddress ? ` from ${O.pickupAddress}` : ''}`}${co.slot ? `\n🕒 ${co.slot.label}` : ''}${ready ? `\n${ready}` : ''}${co.fulfilment === 'online_checkout' ? '' : `\n💳 Payment: ${paymentLabel(co.paymentMethod)}`}${answered}${co.note ? `\n📝 Note: ${co.note}` : ''}${hints ? `\n\n${hints}` : ''}`,
+    text: `${intro ? intro + '\n\n' : ''}${formatCart(ctx.conv.cart, sym)}${q.discount ? `\nDiscount (${q.promo.code}): -${money(q.discount, sym)}` : ''}${co.storeCode ? `\n🏷️ Code ${co.storeCode}: taken off ${co.fulfilment === 'online_checkout' ? 'at checkout' : 'by the shop – the final total is on your confirmation'}` : ''}${co.fulfilment === 'delivery' ? `\nDelivery: ${q.deliveryFee ? money(q.deliveryFee, sym) : 'FREE'}` : ''}${co.fulfilment === 'online_checkout' ? '\n_Delivery is added at checkout._' : `${extras}\n*Total: ${money(q.total, sym)}*`}\n\n${co.fulfilment === 'online_checkout' ? '🚚 You’ll choose delivery and pay securely on our website checkout.' : co.fulfilment === 'delivery' ? `🚚 Deliver to: ${co.address}` : `🏬 Collection${O.pickupAddress ? ` from ${O.pickupAddress}` : ''}`}${co.slot ? `\n🕒 ${co.slot.label}` : ''}${ready ? `\n${ready}` : ''}${co.fulfilment === 'online_checkout' ? '' : `\n💳 Payment: ${paymentLabel(co.paymentMethod)}`}${answered}${co.note ? `\n📝 Note: ${co.note}` : ''}${hints ? `\n\n${hints}` : ''}`,
     buttons: [{ id: 'confirm', title: co.fulfilment === 'online_checkout' ? '✅ Go to checkout' : '✅ Place order' }, { id: 'cart', title: '✏️ Edit cart' }, { id: 'cancel', title: '❌ Cancel' }],
   });
 }
@@ -906,6 +954,8 @@ async function handleAction(ctx, id) {
     case 'cat': return showCategory(ctx, arg);
     case 'p': return showProduct(ctx, arg);
     case 'v': { const [pid, vid] = arg.split('|'); return chooseVariant(ctx, pid, vid); }
+    case 'x': return extrasStep(ctx, arg);
+    case 'ret': case 'rto': case 'rti': case 'rtr': case 'rtn': return returnAction(ctx, cmd, arg);
     case 'q': return addPending(ctx, Number(arg) || 1);
     case 'cart': ctx.conv.state = 'idle'; return showCart(ctx);
     case 'clear': ctx.conv.cart = []; ctx.conv.state = 'idle'; return ctx.reply(mainMenu(ctx, 'Your cart has been emptied.'));
@@ -1104,6 +1154,13 @@ async function handleText(ctx, raw) {
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
+  if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) return extrasStep(ctx, null, text);
+  // returns: the steps that need typing (order number, what's wrong), then "I want to return…" from anywhere
+  if (['return_ref', 'return_note'].includes(ctx.conv.state) && !COMMANDS.has(t) && !['menu', 'cancel'].includes(t)) return returnText(ctx, text);
+  if (returnsOn(ctx.S) && (RETURN_INTENT.test(text) || /^(return|returns|refund|start a return)$/.test(t))) return returnAction(ctx, 'ret');
+  if (returnsOn(ctx.S) && /\b(arrived|came|is|was|it's|its)\s+(damaged|broken|faulty|smashed|cracked|wrong)\b|\bwrong (item|size|colou?r|order|product)\b/i.test(text) && listOrders(ctx.tenant.id, { waId: ctx.conv.waId, limit: 1 }).length) {
+    return ctx.reply({ type: 'buttons', text: "I'm really sorry about that. 😔 I can start a return or refund request for you now, or get someone from the team.", buttons: [{ id: 'ret', title: '↩️ Start a return' }, { id: 'human', title: '🙋 Talk to a person' }] });
+  }
   // typed instead of opening the one-screen form: carry on with the normal step-by-step checkout
   if (ctx.conv.state === 'checkout_flow' && ctx.conv.data.checkout && !COMMANDS.has(t) && !GREETING.test(t)) {
     ctx.conv.data.checkout.flowDone = 'skipped';
@@ -1124,10 +1181,20 @@ async function handleText(ctx, raw) {
     const O = ctx.S.ordering;
     const explicit = t.match(/^(?:promo|code|coupon|discount)(?: code)?\s*:?\s*([a-z0-9_-]{2,30})$/);
     const candidate = explicit ? explicit[1] : /^[a-z0-9_-]{3,30}$/.test(t) && !COMMANDS.has(t) && !['yes', 'no', 'ok', 'confirm'].includes(t) ? t : null;
-    if (candidate && (explicit || findPromo(O, candidate) || findReward(ctx.tenant.id, candidate, ctx.conv.waId) || findVoucher(ctx.tenant.id, candidate) || /^ref-[0-9a-f]{6}$/i.test(candidate))) {
+    const local = candidate && (findPromo(O, candidate) || findReward(ctx.tenant.id, candidate, ctx.conv.waId) || findVoucher(ctx.tenant.id, candidate) || /^ref-[0-9a-f]{6}$/i.test(candidate));
+    // not one of ours: maybe a code the shop made in Shopify / WooCommerce – the store checks it and applies it
+    const sc = candidate && !local && typeof ctx.store.checkDiscountCode === 'function' ? await ctx.store.checkDiscountCode(candidate).catch(() => ({ unknown: true })) : null;
+    if (sc?.valid || (sc?.unknown && (explicit || /\d/.test(candidate)))) {
+      co.storeCode = candidate.toUpperCase();
+      delete co.promoCode;
+      return showSummary(ctx, sc.valid ? `🎉 Code *${co.storeCode}* will be taken off your order.` : `🏷️ Code *${co.storeCode}* is added – ${sc.atCheckout ? 'our checkout applies it' : 'we apply it to your order'} if it's valid.`);
+    }
+    if (sc && !sc.unknown && (explicit || /\d/.test(candidate))) return showSummary(ctx, `❌ Sorry, “${candidate.toUpperCase()}” isn't a valid code${sc.status && sc.status !== 'ACTIVE' ? ' right now' : ''}.`);
+    if (candidate && (explicit || local)) {
       const v = validatePromo(ctx.tenant, candidate, { sub: subtotal(ctx.conv.cart), waId: ctx.conv.waId });
       if (!v.ok) return showSummary(ctx, `❌ ${v.reason}`);
       co.promoCode = v.promo.code;
+      delete co.storeCode;
       return showSummary(ctx, `🎉 Code *${v.promo.code}* applied!`);
     }
     if (O.askNote !== false && !COMMANDS.has(t) && !GREETING.test(t) && text.split(/\s+/).length >= 2 && !/^(yes|no|ok|confirm|place order)\b/.test(t)) {
@@ -1351,7 +1418,7 @@ export async function handleInbound(tenant, event, send) {
   }
 
   try {
-    const busy = ['awaiting_address', 'awaiting_qty', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
+    const busy = ['awaiting_address', 'awaiting_qty', 'choosing_extras', 'return_note', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
     let flow = null;
     if (event.kind === 'action' && event.id.startsWith('flow:')) {
       if (!(await handleFlowButton(ctx, event.id))) ctx.reply(mainMenu(ctx));

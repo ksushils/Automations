@@ -119,10 +119,16 @@ export function shopifyPublicStore(settings, { currency = 'GBP' } = {}) {
       const d = await httpJson(`${base}/products/${encodeURIComponent(id)}.json`).catch(() => null);
       return d?.product ? map(d.product) : null;
     },
-    async createOrder({ items, customer, note }) {
+    /** Checked with the Admin key when there is one; either way the code goes on the checkout link and Shopify applies it there. */
+    async checkDiscountCode(code) {
+      if (!settings.adminToken) return { unknown: true, atCheckout: true };
+      try { const r = await (await admin()).checkDiscountCode(code); return { ...r, atCheckout: true }; } catch { return { unknown: true, atCheckout: true }; }
+    },
+    async createOrder({ items, customer, note, storeCode = null }) {
       // Cart permalink: customer pays on the shop's own Shopify checkout (shipping, tax, discounts handled there)
       const lines = items.map((i) => `${i.variantId}:${i.quantity}`).join(',');
       const params = new URLSearchParams();
+      if (storeCode) params.set('discount', String(storeCode));
       if (customer?.email) params.set('checkout[email]', customer.email);
       if (note) params.set('note', note.slice(0, 500));
       params.set('ref', 'whatsapp');
