@@ -99,7 +99,7 @@ function ownOrder(ctx, id) {
   const o = getOrder(ctx.tenant.id, Number(id));
   return o && o.wa_id === ctx.conv.waId ? o : null;
 }
-function tellTeam(t, subject, text, rawSend) {
+export function tellTeam(t, subject, text, rawSend) {
   emailShop(t, subject, text, { button: 'Open Orders' }).catch(() => {});
   for (const s of t.settings.notifications?.staffWaIds || []) notify(t, String(s).replace(/\D/g, ''), { type: 'text', text: `🔔 ${subject}\n${text}` }, t.settings.notifications?.templates?.staffAlert ? { name: t.settings.notifications.templates.staffAlert, params: [`${subject}: ${text}`.replace(/\n/g, ' · ').slice(0, 900)] } : null, rawSend).catch(() => {});
 }

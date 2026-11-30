@@ -67,7 +67,17 @@ export function wooStore(settings) {
       const p = await api(`/products/${encodeURIComponent(id)}`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
       return p ? map(p) : null;
     },
-    async createOrder({ items, customer, paymentMethod, fulfilment, note, shippingFee = 0, discount = 0, promoCode, fees = [] }) {
+    /** A WooCommerce coupon: exists, published, not expired, not used up → { valid, title } (or { unknown }). */
+    async checkDiscountCode(code, { now = new Date() } = {}) {
+      try {
+        const [c] = await api(`/coupons?code=${encodeURIComponent(String(code).trim())}`);
+        if (!c) return { valid: false };
+        const expired = c.date_expires_gmt && Date.parse(c.date_expires_gmt + 'Z') < now.getTime();
+        const usedUp = Number(c.usage_limit) > 0 && Number(c.usage_count) >= Number(c.usage_limit);
+        return { valid: (c.status || 'publish') === 'publish' && !expired && !usedUp, title: c.description || null, minSpend: Number(c.minimum_amount) || 0 };
+      } catch { return { unknown: true }; }
+    },
+    async createOrder({ items, customer, paymentMethod, fulfilment, note, shippingFee = 0, discount = 0, promoCode, fees = [], storeCode = null }) {
       const { first, last } = splitName(customer.name);
       const pm = {
         cod: ['cod', 'Cash on delivery', 'processing'],
@@ -85,12 +95,18 @@ export function wooStore(settings) {
           billing: addr,
           shipping: fulfilment === 'delivery' ? addr : { first_name: first, last_name: last },
           customer_note: [note, `Ordered via WhatsApp (${fulfilment})`].filter(Boolean).join('\n'),
-          line_items: items.map((i) => (i.variantId && i.variantId !== i.productId
-            ? { product_id: Number(i.productId), variation_id: Number(i.variantId), quantity: i.quantity }
-            : { product_id: Number(i.productId), quantity: i.quantity })),
+          line_items: items.map((i) => ({
+            ...(i.variantId && i.variantId !== i.productId ? { product_id: Number(i.productId), variation_id: Number(i.variantId) } : { product_id: Number(i.productId) }),
+            quantity: i.quantity,
+            ...(i.extras?.length ? { meta_data: [{ key: 'Extras', value: i.extras.map((e) => e.name).join(', ') }] } : {}),
+          })),
+          // the shop's own WooCommerce coupon: WooCommerce works out the discount
+          ...(storeCode ? { coupon_lines: [{ code: String(storeCode).toLowerCase() }] } : {}),
           shipping_lines: shippingFee > 0 ? [{ method_id: 'flat_rate', method_title: 'Delivery', total: shippingFee.toFixed(2) }] : [],
           fee_lines: [
             ...(discount > 0 ? [{ name: `Discount${promoCode ? ' ' + promoCode : ''}`, total: (-discount).toFixed(2), tax_status: 'none' }] : []),
+            // paid extras chosen in the chat, one fee line per extra
+            ...items.flatMap((i) => (i.extras || []).filter((e) => Number(e.price) > 0).map((e) => ({ name: `${e.name} (${String(i.title).split(' + ')[0]})`, total: (Number(e.price) * i.quantity).toFixed(2), tax_status: 'none' }))),
             ...(fees || []).filter((f) => f && f.amount > 0).map((f) => ({ name: f.name, total: Number(f.amount).toFixed(2), tax_status: 'none' })),
           ],
           meta_data: [{ key: '_order_source', value: 'whatsapp' }],

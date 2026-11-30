@@ -68,13 +68,24 @@ export function shopifyStore(settings) {
       const d = await gql(`query($id: ID!) { product(id: $id) { ${PRODUCT_FIELDS} } }`, { id });
       return d.product ? map(d.product, await currency()) : null;
     },
-    async createOrder({ items, customer, paymentMethod, fulfilment, note, shippingFee = 0, discount = 0, promoCode, fees = [] }) {
+    /** A discount code made in Shopify: does it exist and is it active? { valid, title } or { unknown } (no read_discounts access). */
+    async checkDiscountCode(code) {
+      try {
+        const d = await gql(`query($c: String!) { codeDiscountNodeByCode(code: $c) { codeDiscount { __typename ... on DiscountCodeBasic { title status } ... on DiscountCodeBxgy { title status } ... on DiscountCodeFreeShipping { title status } ... on DiscountCodeApp { title status } } } }`, { c: String(code).trim() });
+        const c = d.codeDiscountNodeByCode?.codeDiscount;
+        return c ? { valid: c.status === 'ACTIVE', title: c.title || null, status: c.status } : { valid: false };
+      } catch { return { unknown: true }; }
+    },
+    async createOrder({ items, customer, paymentMethod, fulfilment, note, shippingFee = 0, discount = 0, promoCode, fees = [], storeCode = null }) {
       const { first, last } = splitName(customer.name);
       const extras = (fees || []).filter((f) => f && f.amount > 0);
-      const code = extras.length ? await currency() : null;
+      // paid extras chosen in the chat ("Extra cheese +£1"): noted on the line, charged as a custom line per item
+      const paid = items.flatMap((i) => (i.extras || []).filter((e) => Number(e.price) > 0).map((e) => ({ title: `${e.name} (${String(i.title).split(' + ')[0]})`.slice(0, 255), quantity: i.quantity, price: Number(e.price) })));
+      const code = extras.length || paid.length ? await currency() : null;
       const input = {
         lineItems: [
-          ...items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+          ...items.map((i) => ({ variantId: i.variantId, quantity: i.quantity, ...(i.extras?.length ? { customAttributes: [{ key: 'Extras', value: i.extras.map((e) => e.name).join(', ').slice(0, 255) }] } : {}) })),
+          ...paid.map((p) => ({ title: p.title, quantity: p.quantity, originalUnitPriceWithCurrency: { amount: p.price, currencyCode: code }, requiresShipping: false })),
           // service charge / tip as custom lines: no shipping, no tax
           ...extras.map((f) => ({ title: f.name, quantity: 1, originalUnitPriceWithCurrency: { amount: f.amount, currencyCode: code }, requiresShipping: false, taxable: false })),
         ],
@@ -85,7 +96,9 @@ export function shopifyStore(settings) {
         ...(fulfilment === 'delivery' && customer.address
           ? { shippingAddress: { firstName: first, lastName: last, address1: customer.address.slice(0, 255), phone: '+' + customer.phone } }
           : {}),
-        ...(discount > 0 ? { appliedDiscount: { value: discount, valueType: 'FIXED_AMOUNT', title: promoCode || 'Discount', description: 'WhatsApp promo' } } : {}),
+        // the shop's own Shopify code: Shopify works out the discount on the draft order
+        ...(storeCode ? { discountCodes: [String(storeCode)], acceptAutomaticDiscounts: true } : {}),
+        ...(discount > 0 && !storeCode ? { appliedDiscount: { value: discount, valueType: 'FIXED_AMOUNT', title: promoCode || 'Discount', description: 'WhatsApp promo' } } : {}),
         ...(shippingFee > 0 ? { shippingLine: { title: 'Delivery', priceWithCurrency: { amount: shippingFee, currencyCode: await currency() } } } : {}),
       };
       const d = await gql(
