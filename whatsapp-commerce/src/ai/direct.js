@@ -205,7 +205,8 @@ export async function directTurn(ctx, text) {
     pageNote(ctx.conv),
     await pageProductNote(ctx),
     memoryNote(memoryOf(ctx.tenant.id, ctx.conv.waId)),
-    ctx.conv.data?.priorChat ? `Earlier, on the website chat, this customer said:\n${ctx.conv.data.priorChat}` : '',
+    ctx.conv.data?.login?.name ? `The customer is logged in to the shop's website as ${String(ctx.conv.data.login.name).slice(0, 60)}.` : '',
+    ctx.conv.data?.priorChat ?`Earlier, on the website chat, this customer said:\n${ctx.conv.data.priorChat}` : '',
     liveNote,
   ].filter(Boolean).join('\n\n');
   const messages = [
@@ -243,7 +244,7 @@ export async function directTurn(ctx, text) {
   // keep the answer with the sources it was given, and check its figures against them (Verified answers)
   // …and never let an invented price reach the customer (settings.ai.blockUnverifiedPrices, on by default)
   try {
-    const { recordAnswer, guardPrices, guardTimes, guardPlaces, guardContacts, guardRanges, keepVat } = await import('../verified.js');
+    const { recordAnswer, guardPrices, guardTimes, guardPlaces, guardContacts, guardRanges, guardVouchers, keepVat } = await import('../verified.js');
     const productText = products.map((p) => `${p.title} ${money(p.price, sym)} ${(p.variants || []).map((v) => money(v.price, sym)).join(' ')}`).join('\n');
     let blocked = [];
     if (answer && S.ai?.blockUnverifiedPrices !== false) {
@@ -270,7 +271,10 @@ export async function directTurn(ctx, text) {
       const rg = guardRanges(cg.answer, [...kb, { text: `${facts}\n${productText}` }]);
       if (rg.blocked.length) console.log('[range guard]', ctx.tenant.id, rg.blocked.join(', '));
       recordAnswer(ctx.tenant.id, { waId: ctx.conv.waId, question: text, answer, sources: kb, productText, model: model || 'default', latencyMs: Date.now() - startedAt, blocked: [...blocked, ...rg.blocked], timeBlocked: tg.blocked, placeBlocked: pg.blocked, contactBlocked: cg.blocked });
-      answer = keepVat(rg.answer, kb).answer; // "from £704.50" → "from £704.50 + VAT" when the site always says +VAT
+      // …and no gift vouchers the business never mentioned
+      const vg = guardVouchers(rg.answer, kb, { extra: `${facts.replace(/buy a voucher|other bookings, vouchers, quotes/gi, '')}\n${productText}${S.vouchers?.enabled ? '\ngift vouchers (sold in this chat)' : ''}` });
+      if (vg.blocked) console.log('[voucher guard]', ctx.tenant.id);
+      answer = keepVat(vg.answer, kb).answer; // "from £704.50" → "from £704.50 + VAT" when the site always says +VAT
     } else recordAnswer(ctx.tenant.id, { waId: ctx.conv.waId, question: text, answer, sources: kb, productText, model: model || 'default', latencyMs: Date.now() - startedAt });
   } catch (e) { console.warn('[verified answers]', e.message); }
   let shown = products;

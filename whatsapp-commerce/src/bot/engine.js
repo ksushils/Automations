@@ -16,6 +16,8 @@ import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActiv
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
+import { applyWho, loginHello, orderProof, tameName } from '../identity.js';
+import { promoteAfterAnswer } from '../promote.js';
 import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
 import { captureLead } from '../leads.js';
 import { readSourceTag } from '../printKit.js';
@@ -604,7 +606,7 @@ function liveOrderText(live) {
 async function orderStatus(ctx, ref) {
   const sym = ctx.S.business.currencySymbol || '£';
   if (ref) {
-    const live = await ctx.store.getOrderStatus(ref, realPhone(ctx)).catch(() => null);
+    const live = await ctx.store.getOrderStatus(ref, realPhone(ctx), orderProof(ctx.conv) || undefined).catch(() => null);
     if (live?.unavailable) {
       return ctx.reply(mainMenu(ctx, `I can't look up website orders in this chat yet. Your order confirmation email has a link to track order ${ref}, or type *human* and our team will check for you.`));
     }
@@ -687,7 +689,7 @@ export function senselessChoices(choices) {
  */
 const GENERIC = new Set('above adult adults afternoon asap below beginner between big budget cheap cheaper child children couple evening experienced family friend friends gift gifts group kids large little medium morning myself people person quick single small someone soon teen teenager teens urgent weekday weekdays weekend weekends under over about after again also another anything appointment appointments area areas available basic before book booked booking bookings browse business call callback cancel change check choose class classes collection come contact cost costs could date dates day days deal deals delivery details different done each else email enquire enquiry every everything exact explore find first free from full general give help hours info information just know later learn less list location looking main maybe menu message more most much need next nothing offer offers online only open option options order orders other others over phone please premium price prices pricing quote quotes range read request same says send service services share show something special specific standard start still stuff suggest talk team tell than thank thanks that them then there these they thing things this time times today tomorrow type types view visit want week what when where which with would your yours yourself'.split(' '));
 const ACTION = /call\s*(me)?\s*back|callback|phone me|ring me|e-?mail me|brochure|send (me )?(the )?details|quote|ticket|talk to|a person|human|ask the team/i;
-export function groundedChoices(choices, { answer = '', known = '' } = {}) {
+export function groundedChoices(choices, { answer = '', known = '', sym = '' } = {}) {
   if (!choices.length) return choices;
   const k = String(known).toLowerCase();
   const a = String(answer);
@@ -696,6 +698,9 @@ export function groundedChoices(choices, { answer = '', known = '' } = {}) {
   const aboutCustomer = /\b(how old|age|budget|spend|how many|group size|when|what date|which (day|date|month)|who is it for|who's it for|for you or)\b/i.test(a);
   const kept = choices.filter((c) => {
     if (ACTION.test(c)) return true;
+    if (sym && /[£$€]/.test(c) && !c.includes(sym)) return false; // "$50-$100" at a UK cleaner
+    // "Next Friday", "This summer": a date the shop never offered (a dated answer to "when?" is fine)
+    if (!aboutCustomer && /\b(next|this) (mon|tues|wednes|thurs|fri|satur|sun)day\b/i.test(c) && !k.includes(c.toLowerCase())) return false;
     if (/\d/.test(c) && !/£/.test(c) && !/\?\s*$/.test(c)) return true; // "8 to 12", "2 people", "June"-like answers with numbers
     // a question the reply already answered
     if (/\?\s*$/.test(c)) {
@@ -849,6 +854,9 @@ async function handleAction(ctx, id) {
         const topic = ctx.conv.data.lastTopic && ctx.conv.data.lastTopic !== 'general' ? ` Still thinking about ${String(ctx.conv.data.lastTopic).slice(0, 60)}?` : '';
         return ctx.reply(mainMenu(ctx, `👋 Welcome back, ${first}!${topic}`));
       }
+      // logged in on the shop's website: "Hi Priya, welcome back" (and their usual order, if they have one)
+      const hello = ctx.conv.data.login?.name && !ctx.conv.data.greeted ? loginHello(ctx.conv.data.login, ctx.S.business.name) : null;
+      if (hello) { ctx.conv.data.greeted = true; ctx.reply(mainMenu(ctx, hello)); const again = reorderOffer(ctx); if (again) ctx.reply(again); return; }
       const m = mainMenu(ctx, openerFor(ctx.S, ctx.conv.data.page?.url));
       return ctx.reply(m);
     }
@@ -1270,6 +1278,8 @@ async function handleText(ctx, raw) {
  */
 export async function handleInbound(tenant, event, send) {
   const conv = getConversation(tenant.id, event.waId);
+  // logged in on the shop's own website: their name for the hello (and a signed email for order look-ups)
+  if (event.who && String(event.waId).startsWith('web:')) { try { applyWho(tenant.id, event.waId, conv, event.who); } catch (e) { console.warn('[identity]', e.message); } }
   const customer = upsertCustomer(tenant.id, event.waId, event.profileName);
   const replies = [];
   const ctx = buildCtx(tenant, conv, customer, send, replies);
@@ -1507,7 +1517,8 @@ async function askDirect(ctx, text) {
   const { answer, products, kbText = '' } = await directTurn(ctx, text);
   const fresh = getConversation(ctx.tenant.id, ctx.conv.waId);
   Object.assign(ctx.conv, { cart: fresh.cart, data: fresh.data, state: fresh.state, humanHandover: fresh.humanHandover });
-  const out = toWhatsAppFormatting(answer);
+  // their name now and then, not in every reply (src/identity.js)
+  const out = tameName(toWhatsAppFormatting(answer), ctx.customer?.name, (ctx.conv.data.nameUse ||= {}));
   noteGap(ctx, text, out);
   if (/\[HANDOVER\]/i.test(out)) {
     const said = out.replace(/\[HANDOVER\]/gi, '').replace(/\[CHOICES?:[^\]]*\]/gi, '').trim();
@@ -1541,10 +1552,15 @@ async function askDirect(ctx, text) {
   const suggested = offered.length || shown.length || ctx.conv.humanHandover || ctx.S.ai?.suggestChoices === false ? offered : await suggestChoices(ctx, say);
   // "Booking | Service | Other" helps nobody; nor does "Yoga class" at a boxing gym, or "Is it £50?" right after "it's £50"
   const known = [kbText, say, text, ctx.S.business?.name, ...menuOptions(ctx.S).map((m) => m?.label), ...products.map((p) => p.title)].join('\n');
-  const choices = senselessChoices(suggested) ? [] : groundedChoices(suggested, { answer: say, known });
+  const choices = senselessChoices(suggested) ? [] : groundedChoices(suggested, { answer: say, known, sym: ctx.S.business.currencySymbol || '£' });
   if (shown.length && !ctx.conv.humanHandover) { ctx.conv.data.lastList = shown.slice(0, 10).map((p) => p.id); ctx.reply(H(productList(ctx, shown, say || 'Here are some products you might like:'))); }
   else if (choices.length) ctx.reply(H(choiceButtons(say || 'Which is closest?', choices, leadTopic(ctx, text))));
   else ctx.reply(H({ type: 'text', text: say || "Sorry, I didn't catch that. Type *menu* to see options." }));
+  // turn the question into a sale: one real thing to buy or book, now and then (src/promote.js)
+  if (!/^qa:/.test(ctx.conv.waId)) {
+    const promo = await promoteAfterAnswer(ctx, { text, answer: say, unsure: isUnsure(say), shown: shown.length + choices.length });
+    if (promo) ctx.reply(promo);
+  }
   // no dead ends: after two answers in a row it wasn't sure about, offer a person (Gartner: 87% want one available)
   ctx.conv.data.unsureRun = isUnsure(say) ? (ctx.conv.data.unsureRun || 0) + 1 : 0;
   if (ctx.conv.data.unsureRun >= 2 && !ctx.conv.humanHandover) {
