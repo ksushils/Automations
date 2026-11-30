@@ -367,7 +367,7 @@ function startCheckout(ctx) {
   // Website chat visitors have no WhatsApp number: hand the basket to the storefront checkout
   // (Shopify URL-only shops go straight to Shopify's checkout through the normal flow).
   if (String(ctx.conv.waId).startsWith('web:') && ctx.store.type !== 'shopify_public') {
-    const cart = Buffer.from(JSON.stringify(ctx.conv.cart.map(({ productId, variantId, quantity, title, price }) => ({ productId, variantId, quantity, title, price })))).toString('base64url');
+    const cart = Buffer.from(JSON.stringify(ctx.conv.cart.map(({ productId, variantId, quantity, title, price, extras }) => ({ productId, variantId, quantity, title, price, ...(extras?.length ? { extras } : {}) })))).toString('base64url');
     return ctx.reply({ type: 'cta', text: `🛒 ${formatCart(ctx.conv.cart, sym)}\n\nTap below to choose delivery or collection and pay securely.`, buttonText: 'Checkout', url: `${appConfig.publicUrl}/s/${ctx.tenant.id}?cart=${cart}#checkout` });
   }
   // paused, or closed with no time slots to pre-order: say so before asking anything
