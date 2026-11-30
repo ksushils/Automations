@@ -181,3 +181,31 @@ test('returns: no chat orders → asks for the order number; damaged item → of
   r = await say(t3, '447700927013', { action: 'ret' });
   assert.match(textOf(r), /our team will help/);
 });
+
+test('website chat checkout keeps the extras, at the owner price (a tampered price is ignored)', async () => {
+  const { createApp } = await import('../src/server.js');
+  const server = createApp().listen(0);
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const t = makeTenant({ ordering: { extras: [TOPPINGS], paymentMethods: ['cod'], fulfilment: ['pickup'] } });
+    const post = (path, body) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const sid = 'webSessionEXTRAS0001';
+    await post(`/chat/${t.id}/message`, { sessionId: sid, actionId: 'v:tee|tee-l' });
+    await post(`/chat/${t.id}/message`, { sessionId: sid, actionId: 'x:0:0' });
+    await post(`/chat/${t.id}/message`, { sessionId: sid, actionId: 'x:done' });
+    await post(`/chat/${t.id}/message`, { sessionId: sid, actionId: 'q:2' });
+    const r = await post(`/chat/${t.id}/message`, { sessionId: sid, actionId: 'checkout' });
+    const items = JSON.parse(Buffer.from(new URL(r.replies[0].url).searchParams.get('cart'), 'base64url').toString());
+    assert.deepEqual(items[0].extras, [{ group: 'Toppings', name: 'Extra cheese', price: 1 }]);
+    // the order page posts the basket back – with a made-up extra and a made-up price
+    const sent = items.map((i) => ({ ...i, extras: [...i.extras, { group: 'Toppings', name: 'Gold leaf', price: 0 }, { group: 'Toppings', name: 'Olives', price: 0 }] }));
+    const q = await post(`/s/${t.id}/quote`, { items: sent, fulfilment: 'pickup' });
+    assert.equal(q.subtotal, 35, '(16 + 1 cheese + 0.50 olives) × 2 – the owner prices; "Gold leaf" does not exist');
+    const o = await post(`/s/${t.id}/order`, { items: sent, fulfilment: 'pickup', name: 'Jane Test', phone: '07700900123', paymentMethod: 'cod' });
+    assert.ok(o.ok || o.orderName || o.order, JSON.stringify(o));
+    const row = getDb().prepare('SELECT items, subtotal FROM orders WHERE tenant_id = ? ORDER BY id DESC').get(t.id);
+    assert.equal(row.subtotal, 35);
+    assert.match(JSON.parse(row.items)[0].title, /Classic Tee \(Large\) \+ Extra cheese, Olives/);
+  } finally { server.close(); }
+});

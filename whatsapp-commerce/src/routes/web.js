@@ -12,6 +12,7 @@ import { updateContact } from '../bot/flows.js';
 import { recordConsent, defaultWording } from '../consent.js';
 import { checkoutQuestions, tipPercents, payTrustLine, preorderActive, preorderSlots } from '../bot/ordering.js';
 import { getDb } from '../db.js';
+import { groupsFor, extrasTotal, extrasLabel } from '../bot/addons.js';
 
 // the usual time slots, or the seasonal pre-order days (each until it's full)
 const webSlots = (t) => {
@@ -40,7 +41,7 @@ export function rateLimit({ windowMs = 60000, max = 30, key = (req) => req.ip } 
 export const whatsappReady = (t) => !!(t.settings.whatsapp?.phoneNumberId && t.settings.whatsapp?.accessToken);
 
 /** Re-price client items from the store (never trust browser prices). */
-async function priceItems(store, items) {
+async function priceItems(store, items, S = null) {
   const out = [];
   for (const i of (items || []).slice(0, 50)) {
     const p = await store.getProduct(String(i.productId)).catch(() => null);
@@ -48,7 +49,11 @@ async function priceItems(store, items) {
     const qty = Math.max(1, Math.min(99, Math.floor(Number(i.quantity) || 1)));
     if (!p || !v || !v.available) throw Object.assign(new Error(`${p?.title || 'An item'} is no longer available`), { status: 400 });
     if (v.stock !== undefined && v.stock !== null && v.stock !== '' && Number(v.stock) < qty) throw Object.assign(new Error(`Only ${v.stock} left of ${p.title}`), { status: 400 });
-    out.push({ productId: p.id, variantId: v.id, title: v.title === p.title ? p.title : `${p.title} (${v.title})`, price: v.price, quantity: qty });
+    // paid extras from the chat: only options the owner set up, at the owner's price (never the price the page sent)
+    const groups = S && Array.isArray(i.extras) && i.extras.length ? groupsFor(S, p) : [];
+    const extras = (i.extras || []).slice(0, 20).map((e) => { const g = groups.find((x) => x.name === e?.group); const o = g?.options.find((x) => x.name === e?.name); return o ? { group: g.name, name: o.name, price: o.price } : null; }).filter(Boolean);
+    const base = v.title === p.title ? p.title : `${p.title} (${v.title})`;
+    out.push({ productId: p.id, variantId: v.id, title: extras.length ? `${base} + ${extrasLabel(extras)}` : base, price: Math.round((Number(v.price) + extrasTotal(extras)) * 100) / 100, quantity: qty, ...(extras.length ? { extras } : {}) });
   }
   if (!out.length) throw Object.assign(new Error('Your cart is empty'), { status: 400 });
   return out;
@@ -63,7 +68,7 @@ export function webRouter() {
     const t = getTenant(req.params.tenantId);
     if (!t?.active) return res.sendStatus(404);
     try {
-      const items = await priceItems(getStore(t), req.body?.items);
+      const items = await priceItems(getStore(t), req.body?.items, t.settings);
       const co = { fulfilment: req.body?.fulfilment, address: req.body?.address, promoCode: req.body?.promoCode, tip: webTip(t, req.body?.tip) };
       const q = quote(t, items, co);
       const promo = co.promoCode ? validatePromo(t, co.promoCode, { sub: subtotal(items) }) : null;
@@ -86,7 +91,7 @@ export function webRouter() {
       const store = getStore(t);
       const methods = (S.ordering.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || S.ordering.paymentLinkUrl);
       const paymentMethod = methods.includes(b.paymentMethod) ? b.paymentMethod : methods[0];
-      const items = await priceItems(store, b.items);
+      const items = await priceItems(store, b.items, S);
       const slots = webSlots(t);
       const slot = slots.find((x) => x.id === b.slot) || null;
       if ((S.ordering.slots?.enabled || preorderActive(S.ordering, { timeZone: S.business.timezone })) && slots.length && !slot) return res.status(400).json({ error: 'Please choose a time slot' });
