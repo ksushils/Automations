@@ -15,6 +15,7 @@ import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
+import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
 import { notify, fetchMedia } from '../whatsapp/cloudApi.js';
 import { getDb, json } from '../db.js';
@@ -333,6 +334,16 @@ async function nextCheckoutStep(ctx) {
   const O = ctx.S.ordering;
   const sym = ctx.S.business.currencySymbol || '£';
 
+  // One-screen checkout form (WhatsApp Flows), when the business has set it up
+  if (ctx.store.type !== 'shopify_public' && !co.flowDone && flowCheckoutOn(ctx.S, ctx.conv.waId)) {
+    const ful = (O.fulfilment?.length ? O.fulfilment : ['delivery']).filter((f) => FUL_BUTTONS[f]);
+    const slots = O.slots?.enabled ? upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London' }) : [];
+    co.flowDone = 'sent';
+    co.flowToken = `checkout:${Math.random().toString(36).slice(2, 12)}`;
+    ctx.conv.data.slotOptions = slots;
+    ctx.conv.state = 'checkout_flow';
+    return ctx.reply(flowCheckoutMessage(ctx.S, { fulfilment: co.fulfilment ? [co.fulfilment] : ful, slots, address: ctx.customer.address, token: co.flowToken }));
+  }
   if (ctx.store.type === 'shopify_public') {
     // Delivery, tax and payment are chosen on the shop's Shopify checkout
     co.fulfilment = 'online_checkout';
@@ -436,6 +447,27 @@ async function quickOrder(ctx, text) {
   }
   ctx.conv.state = 'idle';
   return ctx.reply({ type: 'buttons', text: `${parts.join('\n\n')}\n\nAll correct?`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'cart', title: '✏️ Change basket' }, { id: 'browse', title: '🛍️ Add more' }] });
+}
+
+/** The one-screen checkout form came back: fill in what it gave, then carry on with the normal checkout. */
+function flowCheckoutAnswer(ctx, r = {}) {
+  const co = ctx.conv.data.checkout;
+  if (!co || co.flowToken !== r.flow_token || !ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, 'That form has expired – type *checkout* to start again.'));
+  co.flowDone = true;
+  const O = ctx.S.ordering;
+  const allowed = (O.fulfilment?.length ? O.fulfilment : ['delivery']).filter((f) => FUL_BUTTONS[f]);
+  if (allowed.includes(r.fulfilment)) co.fulfilment = r.fulfilment;
+  const address = String(r.address || '').trim().slice(0, 500);
+  if (co.fulfilment === 'delivery' && address.length >= 8) {
+    co.address = address;
+    updateCustomer(ctx.tenant.id, ctx.conv.waId, { address });
+    ctx.customer.address = address;
+  }
+  const slot = (ctx.conv.data.slotOptions || []).find((x) => x.id === r.slot);
+  if (slot) { co.slot = slot; delete ctx.conv.data.slotOptions; }
+  const note = String(r.note || '').trim().slice(0, 300);
+  if (note) co.note = note;
+  return nextCheckoutStep(ctx);
 }
 
 /** An answer to a checkout question (typed), or a skip (null). */
@@ -1024,6 +1056,11 @@ async function handleText(ctx, raw) {
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
+  // typed instead of opening the one-screen form: carry on with the normal step-by-step checkout
+  if (ctx.conv.state === 'checkout_flow' && ctx.conv.data.checkout && !COMMANDS.has(t) && !GREETING.test(t)) {
+    ctx.conv.data.checkout.flowDone = 'skipped';
+    return nextCheckoutStep(ctx);
+  }
   if (ctx.conv.state === 'checkout_tip' && ctx.conv.data.checkout && t !== 'cancel') {
     if (/^(no|nope|no thanks|no thank you|skip|none|0|£0)$/.test(t)) return handleAction(ctx, 'tip:0');
     const m = t.match(/^(?:£|\$|€)?\s*(\d{1,3}(?:\.\d{1,2})?)\s*(%|percent)?$/);
@@ -1220,10 +1257,12 @@ export async function handleInbound(tenant, event, send) {
   }
 
   try {
-    const busy = ['awaiting_address', 'awaiting_qty', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question'].includes(conv.state);
+    const busy = ['awaiting_address', 'awaiting_qty', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
     let flow = null;
     if (event.kind === 'action' && event.id.startsWith('flow:')) {
       if (!(await handleFlowButton(ctx, event.id))) ctx.reply(mainMenu(ctx));
+    } else if (event.kind === 'form' && String(event.response?.flow_token || '').startsWith('checkout:')) {
+      await flowCheckoutAnswer(ctx, event.response);
     } else if (event.kind === 'form') {
       if (!(await handleFlowForm(ctx, event.response))) ctx.reply({ type: 'text', text: 'Thanks – we received your details ✅' });
     } else if (event.kind === 'native_order') {

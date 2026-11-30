@@ -85,6 +85,7 @@ export function defaultSettings(name) {
       serviceCharge: { percent: 0, fixed: 0, label: '' },
       questions: '', // one per line, * at the end = required (e.g. "Any allergies?")
     },
+    missedCall: { enabled: false, key: '', message: '', template: '', language: 'en_GB' }, // src/missedCall.js
     loyalty: { enabled: false, stamps: 10, rewardValue: 5, minSpend: 0, label: '' }, // stamp card (src/loyalty.js)
     results: { marketplaceRate: 14 }, // "commission kept" compares with a delivery app taking this % (src/wins.js)
     ads: { spend: {} }, // { adId: £ spent } for the ad results table

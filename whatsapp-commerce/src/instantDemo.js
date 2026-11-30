@@ -6,6 +6,7 @@ import { detectWebsite, importUrl, sitemapPages, listDocs, rankPaths, lastResort
 import { chatCompletion, directConfigured } from './ai/direct.js';
 import { randomToken } from './crypto.js';
 import { rateLimit } from './routes/web.js';
+import { demoPhoneLink, forgetDemo } from './demoHost.js';
 
 /*
  * "Your assistant in 60 seconds": a visitor types their website on our homepage, we read a dozen of its pages
@@ -152,6 +153,7 @@ export function claimDemo(token, { name, email }) {
   if (name) getDb().prepare('UPDATE tenants SET name = ? WHERE id = ?').run(name, t.id);
   getDb().prepare("UPDATE tenants SET owner_email = ?, trial_ends_at = datetime('now', ?), subscription_status = 'trialing' WHERE id = ?").run(email, `+${config.trialDays} days`, t.id);
   getDb().prepare('DELETE FROM kv WHERE key = ?').run(`idemo:${token}`);
+  forgetDemo(t.id); // the demo's phone code stops (their own number is connected later)
   const { adminKey } = rotateKeys(t.id);
   return { tenant: getTenant(t.id), adminKey };
 }
@@ -162,6 +164,7 @@ export function cleanupDemos(now = Date.now()) {
   for (const t of listTenants()) {
     if (!isDemo(t) || Date.parse(t.settings.demo.expiresAt) > now) continue;
     getDb().prepare('DELETE FROM kv WHERE key IN (?, ?)').run(`idemo:${t.settings.demo.token}`, `idemo_state:${t.settings.demo.token}`);
+    forgetDemo(t.id);
     deleteTenant(t.id);
     n++;
   }
@@ -183,6 +186,10 @@ function demoPage(token, s, layout) {
   <div id="ready" ${s?.status === 'ready' ? '' : 'hidden'}>
     <h2 style="margin-top:0">Try asking</h2>
     <div id="chips" class="chips"></div>
+    <div class="card" id="onphone" style="margin-top:18px" hidden><h3 style="margin-top:0">📱 Try it on your own WhatsApp</h3>
+      <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div id="qr" style="background:#fff;padding:8px;border-radius:8px;line-height:0" aria-label="QR code"></div>
+      <div style="flex:1;min-width:200px"><p class="mute" style="margin-top:0">Scan with your phone camera, or tap the button on your phone. WhatsApp opens with a code – press send, and your assistant answers you right there, just like your customers would see it.</p>
+      <p><a class="btn" id="phonelink" href="#" target="_blank" rel="noopener">Open in WhatsApp</a></p><p class="mute" style="font-size:13px">Sent from our demo number. Type <b>exit demo</b> to stop.</p></div></div></div>
     <div class="card" id="twin" style="margin-top:18px" hidden><h3 style="margin-top:0">What your assistant learnt</h3><p class="mute" id="twinsum"></p><div id="twinlist"></div>
       <details style="margin-top:8px"><summary class="mute">Pages it read</summary><ul class="mute" id="twinpages" style="font-size:14px"></ul></details>
       <p class="mute" style="font-size:13px">Found by reading your pages with fixed rules, not AI guesses. Where something is missing, the assistant says so instead of making it up.</p></div>
@@ -221,6 +228,11 @@ function demoPage(token, s, layout) {
     $('chips').innerHTML = ''; (st.suggestions || []).forEach((q) => { const b = document.createElement('button'); b.textContent = q; b.onclick = () => ask(q); $('chips').appendChild(b); });
     // the real website chat (calendar, buttons, file upload), shown inside the phone
     twin();
+    if (st.phone) {
+      $('phonelink').href = st.phone; $('onphone').hidden = false;
+      const draw = () => { try { const q = window.qrcode(0, 'M'); q.addData(st.phone); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: false }); } catch (e) { $('qr').hidden = true; } };
+      if (window.qrcode) draw(); else { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'; s.onload = draw; s.onerror = () => { $('qr').hidden = true; }; document.body.appendChild(s); }
+    }
     if (!window.__waChat) { $('wbox').innerHTML = ''; const sc = document.createElement('script'); sc.src = '/chat-widget/' + encodeURIComponent(tenant) + '.js'; sc.setAttribute('data-embed', '#wbox'); document.body.appendChild(sc); }
   }
   const h = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -246,7 +258,7 @@ function demoPage(token, s, layout) {
     if (st.status === 'failed' || st.status === 'gone') { $('progress').hidden = true; $('failed').hidden = false; $('ferr').textContent = st.error || 'This demo has expired.'; $('h').textContent = 'Sorry about that'; return; }
     setTimeout(poll, 1500);
   }
-  ${s?.status === 'ready' ? `ready(${JSON.stringify({ tenantId: s.tenantId, name: s.name, pages: s.pages, origin: s.origin, shopify: !!s.shopify, suggestions: s.suggestions || [] }).replace(/</g, '\\u003c')});` : 'poll();'}
+  ${s?.status === 'ready' ? `ready(${JSON.stringify({ tenantId: s.tenantId, name: s.name, pages: s.pages, origin: s.origin, shopify: !!s.shopify, suggestions: s.suggestions || [], phone: s.tenantId ? demoPhoneLink(s.tenantId) : null }).replace(/</g, '\\u003c')});` : 'poll();'}
 })();
 </script>`;
   return layout('/try', body, { title: `${s?.name ? s.name + ' – ' : ''}your AI assistant demo`, description: 'Your own AI assistant, built from your website.', noindex: true });
@@ -279,7 +291,7 @@ export function instantDemoRouter(layout) {
   });
   r.get('/try/:token/status', (req, res) => {
     const s = state(req.params.token);
-    res.set('Cache-Control', 'no-store').json(s ? { status: s.status, step: s.step, pages: s.pages, name: s.name, origin: s.origin, shopify: !!s.shopify, suggestions: s.suggestions || [], tenantId: s.status === 'ready' ? s.tenantId : undefined, error: s.error } : { status: 'gone' });
+    res.set('Cache-Control', 'no-store').json(s ? { status: s.status, step: s.step, pages: s.pages, name: s.name, origin: s.origin, shopify: !!s.shopify, suggestions: s.suggestions || [], tenantId: s.status === 'ready' ? s.tenantId : undefined, phone: s.status === 'ready' && s.tenantId ? demoPhoneLink(s.tenantId) : null, error: s.error } : { status: 'gone' });
   });
   return r;
 }

@@ -632,6 +632,15 @@ export function adminRouter() {
       { key: 'name' }, { key: 'wa_id', label: 'whatsapp' }, { key: 'email' }, { key: 'address' }, { key: 'opted_in_marketing', label: 'offers_opt_in' }, { key: 'orders' }, { key: 'spent' }, { key: 'created_at', label: 'first_seen' }, { key: 'last_seen_at', label: 'last_seen' },
     ]));
   });
+  // Menu photo / PDF → a draft list of products (nothing saved; the dashboard shows it, the owner presses Add)
+  r.post('/tenants/:tenantId/catalogue/from-photo', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { readMenu } = await import('../menuImport.js');
+    try {
+      const buf = Buffer.from(String(req.body?.data || '').replace(/^data:[^,]*,/, ''), 'base64');
+      const existing = (req.tenant.settings.store?.manual?.products || []).map((p) => p.id);
+      res.json(await readMenu(req.tenant.id, buf, req.body?.mime, { existingIds: existing }));
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Reading the menu failed – try again, or a clearer photo.' }); }
+  }));
   r.post('/tenants/:tenantId/catalogue/import', requireTenant, requireOwner, (req, res) => {
     const { products, errors } = productsFromCsv(req.body?.csv || '');
     if (errors.length) return res.status(400).json({ error: 'CSV has problems', errors: errors.slice(0, 20) });
@@ -667,6 +676,17 @@ export function adminRouter() {
     }
     res.json({ tenant: view(updated) });
   });
+  // The secret link the shop's phone provider calls on a missed call (made on first view)
+  r.get('/tenants/:tenantId/missed-call-link', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { ensureMissedCallKey } = await import('../missedCall.js');
+    const key = ensureMissedCallKey(req.tenant);
+    res.json({ url: `${config.publicUrl}/hooks/missed-call/${req.tenant.id}?key=${key}`, enabled: !!req.tenant.settings.missedCall?.enabled });
+  }));
+  // One-screen checkout (WhatsApp Flows): create + publish the form on the business's WhatsApp account
+  r.post('/tenants/:tenantId/flow-checkout/setup', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { setupFlowCheckout } = await import('../flowCheckout.js');
+    try { res.json(await setupFlowCheckout(req.tenant)); } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  }));
   // Orders open / busy / paused: staff can switch it too (Orders page), without touching other settings
   r.post('/tenants/:tenantId/ordering-status', requireTenant, (req, res) => {
     const status = String(req.body?.status || '');

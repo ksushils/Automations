@@ -77,7 +77,7 @@ export function toGraphPayload(to, msg) {
         interactive: {
           type: 'flow',
           body: { text: clip(msg.text, 1024) },
-          action: { name: 'flow', parameters: { flow_message_version: '3', flow_token: msg.token, flow_id: String(msg.flowId), flow_cta: clip(msg.cta || 'Open form', 20), flow_action: 'navigate', ...(msg.screen ? { flow_action_payload: { screen: msg.screen } } : {}) } },
+          action: { name: 'flow', parameters: { flow_message_version: '3', flow_token: msg.token, flow_id: String(msg.flowId), flow_cta: clip(msg.cta || 'Open form', 20), flow_action: 'navigate', ...(msg.screen ? { flow_action_payload: { screen: msg.screen, ...(msg.data ? { data: msg.data } : {}) } } : {}) } },
         },
       };
     case 'template':
@@ -120,7 +120,7 @@ export function logMessage(tenantId, waId, direction, msg, waMessageId = null, {
  */
 export const senderId = (W = {}) => W.senderIdOverride || W.phoneNumberId;
 
-async function graphPost(tenant, pathPart, body) {
+export async function graphPost(tenant, pathPart, body) {
   const { accessToken } = tenant.settings.whatsapp;
   const res = await fetch(`https://graph.facebook.com/${config.graphVersion}/${pathPart}`, {
     method: 'POST',
@@ -140,11 +140,13 @@ async function graphPost(tenant, pathPart, body) {
 /**
  * Create a sender for a tenant. In simulator mode (sink provided) messages are captured instead of sent.
  */
-export function createSender(tenant, { sink } = {}) {
+// logAs: send through this business's number but record the message for another (a demo on the platform number)
+export function createSender(tenant, { sink, logAs } = {}) {
+  const owner = logAs || tenant;
   return async function send(to, msg) {
-    if (!String(to).startsWith('qa:')) msg = trackMessage(tenant, to, msg);
-    logMessage(tenant.id, to, 'out', msg);
-    bumpUsage(tenant.id, 'outbound');
+    if (!String(to).startsWith('qa:')) msg = trackMessage(owner, to, msg);
+    logMessage(owner.id, to, 'out', msg);
+    bumpUsage(owner.id, 'outbound');
     if (sink) {
       sink.push(msg);
       return { simulated: true };

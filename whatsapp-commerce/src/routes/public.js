@@ -6,6 +6,7 @@ import { findOrderByReceipt, getOrder, updateOrder, notifyStaff, STATUS_TEXT, pa
 import { money } from '../bot/cart.js';
 import { orderingState, checkoutQuestions, tipPercents } from '../bot/ordering.js';
 import { loyaltyCard } from '../loyalty.js';
+import { rateLimit } from './web.js';
 import { verifyStripeSignature } from '../payments/stripe.js';
 import { bookingDepositPaid } from '../bookings.js';
 import { handlePlatformStripeEvent } from '../platform.js';
@@ -208,6 +209,16 @@ export function publicRouter() {
     res.type('text/calendar; charset=utf-8').set('Content-Disposition', `attachment; filename="booking-${b.id}.ics"`).set('Cache-Control', 'no-store').send(icsFile(t, b));
   });
   r.get('/paid', (req, res) => res.type('html').send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment received</title><body style="font:17px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;text-align:center"><h1>✅ Thank you!</h1><p>Your payment went through. You will get a confirmation in your chat in a moment – you can close this page.</p></body>'));
+  // Missed call from the shop's phone provider (Twilio "From", or from=…) → WhatsApp or a call-back task
+  const missed = async (req, res) => {
+    const { handleMissedCall } = await import('../missedCall.js');
+    const b = req.body || {};
+    const out = await handleMissedCall(req.params.tenantId, req.query.key, b.from || b.From || b.caller || req.query.from).catch((e) => { console.warn('[missed call]', e.message); return { status: 500 }; });
+    res.status(out.status).json({ ok: out.status === 200, outcome: out.outcome || null });
+  };
+  r.post('/hooks/missed-call/:tenantId', rateLimit({ max: 60 }), express.urlencoded({ extended: false, limit: '20kb' }), missed);
+  r.get('/hooks/missed-call/:tenantId', rateLimit({ max: 60 }), missed);
+
   r.get('/r/:token', (req, res) => {
     const o = findOrderByReceipt(req.params.token);
     const t = o && getTenant(o.tenant_id);

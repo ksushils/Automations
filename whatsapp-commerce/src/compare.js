@@ -17,7 +17,6 @@ export const COMPARISONS = [
       'More mature and much bigger: Wati says it has 16,000+ customers in 190+ countries and over 100 integrations.',
       'Longer support hours: 24x7 email and chat support from its Pro plan up, per its pricing page.',
       'A 7-day free trial you can start yourself, with no credit card.',
-      'No set-up fee. If you are happy to set it up yourself, it costs less to get started.',
       'A wider toolkit for marketing teams: CRM integrations such as HubSpot and Salesforce on higher plans.',
     ],
     different: [
@@ -28,8 +27,8 @@ export const COMPARISONS = [
       'UK consent records for marketing (PECR) are built in, along with a data processing agreement.',
     ],
     rows: [
-      ['Starting price shown', 'Growth £49 a month, billed annually (Pro £99, Business £229)', 'Starter £29 a month, billed monthly, plus set-up from £500'],
-      ['Set-up', 'Self-serve; dedicated onboarding is a paid add-on (included on annual plans)', 'Done for you, included in the set-up fee'],
+      ['Starting price shown', 'Growth £49 a month, billed annually (Pro £99, Business £229)', 'Starter £29 a month, billed monthly, no set-up fee (done-for-you set-up from £500 is optional)'],
+      ['Set-up', 'Self-serve; dedicated onboarding is a paid add-on (included on annual plans)', 'Our AI sets it up from your website and we check it; done-for-you set-up optional'],
       ['Free trial', '7 days, self-serve', 'The website assistant on your own site before you pay monthly'],
       ['AI assistant', 'AI agents included, with monthly AI credits; more credits £23 a month', '300 / 3,000 / 20,000 AI replies a month by plan'],
       ['WhatsApp message fees', 'Billed per message; varies by country and template type', 'Billed by Meta directly to your own Meta account'],
@@ -37,10 +36,10 @@ export const COMPARISONS = [
       ['Support', 'From 24x5 email (Growth) to 24x7 chat with dedicated CSMs (Business)', 'Email; same-day phone on Managed'],
     ],
     pickThem: 'You have someone who will learn the platform and run campaigns, you want lots of integrations, or you are outside the UK.',
-    pickUs: 'You want it working without learning a dashboard, you take orders by message, and you would rather pay once for set-up than spend your evenings on it.',
+    pickUs: 'You want it working without learning a dashboard, you take orders by message, and you would rather it was set up for you than spend your evenings on it.',
     faq: [
       ['Can I move from Wati to you?', 'In most cases, yes. Meta lets a WhatsApp number move between providers. We help with the switch as part of set-up, and your customers keep messaging the same number.'],
-      ['Is Wati cheaper?', 'To get started, yes: Wati has no set-up fee and you set it up yourself. Month to month, our Starter plan is lower than Wati\'s Growth plan, but we charge for set-up because we do the work.'],
+      ['Is Wati cheaper?', 'Neither of us charges a set-up fee to get started. Month to month, our Starter plan is lower than Wati\'s Growth plan. We also offer an optional done-for-you set-up if you would rather not do it yourself.'],
     ],
   },
   {
@@ -65,8 +64,8 @@ export const COMPARISONS = [
       'One price list, in pounds. Interakt\'s prices are in dollars and rupees, with message prices shown for Indian numbers.',
     ],
     rows: [
-      ['Starting price shown', 'Growth $55 a month plus taxes (Advanced $69); Enterprise on request', 'Starter £29 a month, plus set-up from £500'],
-      ['Set-up', 'Self-serve, with assisted onboarding on some plans', 'Done for you, included in the set-up fee'],
+      ['Starting price shown', 'Growth $55 a month plus taxes (Advanced $69); Enterprise on request', 'Starter £29 a month, no set-up fee (done-for-you set-up from £500 is optional)'],
+      ['Set-up', 'Self-serve, with assisted onboarding on some plans', 'Our AI sets it up from your website and we check it; done-for-you set-up optional'],
       ['AI assistant', 'AI agents as an add-on ($74.99 a month on Growth and Advanced)', 'Included: 300 / 3,000 / 20,000 AI replies a month'],
       ['WhatsApp message fees', 'Charged by template type; "No Templates Markups" listed on the top tier', 'Billed by Meta directly to your own Meta account'],
       ['Currency and market', 'USD and INR; message prices shown for Indian numbers', 'GBP; built for UK businesses'],
@@ -88,7 +87,7 @@ export const COMPARISONS = [
     description: 'An honest comparison of AiSensy and a done-for-you WhatsApp assistant for UK shops: where AiSensy is better, where we differ, and who should pick which.',
     intro: 'AiSensy is a fast-growing WhatsApp marketing platform from India, with a free plan and free onboarding. Here is where it is stronger, where we are different, and how to decide.',
     better: [
-      'A Free Forever plan, plus free onboarding with its team and no set-up fee.',
+      'A Free Forever plan, plus free onboarding with its team.',
       'Very large: AiSensy says it is trusted by 250,000+ businesses in 68+ countries.',
       'An official WhatsApp Business Solution Provider, and it says it is SOC 2 compliant and ISO 27001 certified.',
       'Strong for broadcast marketing campaigns, which is what it is built around.',
@@ -102,8 +101,8 @@ export const COMPARISONS = [
       'Works with WooCommerce and your own product list as well as Shopify.',
     ],
     rows: [
-      ['Starting price shown', 'Free Forever plan; paid plans priced in rupees (separate dollar price list)', 'Starter £29 a month, plus set-up from £500'],
-      ['Set-up', 'Self-serve, with free onboarding from its team', 'Done for you, included in the set-up fee'],
+      ['Starting price shown', 'Free Forever plan; paid plans priced in rupees (separate dollar price list)', 'Starter £29 a month, no set-up fee (done-for-you set-up from £500 is optional)'],
+      ['Set-up', 'Self-serve, with free onboarding from its team', 'Our AI sets it up from your website and we check it; done-for-you set-up optional'],
       ['AI assistant', 'AI Agent Builder add-on (₹1,350 a month with 1,000 AI messages); chatbot builder add-on', 'Included: 300 / 3,000 / 20,000 AI replies a month'],
       ['WhatsApp message fees', 'Prepaid conversation credits, charged at Meta\'s rates', 'Billed by Meta directly to your own Meta account'],
       ['Currency and market', 'INR for India, with a separate USD price list', 'GBP; built for UK businesses'],
