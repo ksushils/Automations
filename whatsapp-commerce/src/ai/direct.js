@@ -12,7 +12,7 @@ import { retrieve } from './rag.js';
 import { TOOL_DEFS, runTool } from './storeTools.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
-import { orderingState, upcomingClosures } from '../bot/ordering.js';
+import { orderingState, upcomingClosures, preorderActive } from '../bot/ordering.js';
 
 /*
  * Direct AI mode: talks to any OpenAI-compatible chat API (OpenRouter by default) – no Dify needed.
@@ -166,6 +166,8 @@ export function liveOrderingNote(S, { now = new Date() } = {}) {
   else if (st.mode === 'closed') line = st.ok ? `The shop is closed right now but takes pre-orders for later times. ${st.message}` : `The shop is closed for orders right now. ${st.message}`;
   else if (st.mode === 'busy') line = `The shop is very busy: orders are taking ${st.waitMinutes ? `about ${st.waitMinutes} minutes` : 'longer than usual'}. Mention it if they ask about ordering or waiting times.`;
   else if (st.waitMinutes) line = `Orders are usually ready in about ${st.waitMinutes} minutes.`;
+  const pre = preorderActive(O, { now, timeZone: S.business?.timezone || 'Europe/London' });
+  if (pre) line = `${line ? line + ' ' : ''}${pre.name} pre-orders are open${pre.until ? ` until ${pre.until}` : ''}, for ${pre.days.join(', ')} (customers choose the day at checkout).`;
   const off = upcomingClosures(O, { now, timeZone: S.business?.timezone || 'Europe/London' }).filter((c) => c.label !== 'today' || st.mode !== 'closed');
   if (off.length) line = `${line ? line + ' ' : ''}Days the shop is closed soon: ${off.map((c) => `${c.label}${c.note && c.note !== 'closed' ? ` (${c.note})` : ''}`).join(', ')}.`;
   return line || hours ? `Ordering right now (live – this overrides anything older):\n${line}${hours}`.trim() : '';
@@ -250,17 +252,19 @@ export async function directTurn(ctx, text) {
       const extra = [S.ordering?.deliveryFee, S.ordering?.freeDeliveryOver, S.ordering?.minimumOrder, ...(ctx.conv.cart || []).map((i) => i.price), ...catalogue];
       // amounts the assistant already gave earlier in this chat were checked against the shop's information then
       const earlier = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join(' ');
-      const g = guardPrices(answer, kb, { productText: `${productText} ${earlier}`, extra, customerText: text });
+      // what the owner wrote in Settings (about / FAQ) is the shop's own information, like its pages
+      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}`;
+      const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, extra, customerText: text });
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –
       // not our generic or trade rules, whose example figures would otherwise let an invented "14 days" through)
-      const tg = guardTimes(g.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${productText}\n${liveNote}`, customerText: text });
+      const tg = guardTimes(g.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${productText}\n${liveNote}\n${ownerText}`, customerText: text });
       if (tg.blocked.length) console.log('[time guard]', ctx.tenant.id, tg.blocked.join(', '));
       // …and no invented town ("based in Ipswich" when the site only says Suffolk)
-      const pg = guardPlaces(tg.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}`, customerText: text });
+      const pg = guardPlaces(tg.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${ownerText}`, customerText: text });
       if (pg.blocked.length) console.log('[place guard]', ctx.tenant.id, pg.blocked.join(', '));
       // …no invented email or phone number, and no "from £2 to £16" range the menu doesn't state
-      const facts = `${shopFactsOnly(messages[0].content)}\n${earlier}`;
+      const facts = `${shopFactsOnly(messages[0].content)}\n${earlier}\n${ownerText}`;
       const cg = guardContacts(pg.answer, kb, { extra: facts, customerText: text });
       if (cg.blocked.length) console.log('[contact guard]', ctx.tenant.id, cg.blocked.join(', '));
       const rg = guardRanges(cg.answer, [...kb, { text: `${facts}\n${productText}` }]);

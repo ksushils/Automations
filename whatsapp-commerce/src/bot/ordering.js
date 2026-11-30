@@ -168,6 +168,30 @@ export function readyText(S, { fulfilment, slot, now = new Date() } = {}) {
   return fulfilment === 'pickup' ? `⏱️ Ready for collection in about ${st.waitMinutes} minutes.` : `⏱️ Estimated delivery in about ${st.waitMinutes} minutes.`;
 }
 
+// ---------- seasonal pre-orders ----------
+/**
+ * ordering.preorder = { enabled, name: 'Christmas', until: '2026-12-20', days: ['2026-12-23', '2026-12-24'], perDay: 40 }
+ * While open (today ≤ until), checkout offers only those days, each until perDay orders are booked on it.
+ */
+export function preorderActive(O, { now = new Date(), timeZone = 'Europe/London' } = {}) {
+  const P = O?.preorder;
+  if (!P?.enabled || !Array.isArray(P.days) || !P.days.length) return null;
+  const today = ymdIn(now, timeZone);
+  if (P.until && today > String(P.until).slice(0, 10)) return null;
+  const days = P.days.map((d) => String(d).slice(0, 10)).filter((d) => d >= today).sort();
+  return days.length ? { name: String(P.name || 'Pre-orders').slice(0, 40), until: P.until || null, days, perDay: Math.max(0, Number(P.perDay) || 0) } : null;
+}
+
+const dayLabel = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** The pre-order days as checkout slots, without the full ones. countOn(label) → orders already on that day. */
+export function preorderSlots(O, { now, timeZone, countOn = () => 0 } = {}) {
+  const P = preorderActive(O, { now, timeZone });
+  if (!P) return [];
+  return P.days.map((d) => ({ id: `${d}|preorder`, label: `${dayLabel(d)} · ${P.name}` }))
+    .filter((s) => !P.perDay || countOn(s.label) < P.perDay);
+}
+
 // ---------- tips & service charge ----------
 export function tipPercents(O) {
   if (!O?.tips?.enabled) return [];

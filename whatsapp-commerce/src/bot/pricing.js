@@ -2,6 +2,7 @@ import { getDb } from '../db.js';
 import { subtotal } from './cart.js';
 import { serviceCharge, serviceLabel, tipAmount, closedOn } from './ordering.js';
 import { findReward } from '../loyalty.js';
+import { findVoucher, checkReferral } from '../rewards.js';
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -48,6 +49,13 @@ export function validatePromo(tenant, code, { sub, waId, now = new Date() }) {
   const sym = tenant.settings.business.currencySymbol || '£';
   const promo = findPromo(O, code);
   if (!promo) {
+    // a gift voucher (anyone, once) or a friend's referral code (first order only)
+    const g = findVoucher(tenant.id, code);
+    if (g && !g.used) return { ok: true, promo: { code: g.code, type: 'fixed', value: g.value }, discount: Math.min(round(g.value), sub), freeDelivery: false };
+    if (g?.used) return { ok: false, reason: `Gift voucher ${g.code} has already been used.` };
+    const ref = checkReferral(tenant, code, waId);
+    if (ref?.ok) return { ok: true, promo: { code: ref.code, type: 'fixed', value: ref.value }, discount: Math.min(round(ref.value), sub), freeDelivery: false };
+    if (ref && !ref.ok) return { ok: false, reason: ref.reason };
     // a stamp-card reward code: this customer's own, once
     const r = findReward(tenant.id, code, waId);
     if (r && !r.used) return { ok: true, promo: { code: r.code, type: 'fixed', value: r.value }, discount: Math.min(round(r.value), sub), freeDelivery: false };

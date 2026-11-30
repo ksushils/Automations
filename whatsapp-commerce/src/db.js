@@ -543,7 +543,19 @@ export function initDb(file = config.databasePath) {
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_loyalty_code ON loyalty_rewards(tenant_id, code);
-  CREATE INDEX IF NOT EXISTS idx_loyalty_customer ON loyalty_rewards(tenant_id, wa_id);`);
+  CREATE INDEX IF NOT EXISTS idx_loyalty_customer ON loyalty_rewards(tenant_id, wa_id);
+  CREATE TABLE IF NOT EXISTS gift_vouchers (  -- src/rewards.js: sold in the chat, paid by Stripe, used once at checkout
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    value REAL NOT NULL,
+    buyer_wa_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unpaid',
+    stripe_session_id TEXT,
+    paid_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_voucher_code ON gift_vouchers(tenant_id, code);`);
   return db;
 }
 

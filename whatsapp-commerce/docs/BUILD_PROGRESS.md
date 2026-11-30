@@ -23,6 +23,20 @@ Read this first when you resume work. Item IDs (R0.1 and so on) are defined in `
 - **Tests:** 367 of 367 pass locally on Node 24 (batch 16). They run again inside the Node 22 image during the deploy.
 - **Real-model AI evaluation on the live server:** 15/15 passed after two fixes (see `END_TO_END_TEST_RESULTS.md`).
 
+## Batch 25 (30 Nov 2026): gift vouchers, friend codes, diets, pre-orders, monthly report, trade pages
+- **Gift vouchers** (`rewards.js`, `settings.vouchers`): "gift voucher" in the chat → amount → Stripe → a GIFT-XXXXXX code to forward; anyone can use it once, up to its value (table `gift_vouchers`; the Stripe webhook handles `metadata.voucher_id`).
+- **Friend codes** (`settings.referral`): "refer" → the customer's REF-XXXXXX code and a message to forward; a new customer's first order gets the value off; when it's paid or collected the friend gets a one-off THANKS- code on WhatsApp. Offered on order confirmations.
+- **Dietary and allergen filters** (`diet.js`): products in the built-in catalogue can carry `dietary` and `allergens` (owner-checked only). "Any vegan options?" lists the marked ones; "dairy free?" only counts products with an allergen list; every answer asks customers to tell the shop about allergies (FSA guidance). Product views show them.
+- **Seasonal pre-orders** (`ordering.preorder`): name, last order day, collection/delivery days, most per day. Checkout (WhatsApp and website) offers only those days until each is full; the AI is told.
+- **Monthly owner report** (`wins.monthlyReport`, `GET /api/tenants/:id/report?month=`): one printable page – chats, new customers, orders, leads, bookings, money and commission kept, QR/link and ad sources, top questions, unanswered count. Overview → "Monthly report".
+- **Trade pages**: /for-cafes, /for-florists, /for-garages, /for-cleaners, /for-shops, /for-clinics (one template, only real features), in the footer and sitemap.
+- **Answer guards** now count what the owner wrote in Settings (about / FAQ) as the shop's own information – the live site assistant was removing its own £29/£79/£249 prices.
+- **Our own assistant is live on wa.karatit.com** (super admin Setup action; business `whatsapp-commerce-website-ljpx`).
+- **Tests:** `test/batch25-extras.test.js` (5). 462 of 462 pass.
+
+## Batch 24 (30 Nov 2026): easier to sell
+- `/try` (was a 404), consistent trial wording, a pricing trust line; print & share kit (`/kit/<id>`); days off and bank holidays (also by text from a staff phone); the delivery-app commission calculator (`/commission-calculator`). 6 tests.
+
 ## Batch 23 (30 Nov 2026): round 5 – 30 new sites, the closer, reading more websites
 **Round 5** (our own run on the live server, `trySites --sales`): 30 new UK small-business sites, about 20 trades and 15 site builders (Shopify, WordPress/Woo, Squarespace, Wix, GoDaddy, Google Sites, Odoo, Square Online, Jimdo, Drupal, Magento, Next.js, hand-coded, one-page sites, PDF menus). A buyer's journey was added to the standard questions ("what would you recommend", "a bit more than I wanted", "I'll think about it", "I want to go ahead", "my name is Sam, 07700 …").
 - 24 of 30 sites read. 75% of replies offered a next step (buttons, list or link); only 65% in the buying part.
