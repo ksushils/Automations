@@ -16,6 +16,10 @@ import { orderingState, readyText, tipPercents, checkoutQuestions } from './orde
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
+import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
+import { captureLead } from '../leads.js';
+
+const isWebChat = (ctx) => String(ctx.conv.waId).startsWith('web:');
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
 import { notify, fetchMedia } from '../whatsapp/cloudApi.js';
 import { getDb, json } from '../db.js';
@@ -261,7 +265,7 @@ async function chooseVariant(ctx, productId, variantId) {
   });
 }
 
-function addPending(ctx, qty) {
+async function addPending(ctx, qty) {
   const pending = ctx.conv.data.pending;
   if (!pending) return ctx.reply(mainMenu(ctx));
   if (pending.stock !== null && pending.stock !== undefined && pending.stock !== '') {
@@ -283,10 +287,14 @@ function addPending(ctx, qty) {
   ctx.conv.data.reminded = false;
   ctx.conv.state = 'idle';
   const sym = ctx.S.business.currencySymbol || '£';
+  // one add-on, only from what this shop's customers really buy together (no suggestion when there's no history)
+  const addOnId = ctx.S.ordering?.addOns === false ? null : boughtTogether(getDb(), ctx.tenant.id, ctx.conv.cart.map((i) => i.productId));
+  const addOn = addOnId ? await ctx.store.getProduct(addOnId).catch(() => null) : null;
+  const offer = addOn && addOn.available !== false ? addOn : null;
   ctx.reply({
     type: 'buttons',
-    text: `Added ${qty} × ${pending.title} to your cart ✅\nCart subtotal: *${money(subtotal(ctx.conv.cart), sym)}*`,
-    buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Keep shopping' }, { id: 'cart', title: '🛒 View cart' }],
+    text: `Added ${qty} × ${pending.title} to your cart ✅\nCart subtotal: *${money(subtotal(ctx.conv.cart), sym)}*${offer ? `\n\n💡 Customers often add *${offer.title}* (${money(offer.price, sym)}).` : ''}`,
+    buttons: [{ id: 'checkout', title: '✅ Checkout' }, offer ? { id: `p:${offer.id}`, title: shortLabel(`➕ ${offer.title}`) } : { id: 'browse', title: '🛍️ Keep shopping' }, { id: 'cart', title: '🛒 View cart' }],
   });
 }
 
@@ -1137,6 +1145,23 @@ async function handleText(ctx, raw) {
   const os = t.match(/(?:order|track|tracking|status)\D{0,15}#?\s*(\d{3,})/) || (t.match(/^#(\d{3,})$/));
   if (os) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
+
+  // The closer (src/closer.js): details typed in → a lead; "I want to go ahead" → the ways to go ahead; "I'll think
+  // about it" → keep the door open. Fixed rules, before the AI, so a keen customer is never asked "what do you want?" again.
+  if (ctx.S.ai?.closer !== false && !String(ctx.conv.waId).startsWith('qa:')) {
+    const topic = String(ctx.conv.data.lastTopic || 'general').replace(/[\r\n]+/g, ' ').slice(0, 60); // what they were asking about, not this sentence
+    const contact = contactIn(text);
+    if (contact && (contact.phone || contact.email)) {
+      return captureLead(ctx, { kind: contact.phone || !isWebChat(ctx) ? 'call' : 'email', topic, name: contact.name || ctx.customer?.name || '', phone: contact.phone, email: contact.email, message: text });
+    }
+    if (WANTS_TO_PROCEED.test(text) && t.split(/\s+/).length <= 16) {
+      const buttons = proceedButtons({ cart: ctx.conv.cart.length > 0, bookings: bookingsEnabled(ctx.S), shop: !bookingsOnly(ctx), quotes: quotesOn(ctx.S) }, topic);
+      return ctx.reply({ type: 'buttons', text: `Great – let's get you sorted! 🙌 Pick how you'd like to go ahead:${ctx.conv.cart.length ? `\n🛒 Your basket: ${money(subtotal(ctx.conv.cart), ctx.S.business.currencySymbol || '£')}` : ''}`, buttons });
+    }
+    if (THINKING.test(text) && t.split(/\s+/).length <= 14) {
+      return ctx.reply({ type: 'buttons', text: "Of course – no rush at all! 🙂 Would it help if I sent you the details, or had someone give you a quick call to answer any questions?", buttons: thinkingButtons(topic, { web: isWebChat(ctx) }) });
+    }
+  }
 
   // "2 large margheritas and a coke, collect 7pm" → straight into the basket
   if (!bookingsOnly(ctx) && ctx.S.ordering?.quickOrder !== false && !siteCartFor(ctx) && looksLikeOrder(text)) {

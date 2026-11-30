@@ -117,8 +117,9 @@ export function tidyPriceRows(text) {
 export function htmlToText(rawHtml) {
   const html = revealEmails(rawHtml);
   const title = decodeEntities((String(html).match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
-  const main = String(html).match(/<main[\s\S]*?<\/main>/i)?.[0] || String(html).match(/<body[\s\S]*<\/body>/i)?.[0] || String(html);
-  const rawText = main
+  const body = String(html).match(/<body[\s\S]*<\/body>/i)?.[0] || String(html);
+  const main = String(html).match(/<main[\s\S]*?<\/main>/i)?.[0];
+  const textOf = (part) => part
     .replace(/<(script|style|noscript|svg|template|iframe)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<(nav|footer|header|form|aside)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<tr\b[\s\S]*?<\/tr>/gi, (row) => row.replace(/\s+/g, ' ').replace(/<\/t[dh]>/gi, ' | ').replace(/<br\s*\/?>|<\/(p|div|h[1-6]|li)>/gi, ' ') + '\n')
@@ -128,9 +129,76 @@ export function htmlToText(rawHtml) {
     .replace(/<[^>]+>/g, ' ')
 
     .split('\n').map((l) => decodeEntities(l).replace(/[ \t]+/g, ' ').trim().replace(/^(\|\s*)+|(\s*\|)+$/g, '').replace(/(\s*\|)+\s*\|/g, ' |')).filter(Boolean).join('\n');
-  const text = tidyPriceRows(rawText);
+  // <main> is usually the content without menus; but some builders (Wix) put only part of the page in it
+  let rawText = main ? textOf(main) : textOf(body);
+  if (main && rawText.length < 400) { const all = textOf(body); if (all.length > rawText.length * 2) rawText = all; }
+  let text = tidyPriceRows(rawText);
+  // a page built by JavaScript (Next.js, Square Online, Wix…) has little visible text: read the data it carries
+  if (text.length < 400) {
+    const extra = embeddedText(html).split('\n').filter((l) => l && !text.includes(l)).join('\n');
+    if (extra.length > 60) text = `${text}\n${extra}`.trim();
+  }
   const facts = footerFacts(html).filter((l) => !text.includes(l));
   return { title, text: facts.length ? `${text}\n\nFrom the website footer:\n${facts.join('\n')}` : text };
+}
+
+/** The JSON object that starts at `i` (balanced braces, aware of strings), or null. */
+function jsonAt(s, i) {
+  if (s[i] !== '{' && s[i] !== '[') return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let j = i; j < s.length && j < i + 3_000_000; j++) {
+    const c = s[j];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') depth++;
+    else if (c === '}' || c === ']') { depth--; if (!depth) { try { return JSON.parse(s.slice(i, j + 1)); } catch { return null; } } }
+  }
+  return null;
+}
+
+const SKIP_KEYS = /^(id|_id|uuid|slug|key|url|href|src|image|images|icon|css|class|className|style|html|script|token|hash|locale|lang|type|__typename|path|route|asPath|buildId|query|page|theme|font|color|colour|width|height|sku|gtin|mpn|currency|created_at|updated_at)$/i;
+const looksHuman = (v) => /\p{L}{2,}/u.test(v) && !/^https?:\/\/|^[\w.-]+@[\w.-]+$|^#[0-9a-f]{3,8}$|^\{|^</i.test(v) && !/[{}<>]{2,}|function\s*\(|=>|;\s*\w+\s*=/.test(v);
+const firstNumber = (p) => { if (typeof p === 'number') return p; if (typeof p === 'string' && /^\s*£?\s*\d+(\.\d{1,2})?\s*$/.test(p)) return Number(p.replace(/[^\d.]/g, '')); if (p && typeof p === 'object') for (const k of ['amount', 'value', 'price', 'regular', 'regular_low', 'low', 'high', 'regular_high']) { const n = firstNumber(p[k]); if (n != null) return n; } return null; };
+
+/**
+ * Human text from the data a JavaScript-built page carries: structured data (JSON-LD), Next.js / Nuxt page data,
+ * window.__…STATE__ objects (Square Online and others) and meta descriptions. Product-like objects become
+ * "Name – £price" lines; other sentences are kept as they are. Never invents anything: it only copies strings.
+ */
+export function embeddedText(rawHtml, { max = 30000 } = {}) {
+  const html = String(rawHtml || '');
+  const out = [];
+  const seen = new Set();
+  const add = (line) => {
+    const l = decodeEntities(String(line).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+    if (l.length < 3 || seen.has(l.toLowerCase())) return;
+    seen.add(l.toLowerCase());
+    out.push(l.slice(0, 600));
+  };
+  const gbp = /GBP|£/.test(html);
+  const walk = (v, key = '', depth = 0) => {
+    if (depth > 40 || out.join('\n').length > max) return;
+    if (Array.isArray(v)) { for (const x of v.slice(0, 2000)) walk(x, key, depth + 1); return; }
+    if (v && typeof v === 'object') {
+      const name = typeof v.name === 'string' ? v.name : typeof v.title === 'string' ? v.title : null;
+      const price = firstNumber(v.price ?? v.prices ?? v.offers?.price ?? v.priceRange ?? v.amount);
+      if (name && price != null && price > 0 && price < 100000 && looksHuman(name)) add(`${name} – ${gbp ? '£' : ''}${price.toFixed(2)}`);
+      for (const [k, x] of Object.entries(v)) if (!SKIP_KEYS.test(k)) walk(x, k, depth + 1);
+      return;
+    }
+    if (typeof v !== 'string') return;
+    const s = v.trim();
+    if (/^(telephone|phone|tel|mobile)$/i.test(key) && /^\+?[\d\s().-]{7,20}$/.test(s)) return add(s); // no letters, but a fact customers ask for
+    if (s.length > 1500 || !looksHuman(s) || /\.(png|jpe?g|gif|svg|webp|pdf|js|css)$/i.test(s)) return;
+    if (!/\s/.test(s) && !/^\p{Lu}/u.test(s)) return; // "sqmarket", "birdseye": internal names, not words for customers
+    // keep sentences, and short labelled facts (opening hours, phone, address lines, names)
+    if (s.split(/\s+/).length >= 4 || /^(name|title|headline|description|telephone|phone|email|address|streetAddress|addressLocality|postalCode|openingHours|opening_hours|hours|text|body|content|label|subtitle|caption)$/i.test(key)) add(s);
+  };
+  for (const m of html.matchAll(/<meta[^>]+(?:name|property)=["'](?:description|og:description|og:title)["'][^>]*>/gi)) add(m[0].match(/content=["']([^"']*)["']/i)?.[1] || '');
+  for (const m of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) { try { walk(JSON.parse(m[1])); } catch {} }
+  for (const m of html.matchAll(/<script[^>]*id=["'](?:__NEXT_DATA__|__NUXT_DATA__)["'][^>]*>([\s\S]*?)<\/script>/gi)) { try { walk(JSON.parse(m[1])); } catch {} }
+  for (const m of html.matchAll(/window\.(__[A-Z0-9_]+__|__INITIAL_STATE__|__APOLLO_STATE__)\s*=\s*/gi)) { const j = jsonAt(html, m.index + m[0].length); if (j) walk(j); }
+  return out.join('\n').slice(0, max);
 }
 
 const DAY = /\b(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day|s|\.)?\b/i;
@@ -202,9 +270,10 @@ export function lastResortPaths(paths) {
 /** Same-site page links from a page's HTML (its menu and footer), as paths. */
 export function pageLinks(html, origin) {
   const host = new URL(origin).host.replace(/^www\./, '');
+  const depth = 2 + new URL(origin).pathname.split('/').filter(Boolean).length; // a site under a path (Google Sites) goes deeper
   const out = [];
   for (const m of String(html).matchAll(/<a\b[^>]*href=["']([^"'#]+)["']/gi)) {
-    try { const u = new URL(decodeEntities(m[1]), origin); if (/^https?:$/.test(u.protocol) && u.host.replace(/^www\./, '') === host && u.pathname.split('/').filter(Boolean).length <= 2 && !/\.(jpe?g|png|gif|pdf|zip|xml|css|js)$|\/(feed|wp-|cart|checkout)/i.test(u.pathname)) out.push(u.pathname.replace(/(.)\/$/, '$1')); } catch {}
+    try { const u = new URL(decodeEntities(m[1]), origin); if (/^https?:$/.test(u.protocol) && u.host.replace(/^www\./, '') === host && u.pathname.split('/').filter(Boolean).length <= depth &&!/\.(jpe?g|png|gif|pdf|zip|xml|css|js)$|\/(feed|wp-|cart|checkout)/i.test(u.pathname)) out.push(u.pathname.replace(/(.)\/$/, '$1')); } catch {}
   }
   return [...new Set(out)];
 }
@@ -273,9 +342,24 @@ export function nameFromTitle(title, hostname = '') {
 }
 
 // ---------- website detection & one-step onboarding ----------
+/**
+ * Sites that live under a path on a shared host – Google Sites (sites.google.com/view/name), Wix free sites
+ * (name.wixsite.com/site), GitHub Pages project sites – start at that path, not at the host's home page.
+ * → "https://sites.google.com/view/name", or the plain origin for every other site.
+ */
+export function siteBase(url) {
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(String(url)) ? String(url) : `https://${url}`); } catch { return null; }
+  const seg = u.pathname.split('/').filter(Boolean);
+  const host = u.hostname.toLowerCase();
+  if (host === 'sites.google.com' && ['view', 'site'].includes(seg[0]) && seg[1]) return `${u.origin}/${seg[0]}/${seg[1]}`;
+  if ((/\.wixsite\.com$/.test(host) || /\.github\.io$/.test(host)) && seg[0]) return `${u.origin}/${seg[0]}`;
+  return u.origin;
+}
+
 export async function detectWebsite(url) {
   const u = new URL(/^https?:\/\//.test(url) ? url : `https://${url}`);
-  const origin = u.origin;
+  const origin = siteBase(u.href) || u.origin;
   const meta = await safeFetch(`${origin}/meta.json`).then((r) => (r.status === 200 && /^\s*\{/.test(r.body) ? JSON.parse(r.body) : null)).catch(() => null);
   if (meta?.myshopify_domain || meta?.domain) {
     // Shopify gives the country as a code ("GB"): say it as people do

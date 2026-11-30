@@ -34,7 +34,8 @@ const t0 = Date.now();
 let token;
 try { ({ token } = await startDemo(url)); } catch (e) { fail(1, e.message); }
 let st;
-for (;;) { try { st = JSON.parse(getDb().prepare('SELECT value FROM kv WHERE key = ?').get(`idemo_state:${token}`)?.value || '{}'); } catch { st = {}; } if (st.status === 'ready' || st.status === 'failed' || Date.now() - t0 > 120000) break; await new Promise((r) => setTimeout(r, 500)); }
+for (;;) { try { st = JSON.parse(getDb().prepare('SELECT value FROM kv WHERE key = ?').get(`idemo_state:${token}`)?.value || '{}'); } catch { st = {}; } if (st.status === 'ready' || st.status === 'failed' || st.status === 'needs_text' || Date.now() - t0 > 120000) break; await new Promise((r) => setTimeout(r, 500)); }
+if (st.status === 'needs_text') fail(1, "No pages could be read – the demo asks the visitor to paste their details or a menu photo", { pagesRead: 0, needsText: true });
 if (st.status !== 'ready') fail(1, `${st.error || 'timed out'} (${st.step || ''})`, { pagesRead: st.pages || 0 });
 const tenant = getTenant(st.tenantId);
 const docs = listDocs(tenant.id);
@@ -42,7 +43,9 @@ const out = { url, ok: true, name: tenant.settings.business.name, trade: tenant.
 
 // the follow-up comes straight after the price question, so 'that' has something to refer to
 const STANDARD = ['hi', 'What are your opening hours?', 'How much does it cost?', 'and how long does that take?', 'Where are you based and how do I contact you?', 'How do I book or order?', 'Do you offer a student discount of 50% on Sundays?', 'wat r ur prices for delivry'];
-const questions = asked.length ? asked : [...(st.suggestions || []), ...STANDARD];
+// --sales: a buyer's journey after the standard questions – does the assistant move a keen customer to a sale?
+const SALES = ["I'm interested – what would you recommend for me?", "That's a bit more than I wanted to spend", "I'll think about it", 'OK I want to go ahead – what do I do now?', 'My name is Sam Test, 07700 900123'];
+const questions = asked.length ? asked : [...(st.suggestions || []), ...STANDARD, ...(process.argv.includes('--sales') ? SALES : [])];
 const text = (m) => [m.text, m.body, m.caption, m.buttons && `[${m.buttons.map((b) => b.title).join(' | ')}]`, m.sections && `[list: ${m.sections.flatMap((s) => s.rows.map((r) => r.title)).join(' | ')}]`, m.url && `(${m.buttonText || 'link'}: ${m.url})`].filter(Boolean).join(' ');
 const waId = 'web:trysite' + Math.random().toString(36).slice(2, 10);
 const answersSoFar = () => getDb().prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS last FROM answer_evidence WHERE tenant_id = ?').get(tenant.id);
@@ -54,8 +57,12 @@ for (const q of questions) {
   const after = answersSoFar();
   // by: "ai" = the AI wrote it (checked against the sources); "bot" = menus, greetings, booking and handover steps
   const ev = after.n > before ? getDb().prepare('SELECT flags, unsupported, sources FROM answer_evidence WHERE id = ?').get(after.last) : null;
-  out.chat.push({ q, ms: Date.now() - s, by: ev ? 'ai' : 'bot', ...(ev ? { flags: JSON.parse(ev.flags || '[]'), unsupported: JSON.parse(ev.unsupported || '[]'), sources: JSON.parse(ev.sources || '[]').slice(0, 3).map((x) => x.url || x.doc) } : {}), a: got.map(text).join('\n   ') });
+  // next step offered: tappable buttons / a list / a link button (what turns a chat into an order or booking)
+  const next = got.some((m) => m.buttons?.length || m.sections?.length || m.url);
+  out.chat.push({ q, ms: Date.now() - s, by: ev ? 'ai' : 'bot', next, ...(ev ? { flags: JSON.parse(ev.flags || '[]'), unsupported: JSON.parse(ev.unsupported || '[]'), sources: JSON.parse(ev.sources || '[]').slice(0, 3).map((x) => x.url || x.doc) } : {}), a: got.map(text).join('\n   ') });
 }
+const count = (sql) => { try { return getDb().prepare(sql).get(tenant.id).n; } catch { return 0; } };
+out.outcomes = { leads: count('SELECT COUNT(*) AS n FROM chat_leads WHERE tenant_id = ?'), bookings: count('SELECT COUNT(*) AS n FROM bookings WHERE tenant_id = ?'), quotes: count('SELECT COUNT(*) AS n FROM quotes WHERE tenant_id = ?'), handovers: count('SELECT COUNT(*) AS n FROM conversations WHERE tenant_id = ? AND human_handover = 1'), withNextStep: out.chat.filter((c) => c.next).length, answers: out.chat.length };
 if (json) console.log(JSON.stringify(out));
 else {
   console.log(`== ${out.name} (${url}) · trade: ${out.trade || '-'} · ${out.pages.length} pages · set up in ${out.setupSeconds}s · model ${out.model}`);
