@@ -68,10 +68,16 @@ export function shopifyStore(settings) {
       const d = await gql(`query($id: ID!) { product(id: $id) { ${PRODUCT_FIELDS} } }`, { id });
       return d.product ? map(d.product, await currency()) : null;
     },
-    async createOrder({ items, customer, paymentMethod, fulfilment, note, shippingFee = 0, discount = 0, promoCode }) {
+    async createOrder({ items, customer, paymentMethod, fulfilment, note, shippingFee = 0, discount = 0, promoCode, fees = [] }) {
       const { first, last } = splitName(customer.name);
+      const extras = (fees || []).filter((f) => f && f.amount > 0);
+      const code = extras.length ? await currency() : null;
       const input = {
-        lineItems: items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+        lineItems: [
+          ...items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+          // service charge / tip as custom lines: no shipping, no tax
+          ...extras.map((f) => ({ title: f.name, quantity: 1, originalUnitPriceWithCurrency: { amount: f.amount, currencyCode: code }, requiresShipping: false, taxable: false })),
+        ],
         note: [note, `Ordered via WhatsApp (${fulfilment}, ${paymentMethod})`].filter(Boolean).join('\n'),
         tags: ['whatsapp', `wa-${paymentMethod}`],
         phone: '+' + customer.phone.replace(/^\+/, ''),

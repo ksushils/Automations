@@ -1,6 +1,7 @@
 import { getDb } from './db.js';
 import { askCopilot, copilotText, detectIntent } from './copilot.js';
-import { listTenants } from './tenants.js';
+import { listTenants, updateTenantSettings } from './tenants.js';
+import { staffCommand, orderingState } from './bot/ordering.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
 import { emailShop } from './email.js';
 import { zonedToUtc } from './bookings.js';
@@ -78,7 +79,17 @@ export function ownerCommand(tenant, waId, text) {
   if (/^(waiting|who'?s waiting|queue)$/.test(t)) return waitingText(tenant);
   // questions about the business ("which customers need callbacks?") – read-only answers from the records
   if (/\?$|^(what|which|who|how many|any)\b/.test(t) && detectIntent(t)) return copilotText(askCopilot(tenant, text));
-  if (/^(owner|commands|owner help)$/.test(t)) return '🛠️ *Owner commands*\n• *briefing* – yesterday and what needs you\n• *waiting* – chats waiting for a person\n• ask a question, e.g. *which customers need callbacks?*, *what appointments are booked tomorrow?*, *what should I prioritise today?*\n\nEverything else you send here is treated like a customer message, so you can test your assistant.';
+  // Ordering on/off from the phone: "pause orders", "busy 40", "open orders"
+  const change = staffCommand(t);
+  if (change) {
+    updateTenantSettings(tenant.id, { ordering: change });
+    Object.assign((tenant.settings.ordering ||= {}), change);
+    const st = orderingState(tenant.settings);
+    if (change.status === 'paused') return "⏸️ *Orders paused.* Customers can still chat and browse, but can't place orders. Send *open orders* to start again.";
+    if (change.status === 'busy') return `⏱️ *Busy mode on.* Customers are told ${st.waitMinutes ? `orders take about ${st.waitMinutes} minutes` : 'orders may take longer'}. Send *open orders* when it calms down.`;
+    return `✅ *Orders open.*${st.mode === 'closed' ? ` (Outside your ordering hours right now: ${st.ok ? 'pre-orders only' : 'customers are told when you open'}.)` : ''}`;
+  }
+  if (/^(owner|commands|owner help)$/.test(t)) return '🛠️ *Owner commands*\n• *briefing* – yesterday and what needs you\n• *waiting* – chats waiting for a person\n• *pause orders* / *busy 40* / *open orders* – stop orders, warn of a 40-minute wait, or start again\n• ask a question, e.g. *which customers need callbacks?*, *what appointments are booked tomorrow?*, *what should I prioritise today?*\n\nEverything else you send here is treated like a customer message, so you can test your assistant.';
   return null;
 }
 

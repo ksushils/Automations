@@ -75,6 +75,15 @@ export function defaultSettings(name) {
       askNote: true, // customers can add a note (gift message, cutlery…) on the summary
       paymentReminderMinutes: 60, // remind unpaid online / bank-transfer orders (0 = off)
       lowStockAlert: 3, // built-in catalogue: alert staff when stock falls to this level
+      // Taking orders (src/bot/ordering.js). Staff can also text "pause orders" / "busy 40" / "open orders".
+      status: 'open', // open | busy | paused
+      pausedMessage: '',
+      prepMinutes: 0, // usual wait told to customers (0 = don't say)
+      busyMinutes: 0, // wait while busy (0 = prepMinutes + 20)
+      hours: { enabled: false, mon: '', tue: '', wed: '', thu: '', fri: '', sat: '', sun: '' }, // "11:30-14:00, 17:00-23:00"; empty = closed
+      tips: { enabled: false, percents: [10, 15] },
+      serviceCharge: { percent: 0, fixed: 0, label: '' },
+      questions: '', // one per line, * at the end = required (e.g. "Any allergies?")
     },
     webchat: { enabled: true, title: '', subtitle: '', color: '', position: 'right', greeting: 'Hi' }, // website AI chat
     widget: { color: '#25d366', position: 'right', greeting: '', prefill: 'Hi!', label: 'Chat with us' },

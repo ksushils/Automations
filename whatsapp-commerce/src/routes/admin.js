@@ -18,6 +18,7 @@ import { handleInbound } from '../bot/engine.js';
 import { enqueue } from '../whatsapp/webhook.js';
 import { setHandover } from '../bot/state.js';
 import { listOrders, updateOrder, orderUpdateMessage, sendOrderUpdate } from '../bot/orders.js';
+import { orderingState } from '../bot/ordering.js';
 import { createStaff, listStaff, deleteStaff, authenticateStaff, ROLES } from '../staff.js';
 import { toCsv, productsFromCsv } from '../csv.js';
 import { analytics } from '../analytics.js';
@@ -655,6 +656,15 @@ export function adminRouter() {
       provisionDifyBot(updated.id).catch((e) => console.warn('[dify sync]', e.message));
     }
     res.json({ tenant: view(updated) });
+  });
+  // Orders open / busy / paused: staff can switch it too (Orders page), without touching other settings
+  r.post('/tenants/:tenantId/ordering-status', requireTenant, (req, res) => {
+    const status = String(req.body?.status || '');
+    if (!['open', 'busy', 'paused'].includes(status)) return res.status(400).json({ error: 'status must be open, busy or paused' });
+    const patch = { status };
+    if (req.body?.busyMinutes !== undefined) patch.busyMinutes = Math.max(0, Math.min(240, Number(req.body.busyMinutes) || 0));
+    const updated = updateTenantSettings(req.tenant.id, { ordering: patch });
+    res.json({ ordering: { status: updated.settings.ordering.status, busyMinutes: updated.settings.ordering.busyMinutes || 0 }, state: orderingState(updated.settings) });
   });
 
   // ----- AI assistant (Dify) -----

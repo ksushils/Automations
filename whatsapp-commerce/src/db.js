@@ -460,7 +460,7 @@ const MIGRATIONS = {
   chat_leads: { contacted_at: 'TEXT', area: 'TEXT', answers: 'TEXT', urgent: 'INTEGER DEFAULT 0', value: 'REAL', notes: 'TEXT', won_at: 'TEXT', qualified_at: 'TEXT', closed_at: 'TEXT', value_source: 'TEXT', value_set_by: 'TEXT', value_set_at: 'TEXT' },
   quotes: { photos: "TEXT NOT NULL DEFAULT '[]'" }, // photos the customer sent in the same chat (last 2 days) // area: postcode + whether it's inside the business's areas
   email_log: { delivered_at: 'TEXT', event: 'TEXT' }, // from the Resend webhook: delivered / bounced / complained
-  orders: { discount: 'REAL NOT NULL DEFAULT 0', delivery_fee: 'REAL NOT NULL DEFAULT 0', promo_code: 'TEXT', slot: 'TEXT', receipt_token: 'TEXT', paid_at: 'TEXT', reminded_at: 'TEXT', stripe_session_id: 'TEXT', recovered: 'INTEGER NOT NULL DEFAULT 0', review_sent_at: 'TEXT', review_status: 'TEXT' },
+  orders: { discount: 'REAL NOT NULL DEFAULT 0', delivery_fee: 'REAL NOT NULL DEFAULT 0', service_fee: 'REAL NOT NULL DEFAULT 0', tip: 'REAL NOT NULL DEFAULT 0',promo_code: 'TEXT', slot: 'TEXT', receipt_token: 'TEXT', paid_at: 'TEXT', reminded_at: 'TEXT', stripe_session_id: 'TEXT', recovered: 'INTEGER NOT NULL DEFAULT 0', review_sent_at: 'TEXT', review_status: 'TEXT' },
   customers: { last_inbound_at: 'TEXT', winback_sent_at: 'TEXT', tags: "TEXT NOT NULL DEFAULT '[]'", attributes: "TEXT NOT NULL DEFAULT '{}'", source: 'TEXT' },
   bookings: { reminded2_at: 'TEXT', gcal_event_id: 'TEXT', staff: 'TEXT', review_sent_at: 'TEXT', review_status: 'TEXT', completed_at: 'TEXT', confirmed_at: 'TEXT', cancelled_at: 'TEXT' },
   conversations: { assigned_to: 'TEXT', ai_paused_until: 'TEXT' }, // ai_paused_until: owner replied from the phone (coexistence)

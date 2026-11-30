@@ -12,6 +12,7 @@ import { getConversation, saveConversation, upsertCustomer, updateCustomer } fro
 import { addToCart, removeFromCart, subtotal, money, formatCart } from './cart.js';
 import { placeOrder, listOrders, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
+import { orderingState, readyText, tipPercents, checkoutQuestions } from './ordering.js';
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
 import { notify, fetchMedia } from '../whatsapp/cloudApi.js';
 import { getDb, json } from '../db.js';
@@ -298,11 +299,18 @@ function startCheckout(ctx) {
     const cart = Buffer.from(JSON.stringify(ctx.conv.cart.map(({ productId, variantId, quantity, title, price }) => ({ productId, variantId, quantity, title, price })))).toString('base64url');
     return ctx.reply({ type: 'cta', text: `🛒 ${formatCart(ctx.conv.cart, sym)}\n\nTap below to choose delivery or collection and pay securely.`, buttonText: 'Checkout', url: `${appConfig.publicUrl}/s/${ctx.tenant.id}?cart=${cart}#checkout` });
   }
+  // paused, or closed with no time slots to pre-order: say so before asking anything
+  const open = orderingState(ctx.S);
+  if (!open.ok) {
+    ctx.conv.state = 'idle';
+    return ctx.reply({ type: 'buttons', text: `${open.message}\n\n_Your cart is saved._`, buttons: [{ id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Ask us' }] });
+  }
   const min = Number(ctx.S.ordering.minOrder) || 0;
   if (min && subtotal(ctx.conv.cart) < min) {
     return ctx.reply({ type: 'buttons', text: `Our minimum order is ${money(min, sym)}. Your cart is ${money(subtotal(ctx.conv.cart), sym)}.`, buttons: [{ id: 'browse', title: '🛍️ Add more' }] });
   }
   ctx.conv.data.checkout = {};
+  if (open.message) ctx.reply({ type: 'text', text: open.message }); // busy, or closed but pre-orders are open
   return nextCheckoutStep(ctx);
 }
 
@@ -360,7 +368,36 @@ async function nextCheckoutStep(ctx) {
       return ctx.reply({ type: 'buttons', text: 'How would you like to pay?', buttons: opts.slice(0, 3).map((m) => ({ id: `pay:${m}`, title: m === 'cod' && co.fulfilment === 'pickup' ? '💵 Pay on collection' : PAY_BUTTONS[m] })) });
     }
   }
+  const tips = tipPercents(O);
+  if (tips.length && !('tip' in co)) {
+    ctx.conv.state = 'checkout_tip';
+    const base = Math.max(0, subtotal(ctx.conv.cart));
+    return ctx.reply({
+      type: 'buttons',
+      text: `Would you like to add a tip for the team? 🙏\n_Totally optional. You can also type an amount, e.g. 2._`,
+      buttons: [...tips.map((p) => ({ id: `tip:${p}`, title: `${p}% (${money(Math.round(base * p) / 100, sym)})` })), { id: 'tip:0', title: 'No thanks' }],
+    });
+  }
+  const questions = checkoutQuestions(O);
+  const answers = (co.answers ||= []);
+  if (answers.length < questions.length) {
+    const q = questions[answers.length];
+    ctx.conv.state = 'checkout_question';
+    return q.required
+      ? ctx.reply({ type: 'text', text: `❓ ${q.text}` })
+      : ctx.reply({ type: 'buttons', text: `❓ ${q.text}\n_Type your answer, or tap Skip._`, buttons: [{ id: 'qskip', title: 'Skip' }] });
+  }
   return showSummary(ctx);
+}
+
+/** An answer to a checkout question (typed), or a skip (null). */
+function answerQuestion(ctx, text) {
+  const co = ctx.conv.data.checkout;
+  const q = checkoutQuestions(ctx.S.ordering)[(co.answers ||= []).length];
+  if (!q) return nextCheckoutStep(ctx);
+  if (text === null && q.required) return ctx.reply({ type: 'text', text: `This one is needed for your order, please answer: ${q.text}` });
+  co.answers.push({ question: q.text, answer: text === null ? '' : String(text).trim().slice(0, 300) });
+  return nextCheckoutStep(ctx);
 }
 
 function showSummary(ctx, intro) {
@@ -368,12 +405,15 @@ function showSummary(ctx, intro) {
   const O = ctx.S.ordering;
   const sym = ctx.S.business.currencySymbol || '£';
   const q = quote(ctx.tenant, ctx.conv.cart, co, { waId: ctx.conv.waId });
+  const extras = `${q.serviceFee ? `\n${q.serviceLabel}: ${money(q.serviceFee, sym)}` : ''}${q.tip ? `\nTip: ${money(q.tip, sym)} 🙏` : ''}`;
+  const ready = readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot });
+  const answered = (co.answers || []).filter((a) => a.answer).map((a) => `\n❓ ${a.question} ${a.answer}`).join('');
   ctx.conv.state = 'checkout_confirm';
   const hints = [(O.promoCodes || []).length && !q.promo ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
   ctx.reply({
     type: 'buttons',
     header: 'Order summary',
-    text: `${intro ? intro + '\n\n' : ''}${formatCart(ctx.conv.cart, sym)}${q.discount ? `\nDiscount (${q.promo.code}): -${money(q.discount, sym)}` : ''}${co.fulfilment === 'delivery' ? `\nDelivery: ${q.deliveryFee ? money(q.deliveryFee, sym) : 'FREE'}` : ''}${co.fulfilment === 'online_checkout' ? '\n_Delivery is added at checkout._' : `\n*Total: ${money(q.total, sym)}*`}\n\n${co.fulfilment === 'online_checkout' ? '🚚 You’ll choose delivery and pay securely on our website checkout.' : co.fulfilment === 'delivery' ? `🚚 Deliver to: ${co.address}` : `🏬 Collection${O.pickupAddress ? ` from ${O.pickupAddress}` : ''}`}${co.slot ? `\n🕒 ${co.slot.label}` : ''}${co.fulfilment === 'online_checkout' ? '' : `\n💳 Payment: ${paymentLabel(co.paymentMethod)}`}${co.note ? `\n📝 Note: ${co.note}` : ''}${hints ? `\n\n${hints}` : ''}`,
+    text: `${intro ? intro + '\n\n' : ''}${formatCart(ctx.conv.cart, sym)}${q.discount ? `\nDiscount (${q.promo.code}): -${money(q.discount, sym)}` : ''}${co.fulfilment === 'delivery' ? `\nDelivery: ${q.deliveryFee ? money(q.deliveryFee, sym) : 'FREE'}` : ''}${co.fulfilment === 'online_checkout' ? '\n_Delivery is added at checkout._' : `${extras}\n*Total: ${money(q.total, sym)}*`}\n\n${co.fulfilment === 'online_checkout' ? '🚚 You’ll choose delivery and pay securely on our website checkout.' : co.fulfilment === 'delivery' ? `🚚 Deliver to: ${co.address}` : `🏬 Collection${O.pickupAddress ? ` from ${O.pickupAddress}` : ''}`}${co.slot ? `\n🕒 ${co.slot.label}` : ''}${ready ? `\n${ready}` : ''}${co.fulfilment === 'online_checkout' ? '' : `\n💳 Payment: ${paymentLabel(co.paymentMethod)}`}${answered}${co.note ? `\n📝 Note: ${co.note}` : ''}${hints ? `\n\n${hints}` : ''}`,
     buttons: [{ id: 'confirm', title: co.fulfilment === 'online_checkout' ? '✅ Go to checkout' : '✅ Place order' }, { id: 'cart', title: '✏️ Edit cart' }, { id: 'cancel', title: '❌ Cancel' }],
   });
 }
@@ -776,6 +816,13 @@ async function handleAction(ctx, id) {
       delete ctx.conv.data.slotOptions;
       return nextCheckoutStep(ctx);
     }
+    case 'tip': {
+      const co = (ctx.conv.data.checkout ||= {});
+      const p = Number(arg);
+      co.tip = p > 0 && tipPercents(ctx.S.ordering).includes(p) ? { percent: p } : null;
+      return nextCheckoutStep(ctx);
+    }
+    case 'qskip': return ctx.conv.data.checkout ? answerQuestion(ctx, null) : ctx.reply(mainMenu(ctx));
     case 'confirm': return confirmOrder(ctx);
     case 'cancel': ctx.conv.state = 'idle'; delete ctx.conv.data.checkout; return ctx.reply(mainMenu(ctx, 'Checkout cancelled — your cart is still saved.'));
     case 'status': return orderStatus(ctx);
@@ -926,6 +973,16 @@ async function handleText(ctx, raw) {
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
+  if (ctx.conv.state === 'checkout_tip' && ctx.conv.data.checkout && t !== 'cancel') {
+    if (/^(no|nope|no thanks|no thank you|skip|none|0|£0)$/.test(t)) return handleAction(ctx, 'tip:0');
+    const m = t.match(/^(?:£|\$|€)?\s*(\d{1,3}(?:\.\d{1,2})?)\s*(%|percent)?$/);
+    if (m) {
+      const n = Number(m[1]);
+      ctx.conv.data.checkout.tip = n <= 0 ? null : m[2] ? { percent: Math.min(n, 50) } : { amount: Math.min(n, 500) };
+      return nextCheckoutStep(ctx);
+    }
+  }
+  if (ctx.conv.state === 'checkout_question' && ctx.conv.data.checkout && !COMMANDS.has(t) && !(GREETING.test(t) && t.split(/\s+/).length <= 2)) return answerQuestion(ctx, /^(skip|no|none|n\/a|nothing)$/.test(t) && !checkoutQuestions(ctx.S.ordering)[(ctx.conv.data.checkout.answers || []).length]?.required ? null : text);
   if (ctx.conv.state === 'checkout_confirm' && ctx.conv.data.checkout) {
     const co = ctx.conv.data.checkout;
     const O = ctx.S.ordering;
@@ -1098,7 +1155,7 @@ export async function handleInbound(tenant, event, send) {
   }
 
   try {
-    const busy = ['awaiting_address', 'awaiting_qty', 'checkout_confirm', 'checkout_slot'].includes(conv.state);
+    const busy = ['awaiting_address', 'awaiting_qty', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question'].includes(conv.state);
     let flow = null;
     if (event.kind === 'action' && event.id.startsWith('flow:')) {
       if (!(await handleFlowButton(ctx, event.id))) ctx.reply(mainMenu(ctx));
