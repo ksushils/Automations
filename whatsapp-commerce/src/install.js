@@ -1,6 +1,7 @@
 import { getDb } from './db.js';
 import { config } from './config.js';
 import { safeFetch } from './knowledge.js';
+import { identityKey } from './identity.js';
 
 /*
  * One-click website installs: a ready-made WordPress plugin with the shop's chat already inside, and detection of
@@ -45,7 +46,7 @@ export function wordpressPlugin(tenant) {
 /**
  * Plugin Name: ${brand} – AI chat for ${String(tenant.settings.business?.name || tenant.name).replace(/\*\//g, '')}
  * Description: Adds your AI assistant's chat button to every page of this website. Change how it looks in your ${brand} dashboard.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: ${brand}
  * License: GPL-2.0-or-later
  */
@@ -53,13 +54,20 @@ if (!defined('ABSPATH')) { exit; }
 add_action('wp_enqueue_scripts', function () {
     if (is_admin()) { return; }
     wp_enqueue_script('${slug}', ${phpStr(src)}, array(), null, array('in_footer' => true, 'strategy' => 'async'));
+    // a logged-in customer (WooCommerce account): the chat says hello by name; the signature lets it look up their orders
+    if (is_user_logged_in()) {
+        $u = wp_get_current_user();
+        $email = strtolower($u->user_email);
+        $who = array('name' => $u->first_name ? $u->first_name : $u->display_name, 'email' => $email, 'id' => (string) $u->ID, 'sig' => hash_hmac('sha256', $email, ${phpStr(identityKey(tenant.id))}));
+        wp_add_inline_script('${slug}', 'window.KaratIT=Object.assign(window.KaratIT||{},{customer:' . wp_json_encode($who) . '});', 'before');
+    }
 });
 add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links) {
     $links[] = '<a href="' . esc_url(${phpStr(config.publicUrl + '/admin/')}) . '" target="_blank" rel="noopener">Dashboard</a>';
     return $links;
 });
 `;
-  const readme = `=== ${brand} AI chat ===\nStable tag: 1.0.0\nLicense: GPL-2.0-or-later\n\nAdds your ${brand} AI assistant to every page. Upload this zip in Plugins → Add New → Upload Plugin, then Activate.\n`;
+  const readme = `=== ${brand} AI chat ===\nStable tag: 1.1.0\nLicense: GPL-2.0-or-later\n\nAdds your ${brand} AI assistant to every page. Upload this zip in Plugins → Add New → Upload Plugin, then Activate.\n`;
   return zip({ [`${slug}/${slug}.php`]: php, [`${slug}/readme.txt`]: readme });
 }
 

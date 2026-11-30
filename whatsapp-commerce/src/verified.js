@@ -98,9 +98,13 @@ export function guardPrices(answer, sources = [], { productText = '', extra = []
   const blocked = inAnswer.filter((f) => !ok(Number(f.slice(1))));
   if (!blocked.length) return { answer, blocked: [] };
   const bad = new Set(blocked);
-  const kept = String(answer).split(/(?<=[.!?])\s+|\n+/).filter((s) => /^\s*\[CHOICES:/i.test(s) || !money(figures(s.replace(CHOICES, ' '))).some((f) => bad.has(f)));
+  const isBad = (s) => !/^\s*\[CHOICES:/i.test(s) && money(figures(s.replace(CHOICES, ' '))).some((f) => bad.has(f));
+  // line by line, so a list stays a list; "1." / "-" on its own is a list marker, not a sentence, and goes with its item
+  const sentences = (line) => line.split(/(?<=[.!?])\s+/).reduce((acc, s) => { if (acc.length && /^\s*\d+[.)]$/.test(acc.at(-1))) acc[acc.length - 1] += ` ${s}`; else acc.push(s); return acc; }, []);
+  const lines = String(answer).split(/\n+/).map((line) => sentences(line).filter((s) => !isBad(s)).join(' ').trim())
+    .filter((line) => line && !/^(\d+[.)]|[-•*])?\s*$/.test(line));
   const note = "I don't have a confirmed price for that, so I won't guess – the team can confirm it for you.";
-  return { answer: [...kept.filter((s) => s.trim()), note].join(' ').trim(), blocked };
+  return { answer: [...lines, note].join(lines.length > 1 ? '\n' : ' ').trim(), blocked };
 }
 
 /**
@@ -184,6 +188,27 @@ export function guardRanges(answer, sources = []) {
   }
   if (!blocked.length) return { answer, blocked };
   return { answer: dropSentences(answer, (s) => RANGE.test(s) && ((RANGE.lastIndex = 0), true), null), blocked };
+}
+
+/**
+ * Gift vouchers the business never mentioned: asked for a present, small models reach for "a gift voucher could be a
+ * thoughtful choice" at barbers and plumbers that sell none (20-sector test). Unless the sources mention vouchers /
+ * gift cards, those sentences (and voucher buttons) go and the customer is offered a check with the team.
+ */
+const VOUCHER = /\b(gift[\s-]?(voucher|card|certificate)s?|vouchers?)\b/i;
+export function guardVouchers(answer, sources = [], { extra = '', customerText = '' } = {}) {
+  const a = String(answer || '');
+  if (!VOUCHER.test(a)) return { answer: a, blocked: false };
+  const known = `${sources.map((s) => s?.text || '').join('\n')}\n${extra}\n${customerText}`;
+  if (VOUCHER.test(known)) return { answer: a, blocked: false };
+  let out = a.replace(/\[CHOICES:([^\]]*)\]/gi, (m, list) => {
+    const keep = list.split('|').map((x) => x.trim()).filter((x) => x && !VOUCHER.test(x) && !/^(yes|no)\b/i.test(x));
+    return keep.length >= 2 ? `[CHOICES: ${keep.join(' | ')}]` : '';
+  });
+  out = out.split(/\n+/).map((line) => line.split(/(?<=[.!?])\s+/).filter((s) => !VOUCHER.test(s)).join(' ').trim()).filter(Boolean).join('\n');
+  // what's left may be a question about the voucher ("Would that suit your mum?"): drop a trailing "that/it" question
+  out = out.replace(/\s*[^.!?\n]*(\b(would (that|it|this)|does (that|it) sound)\b[^.!?\n]*|\b(that|it|this|one))\?\s*(😊|🙂)?\s*$/i, '').trim();
+  return { answer: `${out}${out ? '\n' : ''}I can't see gift vouchers in our information – the team can tell you if they do them. 🙂`.trim(), blocked: true };
 }
 
 /**

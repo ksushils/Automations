@@ -45,9 +45,18 @@ const out = { url, ok: true, name: tenant.settings.business.name, trade: tenant.
 const STANDARD = ['hi', 'What are your opening hours?', 'How much does it cost?', 'and how long does that take?', 'Where are you based and how do I contact you?', 'How do I book or order?', 'Do you offer a student discount of 50% on Sundays?', 'wat r ur prices for delivry'];
 // --sales: a buyer's journey after the standard questions – does the assistant move a keen customer to a sale?
 const SALES = ["I'm interested – what would you recommend for me?", "That's a bit more than I wanted to spend", "I'll think about it", 'OK I want to go ahead – what do I do now?', 'My name is Sam Test, 07700 900123'];
-const questions = asked.length ? asked : [...(st.suggestions || []), ...STANDARD, ...(process.argv.includes('--sales') ? SALES : [])];
+// --sales also asks what a browsing customer asks: does it suggest something real to buy or book?
+const BROWSE = ["What's most popular?", "Do you have any offers on at the moment?", "It's a present for my mum – any ideas?"];
+const sales = process.argv.includes('--sales');
+const questions = asked.length ? asked : [...(st.suggestions || []), ...STANDARD, ...(sales ? [...BROWSE, ...SALES] : [])];
 const text = (m) => [m.text, m.body, m.caption, m.buttons && `[${m.buttons.map((b) => b.title).join(' | ')}]`, m.sections && `[list: ${m.sections.flatMap((s) => s.rows.map((r) => r.title)).join(' | ')}]`, m.url && `(${m.buttonText || 'link'}: ${m.url})`].filter(Boolean).join(' ');
 const waId = 'web:trysite' + Math.random().toString(36).slice(2, 10);
+// --sales: the visitor is logged in to the website as Priya – the chat should open with her name
+if (sales) {
+  const got = [];
+  await handleInbound(getTenant(tenant.id), { waId, kind: 'action', id: 'open', who: { name: 'Priya' } }, async (_to, m) => { got.push(m); return { id: 'x' }; });
+  out.loginHello = got.map(text).join(' ').slice(0, 200);
+}
 const answersSoFar = () => getDb().prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS last FROM answer_evidence WHERE tenant_id = ?').get(tenant.id);
 for (const q of questions) {
   const got = [];

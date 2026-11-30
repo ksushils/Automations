@@ -161,9 +161,11 @@ export function webchatRouter() {
     if (!withinLimit(t, 'inbound')) return res.json({ replies: [{ type: 'text', text: `Thanks for your message! The ${t.settings.business.name} team will get back to you soon.` }] });
     const waId = visitorId(sessionId);
     const ab = /^[ABH]$/.test(String(req.body?.ab || '')) ? req.body.ab : undefined;
+    // the customer logged in on the shop's own website (src/identity.js); the demo never takes one
+    const who = !isDemo(t) && req.body?.who && typeof req.body.who === 'object' ? req.body.who : undefined;
     const ev = actionId
-      ? { waId, kind: 'action', id: String(actionId).slice(0, 200), text: '', page, utm, ab }
-      : { waId, kind: 'text', text: String(text).slice(0, 2000), profileName: null, page, utm, ab };
+      ? { waId, kind: 'action', id: String(actionId).slice(0, 200), text: '', page, utm, ab, who }
+      : { waId, kind: 'text', text: String(text).slice(0, 2000), profileName: null, page, utm, ab, who };
     logMessage(t.id, waId, 'in', { type: ev.kind, text: ev.kind === 'text' ? ev.text : `[${ev.id}]`, channel: 'web' });
     bumpUsage(t.id, 'inbound');
     const sink = [];
@@ -410,6 +412,9 @@ const WIDGET = String.raw`(function(){
 if(window.__waChat)return;window.__waChat=1;
 var C=__CFG__,d=document,K='wachat-'+C.tenant,sid,last=0,open=false,polling,busy=0;
 var CS=d.currentScript,EMB=null;try{var sel=CS&&CS.getAttribute('data-embed');if(sel)EMB=d.querySelector(sel)}catch(e){}
+var WHO=null;function setWho(o){if(!o||typeof o!=='object')return;var w={};['name','email','id','sig'].forEach(function(k){if(o[k]!=null&&o[k]!=='')w[k]=String(o[k]).replace(/[<>&"]/g,'').slice(0,200)});WHO=(w.name||w.email||w.id)?w:null}
+try{var KI=window.KaratIT;if(KI&&KI.customer)setWho(KI.customer);if(!WHO&&CS&&(CS.getAttribute('data-name')||CS.getAttribute('data-email')))setWho({name:CS.getAttribute('data-name'),email:CS.getAttribute('data-email'),id:CS.getAttribute('data-id'),sig:CS.getAttribute('data-sig')})}catch(e){}
+window.KaratIT=Object.assign(window.KaratIT||{},{identify:function(o){setWho(o)},logout:function(){WHO=null}});
 if(!EMB&&C.hide){var pth=location.pathname.toLowerCase();if(C.hide.paths.some(function(p){p=p.toLowerCase();return p.slice(-1)==='*'?pth.indexOf(p.slice(0,-1))===0:pth===p||pth===p.replace(/\/$/,'')})||(C.hide.mobile&&window.matchMedia&&matchMedia('(max-width:640px)').matches))return}
 if(C.team)C.subtitle=C.team.open?'🟢 Our team is online – ask us anything':'🌙 Team back '+(C.team.next||'soon')+' – the assistant can help now';
 try{sid=localStorage.getItem(K)}catch(e){}
@@ -536,7 +541,7 @@ function send(body,label){
   if(body.text){sentN++;clearTimeout(rateT)}if(body.actionId&&/^rate:/.test(body.actionId))mark(K+'-rated','1',1);
   var typing=add('…','a wc-t');busy++;
   if(body.text||(body.actionId&&body.actionId!=='open'))mark(K+'-chatted','1',1);
-  fetch(C.api+'/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({sessionId:sid,page:pg(),utm:UTM||undefined,ab:AB||undefined},body))})
+  fetch(C.api+'/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({sessionId:sid,page:pg(),utm:UTM||undefined,ab:AB||undefined,who:WHO||undefined},body))})
   .then(function(r){return r.json()}).then(function(r){busy--;typing.remove();(r.replies||[]).forEach(render);if((r.replies||[]).length)ping();if(r.lastId)last=Math.max(last,r.lastId);rateLater()})
   .catch(function(){busy--;typing.remove();add('Sorry – connection problem, please try again.','a')});
 }
@@ -580,7 +585,7 @@ function toggle(first,label){if(EMB&&open)return;open=!open;P.classList.toggle('
 w.querySelector('.wc-b').onclick=function(){toggle()};w.querySelector('.wc-x').onclick=function(){toggle()};
 var L=w.querySelector('.wc-l');
 function snoozed(){return got(K+'-hint')==='1'}
-function textFor(){var p=location.pathname.toLowerCase();if(O.cartNudge)return O.cartNudge;for(var i=0;i<O.rules.length;i++){var r=O.rules[i],hit=false;try{hit=r.re?new RegExp(r.m,'i').test(p):p.indexOf(r.m)>=0}catch(e){}if(hit)return r.t}return O.text}
+function textFor(){var p=location.pathname.toLowerCase();if(O.cartNudge)return O.cartNudge;for(var i=0;i<O.rules.length;i++){var r=O.rules[i],hit=false;try{hit=r.re?new RegExp(r.m,'i').test(p):p.indexOf(r.m)>=0}catch(e){}if(hit)return r.t}var t=O.text,f=WHO&&WHO.name?String(WHO.name).split(' ')[0]:'';if(f)t=/^(hi|hello|hey)\b[!,.]?/i.test(t)?t.replace(/^(hi|hello|hey)\b[!,.]?/i,'Hi '+f+'!'):'Hi '+f+'! '+t;return t}
 if(L&&O){
   L.className='wc-l op';L.style.display='none';L.setAttribute('role','status');L.setAttribute('aria-live','polite');L.setAttribute('aria-label','Message from '+C.title);L.removeAttribute('tabindex');
   var hide=function(){if(!L)return;L.remove();L=null;mark(K+'-closed','1',1);w.querySelector('.wc-b').focus()};

@@ -589,6 +589,8 @@ export function adminRouter() {
   r.get('/tenants/:tenantId/install/wordpress-plugin.zip', requireTenant, (req, res) => {
     res.set('Content-Disposition', 'attachment; filename="ai-chat-assistant.zip"').type('application/zip').send(wordpressPlugin(req.tenant));
   });
+  // the Shopify theme snippet that greets logged-in customers by name (holds the shop's signing key: owners only)
+  r.get('/tenants/:tenantId/install/login-snippet', requireTenant, wrap(async (req, res) => { const { shopifySnippet } = await import('../identity.js'); res.json({ shopify: shopifySnippet(req.tenant.id) }); }));
   r.post('/tenants/:tenantId/install/check', requireTenant, wrap(async (req, res) => { const { checkInstall } = await import('../install.js'); res.json(await checkInstall(req.tenant, req.body?.url)); }));
   r.get('/tenants/:tenantId/menu-suggestions', requireTenant, (req, res) => res.json({ suggestions: menuSuggestions(req.tenant) }));
   r.post('/tenants/:tenantId/menu-suggestions/dismiss', requireTenant, requireOwner, (req, res) => { dismissSuggestion(req.tenant.id, String(req.body?.key || '')); res.json({ ok: true }); });
