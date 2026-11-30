@@ -192,7 +192,7 @@ export async function provisionDifyBot(tenantId, { client = new DifyConsole(), m
 
   const shop = tenant.settings.business.name;
   const name = `${shop} · WhatsApp${wantMode === 'agent' ? ' Agent' : ''}`;
-  const description = `WhatsApp ${wantMode === 'agent' ? 'ordering agent' : 'shopping assistant'} for ${shop} (managed by WhatsApp Commerce, tenant ${tenant.id}). Edits here may be overwritten.`;
+  const description = `WhatsApp ${wantMode === 'agent' ? 'ordering agent' : 'shopping assistant'} for ${shop} (managed by ${config.productName}, tenant ${tenant.id}). Edits here may be overwritten.`;
 
   // One managed app per mode (Dify can't change an app's type). Legacy: dify.appId = assist app.
   const appIds = { ...(D.appIds || {}) };

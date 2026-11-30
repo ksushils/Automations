@@ -18,7 +18,7 @@ import { scenariosRouter } from './scenarios.js';
  */
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const brand = () => config.productName || 'WhatsApp Commerce';
+const brand = () => config.productName || 'Karat IT';
 const url = (path = '/') => `${config.publicUrl}${path}`;
 const BUILT = new Date().toISOString().slice(0, 10);
 const legal = () => ({

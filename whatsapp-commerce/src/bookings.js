@@ -246,7 +246,7 @@ export function icsFile(tenant, b) {
   const { start, end } = eventTimes(tenant, b);
   const esc = (s) => String(s || '').replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n');
   const name = tenant.settings.business?.name || tenant.name;
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//WhatsApp Commerce//Bookings//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:booking-${b.id}-${tenant.id}@${new URL(config.publicUrl).host}`, `DTSTAMP:${stamp(new Date().toISOString())}`, `DTSTART:${start}`, `DTEND:${end}`, `SUMMARY:${esc(`${b.service || 'Booking'} – ${name}`)}`, tenant.settings.business?.address ? `LOCATION:${esc(tenant.settings.business.address)}` : '', `DESCRIPTION:${esc(`Booked in the ${name} chat. Booking #${b.id}.`)}`, 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Karat IT//Bookings//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:booking-${b.id}-${tenant.id}@${new URL(config.publicUrl).host}`, `DTSTAMP:${stamp(new Date().toISOString())}`, `DTSTART:${start}`, `DTEND:${end}`, `SUMMARY:${esc(`${b.service || 'Booking'} – ${name}`)}`, tenant.settings.business?.address ? `LOCATION:${esc(tenant.settings.business.address)}` : '', `DESCRIPTION:${esc(`Booked in the ${name} chat. Booking #${b.id}.`)}`, 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
 }
 const addToCalendar = (ctx, id) => { const b = getBooking(ctx.tenant.id, id); if (!b) return; const l = calendarLinks(ctx.tenant, b); ctx.reply({ type: 'cta', text: `📆 Add it to your calendar so you don't forget.\nApple / Outlook: ${l.ics}`, buttonText: 'Google Calendar', url: l.google }); };
 

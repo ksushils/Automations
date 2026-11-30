@@ -13,6 +13,10 @@ import { routeDemo } from '../demoHost.js';
 
 // Serialise processing per customer so rapid taps don't race each other.
 const queues = new Map();
+/** Resolves when every queued message has been handled (tests, and a graceful shutdown). */
+export async function queuesIdle() {
+  while (queues.size) await Promise.all([...queues.values()]).catch(() => {});
+}
 export function enqueue(key, job) {
   const prev = queues.get(key) || Promise.resolve();
   const next = prev.then(job, job).catch((e) => console.error('[queue]', e));

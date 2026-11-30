@@ -39,7 +39,7 @@ const phpStr = (s) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}
 /** A WordPress plugin that adds this shop's chat button to every page. Upload → Activate, nothing to configure. */
 export function wordpressPlugin(tenant) {
   const src = `${config.publicUrl}/chat-widget/${tenant.id}.js`;
-  const brand = config.productName || 'WhatsApp Commerce';
+  const brand = config.productName || 'Karat IT';
   const slug = 'ai-chat-assistant';
   const php = `<?php
 /**

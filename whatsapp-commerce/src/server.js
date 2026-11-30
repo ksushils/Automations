@@ -89,7 +89,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   };
   setTimeout(doBackup, 30000).unref();
   setInterval(doBackup, 24 * 3600000).unref();
-  const server = createApp().listen(config.port, () => console.log(`WhatsApp Commerce running on :${config.port} → ${config.publicUrl}/admin`));
+  const server = createApp().listen(config.port, () => console.log(`${config.productName} running on :${config.port} → ${config.publicUrl}/admin`));
   const shutdown = () => { console.log('Shutting down…'); server.close(() => { try { getDb().close(); } catch {} process.exit(0); }); setTimeout(() => process.exit(0), 8000).unref(); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
