@@ -235,6 +235,20 @@ export function leadSummary(tenant, lead, { page } = {}) {
   ].filter(Boolean).join('\n');
 }
 
+/**
+ * A customer typed their details straight into the chat ("Sam, 07700 900123"): save the lead and tell the team at
+ * once – the same as finishing the lead form (alerts, summary, thanks), without asking the questions again.
+ */
+export function captureLead(ctx, { kind = 'call', topic = 'general', name = '', phone = '', email = '', message = '' } = {}) {
+  const lead = { kind: kind === 'email' ? 'email' : 'call', topic: String(topic || 'general').slice(0, 80), done: ['name', 'phone', 'email', 'msg', 'when', 'q'], startedAt: new Date().toISOString() };
+  if (name) lead.name = String(name).slice(0, 60);
+  lead.phone = cleanPhone(phone) || (!isWeb(ctx) ? '+' + String(ctx.conv.waId).replace(/\D/g, '') : null);
+  if (email && isEmail(email)) lead.email = String(email).toLowerCase();
+  if (message) lead.message = String(message).slice(0, 1000);
+  ctx.conv.data.lead = lead;
+  return finishLead(ctx);
+}
+
 async function finishLead(ctx) {
   const lead = ctx.conv.data.lead;
   const L = leadSettings(ctx.S);

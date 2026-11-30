@@ -2,7 +2,7 @@ import express from 'express';
 import { config } from './config.js';
 import { getDb } from './db.js';
 import { createTenant, getTenant, listTenants, updateTenantSettings, deleteTenant, rotateKeys } from './tenants.js';
-import { detectWebsite, importUrl, sitemapPages, listDocs, rankPaths, lastResortPaths, pageLinks, safeFetch } from './knowledge.js';
+import { addTextDoc, detectWebsite, siteBase, importUrl, sitemapPages, listDocs, rankPaths, lastResortPaths, pageLinks, safeFetch } from './knowledge.js';
 import { chatCompletion, directConfigured } from './ai/direct.js';
 import { randomToken } from './crypto.js';
 import { rateLimit } from './routes/web.js';
@@ -55,6 +55,7 @@ export async function startDemo(rawUrl, { ip = '' } = {}) {
   try { u = new URL(/^https?:\/\//i.test(String(rawUrl).trim()) ? String(rawUrl).trim() : `https://${String(rawUrl).trim()}`); } catch { u = null; }
   const local = !u || !/\./.test(u.hostname) || /^(localhost|[\d.]+|\[.*\])$/i.test(u.hostname);
   if (!u || (local && !config.allowPrivateFetch)) throw Object.assign(new Error('Please enter your website address, e.g. yourshop.co.uk'), { status: 400 });
+  const base = siteBase(u.href) || u.origin;
   const day = new Date().toISOString().slice(0, 10);
   const n = Number(kvGet(`idemo_count:${day}`) || 0);
   if (n >= DAILY_CAP) throw Object.assign(new Error("We've had a lot of demos today – book a demo and we'll set yours up personally."), { status: 429 });
@@ -63,15 +64,15 @@ export async function startDemo(rawUrl, { ip = '' } = {}) {
   const token = randomToken(18);
   const { tenant } = createTenant({ name: u.hostname.replace(/^www\./, ''), plan: 'starter' });
   updateTenantSettings(tenant.id, {
-    demo: { expiresAt: new Date(Date.now() + DEMO_HOURS * 3600000).toISOString(), url: u.origin, token, startedAt: new Date().toISOString() },
-    business: { website: u.origin, supportHours: '' },
+    demo: { expiresAt: new Date(Date.now() + DEMO_HOURS * 3600000).toISOString(), url: base, token, startedAt: new Date().toISOString() },
+    business: { website: base, supportHours: '' },
     store: { type: 'none' },
     knowledge: { autoRefresh: false },
     report: { monthlyEmail: false, unansweredEmail: false },
   });
   kvSet(`idemo:${token}`, tenant.id);
-  setState(token, { status: 'reading', step: 'Opening your website', pages: 0, origin: u.origin, ipHash: ip ? String(ip).slice(0, 3) : '' });
-  buildDemo(tenant.id, token, u.origin).catch((e) => { console.warn('[instant demo]', e.message); setState(token, { status: 'failed', error: friendly(e) }); });
+  setState(token, { status: 'reading', step: 'Opening your website', pages: 0, origin: base, ipHash: ip ? String(ip).slice(0, 3) : '' });
+  buildDemo(tenant.id, token, base).catch((e) => { console.warn('[instant demo]', e.message); setState(token, { status: 'failed', error: friendly(e) }); });
   return { token };
 }
 
@@ -98,7 +99,9 @@ async function buildDemo(tenantId, token, origin) {
   const fromMap = (await sitemapPages(site.origin, { limit: 60 }).catch(() => [])).map((x) => { try { return new URL(x).pathname; } catch { return null; } }).filter(Boolean);
   const fromMenu = pageLinks((await safeFetch(site.origin).catch(() => null))?.body || '', site.origin);
   // pages the site really links to come before guessed paths; then the ones customers ask about most (prices, contact...)
-  const ranked = rankPaths([...fromMenu, ...fromMap]);
+  const basePath = new URL(site.origin).pathname.replace(/\/+$/, '');
+  const inSite = (p) => (!basePath ? p : p === basePath || p.startsWith(basePath + '/') ? p.slice(basePath.length) || '/' : null);
+  const ranked = rankPaths([...fromMenu, ...fromMap].map(inSite).filter(Boolean));
   // ten near-identical area pages or the blog shouldn't use up the page budget: read those only if pages are left
   const later = new Set(lastResortPaths(ranked));
   const known = ranked.filter((p) => !later.has(p));
@@ -114,8 +117,41 @@ async function buildDemo(tenantId, token, origin) {
     ok += res.filter((r) => r.status === 'fulfilled').length;
     setState(token, { pages: ok, step: `Read ${ok} page${ok === 1 ? '' : 's'}` });
   }
-  if (!ok && !shopify) throw new Error("We couldn't read any pages from that website (it may block automated visits). Book a demo and we'll set it up by hand.");
+  if (!ok && !shopify) {
+    // blocked, or built entirely in the browser: ask the visitor for the facts instead of giving up
+    setState(token, { status: 'needs_text', step: "We couldn't read your website", name, site: { origin: site.origin, description: site.description || '' }, tenantId });
+    return;
+  }
+  return finishDemo(tenantId, token, { name, site, shopify });
+}
 
+/** Max text a visitor can paste for a demo (about 4 pages of A4). */
+export const MAX_PASTE = 20000;
+
+/**
+ * The visitor's own words (or their menu photo, read by the AI) when the website couldn't be read.
+ * Saved as knowledge, then the demo is finished as usual. → true, or throws a friendly error.
+ */
+export async function demoFromText(token, { text = '', image = null, mime = '' } = {}) {
+  const s = state(token);
+  if (!s || s.status !== 'needs_text' || !s.tenantId || !getTenant(s.tenantId)) throw Object.assign(new Error('This demo has expired – start again from the home page.'), { status: 410 });
+  const t = String(text || '').replace(/\r/g, '').trim().slice(0, MAX_PASTE);
+  let lines = '';
+  if (image) {
+    const { readMenu } = await import('./menuImport.js');
+    const m = await readMenu(s.tenantId, Buffer.from(String(image).replace(/^data:[^,]*,/, ''), 'base64'), mime);
+    const cat = (id) => m.categories.find((c) => c.id === id)?.title || '';
+    lines = m.products.map((p) => `${cat(p.category) ? cat(p.category) + ': ' : ''}${p.title} – £${p.price.toFixed(2)}${p.variants ? ` (${p.variants.map((v) => `${v.title} £${v.price.toFixed(2)}`).join(', ')})` : ''}${p.description ? ` – ${p.description}` : ''}`).join('\n');
+  }
+  if (t.length < 60 && !lines) throw Object.assign(new Error('Please paste a few lines about your business – what you sell or do, prices, opening hours, where you are – or add a photo of your menu or price list.'), { status: 400 });
+  if (t) addTextDoc(s.tenantId, { name: 'About the business (from the owner)', text: t });
+  if (lines) addTextDoc(s.tenantId, { name: 'Menu / price list (from a photo)', text: lines });
+  setState(token, { status: 'reading', step: 'Writing your welcome menu and questions', pages: 1 });
+  finishDemo(s.tenantId, token, { name: s.name, site: s.site || { origin: s.origin }, shopify: false }).catch((e) => { console.warn('[instant demo]', e.message); setState(token, { status: 'failed', error: friendly(e) }); });
+  return true;
+}
+
+async function finishDemo(tenantId, token, { name, site, shopify }) {
   setState(token, { step: 'Writing your welcome menu and questions' });
   const auto = import('./autoSetup.js').then(({ autoSetup }) => autoSetup(tenantId)).then(async (r) => {
     // a salon, clinic or experience: let them try real booking (typical services and times) in the demo
@@ -198,6 +234,11 @@ function demoPage(token, s, layout) {
       <p><a class="btn" id="keep" href="/signup?demo=${esc(token)}&website=${encodeURIComponent(s?.origin || '')}">Keep this assistant – start free trial</a> <a class="btn ghost" href="/signup?demo=${esc(token)}&plan=free&website=${encodeURIComponent(s?.origin || '')}">Keep it free (website chat only)</a></p>
       <p class="mute" style="font-size:13px">This demo is deleted after ${DEMO_HOURS} hours if you don't keep it. No card needed to try.</p></div>
   </div>
+  <div class="card" id="needtext" hidden><h3 style="margin-top:0">Your website wouldn't let us read it – tell us instead</h3>
+    <p class="mute">Some sites block automatic reading or are built in a way we can't read yet. Paste a few lines – what you sell or do, prices, opening hours, where you are, how people order or book – or add a photo of your menu or price list. Your assistant is built from that in a minute.</p>
+    <textarea id="ntext" rows="7" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line)" maxlength="20000" placeholder="e.g. Family bakery in Leith. Sourdough £4.50, croissants £2.20. Open Tue–Sat 8am–3pm. Order for collection by phone 0131 …"></textarea>
+    <p><label class="mute">Menu or price list photo (optional) <input type="file" id="nfile" accept="image/jpeg,image/png,image/webp,application/pdf"></label></p>
+    <p><button class="btn" id="ngo">Build my assistant</button> <span id="nerr" class="mute"></span></p></div>
   <div class="card" id="failed" hidden><h3 style="margin-top:0">We couldn't build it automatically</h3><p id="ferr" class="mute"></p><p><a class="btn" href="/demo">Book a demo instead</a></p></div>
 </div>
 <div><div class="phone" aria-label="Chat preview"><div id="wbox" class="ph-box"><div class="ph-msgs"><div class="ph-note">Building your assistant…</div></div></div></div>
@@ -248,6 +289,16 @@ function demoPage(token, s, layout) {
     $('twinpages').innerHTML = tw.pages.map((p) => '<li>' + (/^https?:/.test(p.url || '') ? '<a href="' + h(p.url) + '" target="_blank" rel="noopener nofollow">' + h(p.name) + '</a>' : h(p.name)) + '</li>').join('');
     $('twin').hidden = false;
   }
+  if ($('ngo')) $('ngo').onclick = async () => {
+    $('nerr').textContent = 'Building…'; $('ngo').disabled = true;
+    const f = $('nfile').files[0];
+    const body = { text: $('ntext').value };
+    if (f) { if (f.size > 8 * 1024 * 1024) { $('nerr').textContent = 'That file is too big (max 8 MB).'; $('ngo').disabled = false; return; } body.image = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); }); body.mime = f.type; }
+    const r = await fetch('/try/' + token + '/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ error: 'Network error – please try again.' }));
+    $('ngo').disabled = false;
+    if (r.error) { $('nerr').textContent = r.error; return; }
+    $('needtext').hidden = true; $('progress').hidden = false; $('h').textContent = 'Building your assistant…'; poll();
+  };
   async function poll() {
     const st = await fetch('/try/' + token + '/status').then((r) => r.json()).catch(() => null);
     if (!st) return setTimeout(poll, 2000);
@@ -255,6 +306,7 @@ function demoPage(token, s, layout) {
     const at = st.status === 'ready' ? 4 : /question/i.test(st.step) ? 3 : st.pages || /Read|Connect/.test(st.step) ? 2 : 1;
     ['t1', 't2', 't3'].forEach((id, i) => { $(id).className = i + 1 < at ? 'done' : i + 1 === at ? 'on' : ''; });
     if (st.status === 'ready') return ready(st);
+    if (st.status === 'needs_text') { $('progress').hidden = true; $('needtext').hidden = false; $('h').textContent = 'Almost there'; return; }
     if (st.status === 'failed' || st.status === 'gone') { $('progress').hidden = true; $('failed').hidden = false; $('ferr').textContent = st.error || 'This demo has expired.'; $('h').textContent = 'Sorry about that'; return; }
     setTimeout(poll, 1500);
   }
@@ -288,6 +340,10 @@ export function instantDemoRouter(layout) {
     if (!t || st?.status !== 'ready') return res.status(404).json({ error: 'Not ready' });
     const { buildTwin } = await import('./businessTwin.js');
     res.set('Cache-Control', 'no-store').json(buildTwin(t));
+  });
+  // the website couldn't be read: the visitor pastes their details or sends a menu photo
+  r.post('/try/:token/text', limiter, async (req, res) => {
+    try { await demoFromText(req.params.token, { text: req.body?.text, image: req.body?.image || null, mime: req.body?.mime || '' }); res.status(202).json({ ok: true }); } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong – please try again.' }); }
   });
   r.get('/try/:token/status', (req, res) => {
     const s = state(req.params.token);

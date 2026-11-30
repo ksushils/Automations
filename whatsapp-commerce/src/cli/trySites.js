@@ -11,18 +11,19 @@ const [list, outFile] = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 const pi = process.argv.indexOf('--parallel');
 const parallel = Math.max(1, Math.min(6, Number(pi > 0 ? process.argv[pi + 1] : 3) || 3)); // be gentle with the sites
 if (!list || !outFile) { console.error('usage: trySites.js sites.txt results.jsonl [--parallel 3]'); process.exit(2); }
-const norm = (u) => { try { return new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).origin.toLowerCase(); } catch { return null; } };
+const { siteBase } = await import('../knowledge.js');
+const norm = (u) => siteBase(u)?.replace(/^https?:\/\/[^/]+/, (h) => h.toLowerCase()) || null; // keeps the path of Google Sites and similar
 const done = new Set(fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8').split('\n').filter(Boolean).map((l) => { try { return norm(JSON.parse(l).url); } catch { return null; } }) : []);
 const sites = [...new Set(fs.readFileSync(list, 'utf8').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean).map(norm).filter(Boolean))].filter((u) => !done.has(u));
 console.log(`${sites.length} sites to try (${done.size} already done), ${parallel} at a time`);
 const script = fileURLToPath(new URL('./trySite.js', import.meta.url));
 let stop = false, n = 0;
 const runOne = (url) => new Promise((resolve) => {
-  const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, url, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, url, '--json', ...(process.argv.includes('--sales') ? ['--sales'] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
   let so = '';
   p.stdout.on('data', (d) => { so += d; });
   p.stderr.on('data', () => {});
-  const timer = setTimeout(() => p.kill('SIGKILL'), 240000);
+  const timer = setTimeout(() => p.kill('SIGKILL'), process.argv.includes('--sales') ? 360000 : 240000);
   p.on('close', (code) => {
     clearTimeout(timer);
     const line = so.split('\n').reverse().find((l) => l.startsWith('{"url"'));

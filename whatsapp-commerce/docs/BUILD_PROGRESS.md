@@ -23,6 +23,22 @@ Read this first when you resume work. Item IDs (R0.1 and so on) are defined in `
 - **Tests:** 367 of 367 pass locally on Node 24 (batch 16). They run again inside the Node 22 image during the deploy.
 - **Real-model AI evaluation on the live server:** 15/15 passed after two fixes (see `END_TO_END_TEST_RESULTS.md`).
 
+## Batch 23 (30 Nov 2026): round 5 – 30 new sites, the closer, reading more websites
+**Round 5** (our own run on the live server, `trySites --sales`): 30 new UK small-business sites, about 20 trades and 15 site builders (Shopify, WordPress/Woo, Squarespace, Wix, GoDaddy, Google Sites, Odoo, Square Online, Jimdo, Drupal, Magento, Next.js, hand-coded, one-page sites, PDF menus). A buyer's journey was added to the standard questions ("what would you recommend", "a bit more than I wanted", "I'll think about it", "I want to go ahead", "my name is Sam, 07700 …").
+- 24 of 30 sites read. 75% of replies offered a next step (buttons, list or link); only 65% in the buying part.
+- **0 of 24 sites captured a lead**, even when the visitor typed their name and number. "I want to go ahead" got "what are you looking for?" again; "I'll think about it" got nothing to hold on to.
+- Unreadable: a Next.js bakery and a Square Online café (pages built in the browser), a Wix barber (text only in images), a Google Sites driving school (our address handling dropped the path), a florist network site (403) and a gym (no connection).
+
+**Fixes**
+- **The closer** (`closer.js`, before the AI, fixed rules): typed contact details → saved as a lead with the usual alerts (`leads.captureLead`); "go ahead / I'll take it / how do I book" → buttons for the real ways to go ahead (checkout, book, order, quote, always "Call me back"); "I'll think about it / maybe later" → "Email me details / Call me back / Just browsing". Off with `ai.closer = false`.
+- **One add-on** when something goes in the basket, only from what this shop's customers really bought together (2+ orders); no history, no suggestion. Off with `ordering.addOns = false`.
+- **Reading JavaScript-built pages** (`knowledge.embeddedText`): when a page shows almost no text, read its structured data (JSON-LD), Next.js/Nuxt page data, `window.__…STATE__` objects (Square Online) and meta descriptions; product-like objects become "Name – price" lines. Only copies text, never invents.
+- **`<main>` that holds only part of the page** (Wix): the whole body is read instead.
+- **Sites under a path** on a shared host (Google Sites `/view/name`, `name.wixsite.com/site`, GitHub Pages) keep that path (`knowledge.siteBase`), and their links are followed.
+- **When nothing can be read**, the demo no longer just fails: it asks the visitor to paste a few lines about the business or add a menu photo (`instantDemo.demoFromText`, `POST /try/:token/text`), then builds the assistant from that.
+- Test tool: `--sales` journey, `next` per reply, and per-site outcomes (leads, bookings, quotes, handovers).
+- **Tests:** `test/batch23-closer.test.js` (8). 451 of 451 pass.
+
 ## Batch 22 (30 Nov 2026): smarter, easier to set up, and "wow" features
 Everything from the "what next" plan, except connecting a shop's own number in a few clicks (built already; waiting for Meta's Tech Provider approval).
 
