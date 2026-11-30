@@ -85,6 +85,9 @@ export function defaultSettings(name) {
       serviceCharge: { percent: 0, fixed: 0, label: '' },
       questions: '', // one per line, * at the end = required (e.g. "Any allergies?")
     },
+    loyalty: { enabled: false, stamps: 10, rewardValue: 5, minSpend: 0, label: '' }, // stamp card (src/loyalty.js)
+    results: { marketplaceRate: 14 }, // "commission kept" compares with a delivery app taking this % (src/wins.js)
+    ads: { spend: {} }, // { adId: £ spent } for the ad results table
     webchat: { enabled: true, title: '', subtitle: '', color: '', position: 'right', greeting: 'Hi' }, // website AI chat
     widget: { color: '#25d366', position: 'right', greeting: '', prefill: 'Hi!', label: 'Chat with us' },
     storefront: { mode: 'auto', brandColor: '#128c4a' }, // mode: auto | chat (buttons open WhatsApp) | cart (web basket + checkout)

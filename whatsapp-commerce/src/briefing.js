@@ -2,6 +2,7 @@ import { getDb } from './db.js';
 import { askCopilot, copilotText, detectIntent } from './copilot.js';
 import { listTenants, updateTenantSettings } from './tenants.js';
 import { staffCommand, orderingState } from './bot/ordering.js';
+import { keptLine } from './wins.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
 import { emailShop } from './email.js';
 import { zonedToUtc } from './bookings.js';
@@ -50,6 +51,8 @@ export function briefingText(tenant, now = new Date()) {
   const lines = [`☀️ *Good morning – ${name}*`, '', '*Yesterday*', `💬 ${chats} conversation${chats === 1 ? '' : 's'}${chats ? ` – ${Math.max(0, chats - staffChats)} handled by the assistant` : ''}`];
   if (orders.n) lines.push(`🛒 ${orders.n} order${orders.n === 1 ? '' : 's'} · ${money(orders.v, sym)}`);
   if (recovered) lines.push(`💷 ${money(recovered, sym)} from recovered carts`);
+  const kept = tenant.settings.store?.type === 'none' ? '' : keptLine(tenant, sym);
+  if (kept) lines.push(kept);
   if (todays.length) lines.push('', '*Today\'s bookings*', ...todays.map((b) => `• ${b.time} ${b.name || ''}${b.service ? ` – ${b.service}` : ''}${b.status !== 'confirmed' ? ' (not confirmed)' : ''}`));
   const needs = [
     waiting && `🙋 ${waiting} chat${waiting === 1 ? '' : 's'} waiting for a person`,

@@ -13,6 +13,8 @@ import { addToCart, removeFromCart, subtotal, money, formatCart } from './cart.j
 import { placeOrder, listOrders, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions } from './ordering.js';
+import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
+import { findReward } from '../loyalty.js';
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
 import { notify, fetchMedia } from '../whatsapp/cloudApi.js';
 import { getDb, json } from '../db.js';
@@ -31,7 +33,8 @@ import { pushTeam } from '../push.js';
 import { quizConfig } from '../quiz.js';
 import { quotesOn, createQuote } from '../quotes.js';
 import { ticketsOn, createTicket, ticketStatusText, getTicket } from '../tickets.js';
-import { ownerCommand } from '../briefing.js';
+import { ownerCommand, isStaffNumber } from '../briefing.js';
+import { parseTeach, teachAnswer, alertUnanswered } from '../teachBack.js';
 import { visionConfigured, describeForSearch } from '../ai/vision.js';
 import { difyAllowed } from '../ai/gate.js';
 
@@ -246,6 +249,9 @@ async function chooseVariant(ctx, productId, variantId) {
   if (!p || !v || !v.available) return ctx.reply(mainMenu(ctx, 'Sorry, that option is no longer available.'));
   ctx.conv.state = 'awaiting_qty';
   ctx.conv.data.pending = { productId: p.id, variantId: v.id, title: v.title === p.title ? p.title : `${p.title} (${v.title})`, price: v.price, stock: v.stock ?? null };
+  // from a one-message order: the quantity was already said
+  const qq = ctx.conv.data.quickQty;
+  if (qq && String(qq.productId) === String(p.id)) { delete ctx.conv.data.quickQty; return addPending(ctx, qq.quantity); }
   ctx.reply({
     type: 'list',
     text: `How many *${ctx.conv.data.pending.title}* would you like? (or type a number)`,
@@ -310,6 +316,14 @@ function startCheckout(ctx) {
     return ctx.reply({ type: 'buttons', text: `Our minimum order is ${money(min, sym)}. Your cart is ${money(subtotal(ctx.conv.cart), sym)}.`, buttons: [{ id: 'browse', title: '🛍️ Add more' }] });
   }
   ctx.conv.data.checkout = {};
+  // what they said in a one-message order ("collect at 7pm")
+  const pre = ctx.conv.data.prefill;
+  if (pre) {
+    delete ctx.conv.data.prefill;
+    const ful = ctx.S.ordering.fulfilment?.length ? ctx.S.ordering.fulfilment : ['delivery'];
+    if (pre.fulfilment && ful.includes(pre.fulfilment)) ctx.conv.data.checkout.fulfilment = pre.fulfilment;
+    if (pre.time && !ctx.S.ordering.slots?.enabled) ctx.conv.data.checkout.note = `Wanted for ${pre.time}`;
+  }
   if (open.message) ctx.reply({ type: 'text', text: open.message }); // busy, or closed but pre-orders are open
   return nextCheckoutStep(ctx);
 }
@@ -390,6 +404,40 @@ async function nextCheckoutStep(ctx) {
   return showSummary(ctx);
 }
 
+/**
+ * One message, several items: match them to real products, put them in the basket, one tap to check out.
+ * Returns false when nothing matched (the message is then answered normally).
+ */
+async function quickOrder(ctx, text) {
+  const split = await splitOrder(ctx.tenant.id, text);
+  if (!split.items.length) return false;
+  const m = await matchLines(ctx.store, split.items);
+  if (!m.matched.length && !m.needsOption.length) return false;
+  const sym = ctx.S.business.currencySymbol || '£';
+  for (const x of m.matched) {
+    addToCart(ctx.conv.cart, { productId: x.product.id, variantId: x.variant?.id ?? null, title: x.variant && x.variant.title !== x.product.title && (x.product.variants || []).length > 1 ? `${x.product.title} (${x.variant.title})` : x.product.title, price: Number(x.variant?.price ?? x.product.price) || 0, quantity: x.quantity });
+  }
+  ctx.conv.data.reminded = false;
+  if (split.fulfilment) ctx.conv.data.prefill = { fulfilment: split.fulfilment, ...(split.time ? { time: split.time } : {}) };
+  else if (split.time) ctx.conv.data.prefill = { time: split.time };
+  const lines = m.matched.map((x) => `• ${x.quantity} × ${ctx.conv.cart.find((i) => i.productId === x.product.id && (i.variantId ?? null) === (x.variant?.id ?? null))?.title || x.product.title} – ${money((Number(x.variant?.price ?? x.product.price) || 0) * x.quantity, sym)}`);
+  const missing = m.missing.map((l) => (l.soldOut ? `${l.soldOut} (sold out)` : l.name));
+  const parts = [
+    lines.length ? `🛒 I've added:\n${lines.join('\n')}\n\nBasket: *${money(subtotal(ctx.conv.cart), sym)}*` : '',
+    missing.length ? `❓ I couldn't find: ${missing.join(', ')}. Type it another way, or tap Browse.` : '',
+    split.fulfilment || split.time ? `📝 Noted: ${[split.fulfilment === 'pickup' ? 'collection' : split.fulfilment, split.time && `for ${split.time}`].filter(Boolean).join(' ')}.` : '',
+  ].filter(Boolean);
+  if (m.needsOption.length) {
+    // ask for the option of the first item that has several; the others can be picked after
+    const first = m.needsOption[0];
+    ctx.conv.data.quickQty = { productId: first.product.id, quantity: first.quantity };
+    ctx.reply({ type: 'text', text: [...parts, `Which option for *${first.product.title}*?${m.needsOption.length > 1 ? ` (Then: ${m.needsOption.slice(1).map((x) => x.product.title).join(', ')}.)` : ''}`].join('\n\n') });
+    return showProduct(ctx, first.product.id);
+  }
+  ctx.conv.state = 'idle';
+  return ctx.reply({ type: 'buttons', text: `${parts.join('\n\n')}\n\nAll correct?`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'cart', title: '✏️ Change basket' }, { id: 'browse', title: '🛍️ Add more' }] });
+}
+
 /** An answer to a checkout question (typed), or a skip (null). */
 function answerQuestion(ctx, text) {
   const co = ctx.conv.data.checkout;
@@ -409,7 +457,7 @@ function showSummary(ctx, intro) {
   const ready = readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot });
   const answered = (co.answers || []).filter((a) => a.answer).map((a) => `\n❓ ${a.question} ${a.answer}`).join('');
   ctx.conv.state = 'checkout_confirm';
-  const hints = [(O.promoCodes || []).length && !q.promo ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
+  const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled) && !q.promo ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
   ctx.reply({
     type: 'buttons',
     header: 'Order summary',
@@ -695,8 +743,11 @@ async function askAi(ctx, text) {
 /** Questions the assistant couldn't answer go on the owner's "fill the gaps" list (never breaks the reply). */
 function noteGap(ctx, question, answer) {
   try {
-    if (isUnsure(answer)) recordUnanswered(ctx.tenant.id, ctx.conv.waId, question, answer, 'unsure');
-    else if (/\[HANDOVER\]/i.test(answer)) recordUnanswered(ctx.tenant.id, ctx.conv.waId, question, answer, 'handover');
+    const why = isUnsure(answer) ? 'unsure' : /\[HANDOVER\]/i.test(answer) ? 'handover' : null;
+    if (why && recordUnanswered(ctx.tenant.id, ctx.conv.waId, question, answer, why) && why === 'unsure') {
+      const row = getDb().prepare('SELECT * FROM unanswered WHERE tenant_id = ? AND wa_id = ? ORDER BY id DESC LIMIT 1').get(ctx.tenant.id, ctx.conv.waId);
+      alertUnanswered(ctx.tenant, row, ctx.rawSend).catch((e) => console.warn('[teach alert]', e.message));
+    }
   } catch (e) { console.warn('[unanswered]', e.message); }
 }
 
@@ -988,7 +1039,7 @@ async function handleText(ctx, raw) {
     const O = ctx.S.ordering;
     const explicit = t.match(/^(?:promo|code|coupon|discount)(?: code)?\s*:?\s*([a-z0-9_-]{2,30})$/);
     const candidate = explicit ? explicit[1] : /^[a-z0-9_-]{3,30}$/.test(t) && !COMMANDS.has(t) && !['yes', 'no', 'ok', 'confirm'].includes(t) ? t : null;
-    if (candidate && (explicit || findPromo(O, candidate))) {
+    if (candidate && (explicit || findPromo(O, candidate) || findReward(ctx.tenant.id, candidate, ctx.conv.waId))) {
       const v = validatePromo(ctx.tenant, candidate, { sub: subtotal(ctx.conv.cart), waId: ctx.conv.waId });
       if (!v.ok) return showSummary(ctx, `❌ ${v.reason}`);
       co.promoCode = v.promo.code;
@@ -1049,6 +1100,12 @@ async function handleText(ctx, raw) {
   const os = t.match(/(?:order|track|tracking|status)\D{0,15}#?\s*(\d{3,})/) || (t.match(/^#(\d{3,})$/));
   if (os) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
+
+  // "2 large margheritas and a coke, collect 7pm" → straight into the basket
+  if (!bookingsOnly(ctx) && ctx.S.ordering?.quickOrder !== false && !siteCartFor(ctx) && looksLikeOrder(text)) {
+    const r = await quickOrder(ctx, text);
+    if (r !== false) return r;
+  }
 
   // Fed up? Offer a person before another bot answer
   if (FED_UP.test(String(text || '')) && !String(ctx.conv.waId).startsWith('qa:')) {
@@ -1111,6 +1168,14 @@ export async function handleInbound(tenant, event, send) {
   if (event.kind === 'ignore') { saveConversation(conv); return replies; }
   // The owner texting their own shop number: "briefing", "waiting"… (anything else is handled like a customer)
   if (event.kind === 'text') {
+    // "A12 your answer" from a staff phone: teach the assistant and answer the customer who asked
+    const teach = isStaffNumber(tenant, conv.waId) && parseTeach(event.text);
+    if (teach) {
+      const text = await teachAnswer(tenant, teach.id, teach.answer, send).catch((e) => `Sorry, I couldn't save that: ${e.message}`);
+      saveConversation(conv);
+      await send(conv.waId, { type: 'text', text }).catch(() => {});
+      return [{ type: 'text', text }];
+    }
     const ownerReply = ownerCommand(tenant, conv.waId, event.text);
     if (ownerReply) { saveConversation(conv); await send(conv.waId, { type: 'text', text: ownerReply }).catch(() => {}); return [{ type: 'text', text: ownerReply }]; }
     // gas leak / carbon monoxide / medical emergency: fixed safety advice first, whatever happens next (src/safety.js)
@@ -1240,6 +1305,17 @@ async function photoSearch(ctx, event) {
   } catch (e) {
     console.warn(`[photo search] tenant=${ctx.tenant.id}`, e.message);
     return false;
+  }
+  // a photo of a shopping list: order the items on it
+  if (seen.list && !seen.product && !siteCartFor(ctx)) {
+    if (event.messageId) {
+      try { getDb().prepare("UPDATE messages SET body = json_set(body, '$.text', ?) WHERE tenant_id = ? AND wa_message_id = ? AND direction = 'in'").run(`📷 [shopping list: ${seen.list.replace(/\n/g, ', ')}]`, ctx.tenant.id, event.messageId); } catch {}
+    }
+    ctx.reply({ type: 'text', text: `📷 I read your list:\n${seen.list.split('\n').slice(0, 15).map((l) => `• ${l}`).join('\n')}` });
+    const r = await quickOrder(ctx, seen.list);
+    if (r !== false) return true;
+    ctx.reply({ type: 'buttons', text: "I couldn't match those to our products. Type what you'd like, or browse.", buttons: [{ id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Ask the team' }] });
+    return true;
   }
   if (!seen.product || !seen.query) return false;
   if (event.messageId) {

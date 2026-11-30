@@ -9,6 +9,7 @@ import { createCheckoutSession } from '../payments/stripe.js';
 import { toPlainText, notify } from '../whatsapp/cloudApi.js';
 import { sendHook } from '../hooks.js';
 import { orderingState, readyText, answersText, payTrustLine } from './ordering.js';
+import { loyaltyCard, afterOrderChange } from '../loyalty.js';
 
 const PAYMENT_LABELS = { payment_link: 'Pay online', cod: 'Cash on delivery/collection', bank_transfer: 'Bank transfer' };
 export const paymentLabel = (m) => PAYMENT_LABELS[m] || m;
@@ -134,7 +135,8 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
     q.tip ? `• Tip — ${money(q.tip, sym)} 🙏` : null,
   ].filter(Boolean);
   const ready = readyText(S, { fulfilment, slot: slotLabel });
-  const summary = `${lines.join('\n')}\n*Total: ${money(total, sym)}*${slotLabel ? `\n🕒 ${slotLabel}` : ''}${ready ? `\n${ready}` : ''}`;
+  const card = loyaltyCard(tenant, conv.waId);
+  const summary = `${lines.join('\n')}\n*Total: ${money(total, sym)}*${slotLabel ? `\n🕒 ${slotLabel}` : ''}${ready ? `\n${ready}` : ''}${card ? `\n\n${card}\n_This order adds a stamp once it's paid or collected._` : ''}`;
   const receipt = `\n🧾 Receipt: ${receiptUrl(order)}`;
   const messages = [];
   if (fulfilment === 'online_checkout' && checkoutUrl) {
@@ -186,6 +188,9 @@ export function listOrders(tenantId, { waId, limit = 50, offset = 0, status } = 
   return getDb().prepare(`SELECT * FROM orders WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, limit, offset).map(mapOrder);
 }
 
+// paid, or a cash order completed/delivered – the same rule as results and the stamp card
+const counts = (o) => o && o.status !== 'cancelled' && (o.payment_status === 'paid' || (o.payment_method === 'cod' && ['completed', 'delivered'].includes(o.status)));
+
 export function updateOrder(tenantId, id, { status, payment_status, notes }) {
   const o = getOrder(tenantId, id);
   if (!o) return null;
@@ -193,7 +198,9 @@ export function updateOrder(tenantId, id, { status, payment_status, notes }) {
   getDb()
     .prepare(`UPDATE orders SET status = ?, payment_status = ?, notes = ?, paid_at = CASE WHEN ? THEN datetime('now') ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
     .run(status ?? o.status, payment_status ?? o.payment_status, notes ?? o.notes, paidNow ? 1 : 0, id);
-  return getOrder(tenantId, id);
+  const after = getOrder(tenantId, id);
+  if (!counts(o) && counts(after)) afterOrderChange(tenantId, after.wa_id); // a stamp-card stamp: maybe a full card
+  return after;
 }
 
 export function findOrderByReceipt(token) {
@@ -225,7 +232,7 @@ export function orderUpdateMessage(tenant, order) {
   const sym = tenant.settings.business.currencySymbol || '£';
   return {
     type: 'text',
-    text: `Update on your order *${order.store_order_name}*: it is now *${STATUS_TEXT[order.status] || order.status}*.${order.payment_status === 'paid' ? '\nPayment received — thank you!' : ''}\nTotal: ${money(order.subtotal, sym)}`,
+    text: `Update on your order *${order.store_order_name}*: it is now *${STATUS_TEXT[order.status] || order.status}*.${order.payment_status === 'paid' ? '\nPayment received — thank you!' : ''}\nTotal: ${money(order.subtotal, sym)}${receiptUrl(order) && order.status !== 'cancelled' ? `\n📍 Track it: ${receiptUrl(order)}` : ''}`,
   };
 }
 

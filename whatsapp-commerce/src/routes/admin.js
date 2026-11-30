@@ -19,6 +19,7 @@ import { enqueue } from '../whatsapp/webhook.js';
 import { setHandover } from '../bot/state.js';
 import { listOrders, updateOrder, orderUpdateMessage, sendOrderUpdate } from '../bot/orders.js';
 import { orderingState } from '../bot/ordering.js';
+import { commissionKept, adResults } from '../wins.js';
 import { createStaff, listStaff, deleteStaff, authenticateStaff, ROLES } from '../staff.js';
 import { toCsv, productsFromCsv } from '../csv.js';
 import { analytics } from '../analytics.js';
@@ -361,6 +362,15 @@ export function adminRouter() {
   r.get('/tenants/:tenantId/automation-log', requireTenant, (req, res) => res.json({ settings: { maxPerDay: Number(req.tenant.settings.followUps?.maxPerDay) || 2, quietStart: req.tenant.settings.followUps?.quietStart ?? 21, quietEnd: req.tenant.settings.followUps?.quietEnd ?? 8, enabled: req.tenant.settings.followUps?.enabled !== false }, log: automationLog(req.tenant.id, { waId: req.query.waId ? String(req.query.waId) : undefined, limit: req.query.limit }) }));
   r.get('/tenants/:tenantId/answers', requireTenant, (req, res) => res.json({ stats: answerStats(req.tenant.id), answers: listAnswers(req.tenant.id, { flagged: req.query.flagged === '1', limit: req.query.limit }) }));
   r.get('/tenants/:tenantId/results', requireTenant, (req, res) => res.json(resultsBreakdown(req.tenant, req.query.month ? String(req.query.month) : undefined)));
+  // "Commission kept vs a delivery app" and Click-to-WhatsApp ad results
+  r.get('/tenants/:tenantId/wins', requireTenant, (req, res) => res.json({ kept: commissionKept(req.tenant, req.query.month ? String(req.query.month) : undefined), ads: adResults(req.tenant, { days: Number(req.query.days) || 90 }) }));
+  r.post('/tenants/:tenantId/ads/spend', requireTenant, requireOwner, (req, res) => {
+    const adId = String(req.body?.adId || '').slice(0, 64);
+    if (!/^[\w-]+$/.test(adId)) return res.status(400).json({ error: 'adId needed' });
+    const amount = Math.max(0, Math.min(1e6, Number(req.body?.amount) || 0));
+    updateTenantSettings(req.tenant.id, { ads: { spend: { [adId]: amount } } });
+    res.json({ ok: true, adId, amount });
+  });
   r.get('/tenants/:tenantId/entitlements', requireTenant, (req, res) => res.json(entitlements(req.tenant)));
   r.get('/tenants/:tenantId/whatsapp/connection', requireTenant, wrap(async (req, res) => res.json({ connection: req.query.refresh ? await checkConnection(req.tenant) : connectionStatus(req.tenant.id) })));
   // emails sent for this business (alerts, quotes, tickets, follow-ups): status only, never other businesses' mail
