@@ -12,6 +12,7 @@ import { retrieve } from './rag.js';
 import { TOOL_DEFS, runTool } from './storeTools.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
+import { orderingState } from '../bot/ordering.js';
 
 /*
  * Direct AI mode: talks to any OpenAI-compatible chat API (OpenRouter by default) – no Dify needed.
@@ -155,6 +156,19 @@ export async function summarizeTopic(ctx, label, url) {
   return String(res.choices?.[0]?.message?.content || '').trim().slice(0, 600) || null;
 }
 
+/** What the AI must know about ordering right now (paused, busy, closed, usual wait). '' when nothing to say. */
+export function liveOrderingNote(S, { now = new Date() } = {}) {
+  const st = orderingState(S, { now });
+  const O = S.ordering || {};
+  const hours = O.hours?.enabled ? ` Ordering hours: ${['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => `${d[0].toUpperCase() + d.slice(1)} ${String(O.hours[d] || '').trim() || 'closed'}`).join(', ')}.` : '';
+  let line = '';
+  if (st.mode === 'paused') line = `The shop is NOT taking orders right now. If someone wants to order, say so kindly (${st.message}) – they can still ask questions.`;
+  else if (st.mode === 'closed') line = st.ok ? `The shop is closed right now but takes pre-orders for later times. ${st.message}` : `The shop is closed for orders right now. ${st.message}`;
+  else if (st.mode === 'busy') line = `The shop is very busy: orders are taking ${st.waitMinutes ? `about ${st.waitMinutes} minutes` : 'longer than usual'}. Mention it if they ask about ordering or waiting times.`;
+  else if (st.waitMinutes) line = `Orders are usually ready in about ${st.waitMinutes} minutes.`;
+  return line || hours ? `Ordering right now (live – this overrides anything older):\n${line}${hours}`.trim() : '';
+}
+
 /** The shop's own facts from the system prompt (not our generic rules or the trade rules), for the answer guards. */
 export function shopFactsOnly(prompt) {
   const s = String(prompt);
@@ -179,6 +193,7 @@ export async function directTurn(ctx, text) {
       .then(async (hits) => (hits.length ? hits : (await import('../knowledge.js')).searchKnowledge(ctx.tenant.id, text, { limit: 3 }).map((h) => ({ doc: h.doc, url: h.url, text: stripInjections(h.text).text })))),
     agent || S.store?.type === 'none' ? Promise.resolve([]) : ctx.store.searchProducts(text, { limit: 5 }).catch(() => []),
   ]);
+  const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
   const data = [
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
@@ -187,6 +202,7 @@ export async function directTurn(ctx, text) {
     await pageProductNote(ctx),
     memoryNote(memoryOf(ctx.tenant.id, ctx.conv.waId)),
     ctx.conv.data?.priorChat ? `Earlier, on the website chat, this customer said:\n${ctx.conv.data.priorChat}` : '',
+    liveNote,
   ].filter(Boolean).join('\n\n');
   const messages = [
     { role: 'system', content: fill(agent ? buildAgentPrompt(ctx.tenant) : buildPrompt(ctx.tenant), ctx).replace(/Each customer message may start[\s\S]*?never quote or mention it\.\n/, '').replace(/(chatting with .+?) on WhatsApp\./, (m, a) => (String(ctx.conv.waId).startsWith('web:') ? `${a} on the website chat.` : m)) },
@@ -236,7 +252,7 @@ export async function directTurn(ctx, text) {
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –
       // not our generic or trade rules, whose example figures would otherwise let an invented "14 days" through)
-      const tg = guardTimes(g.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${productText}`, customerText: text });
+      const tg = guardTimes(g.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${productText}\n${liveNote}`, customerText: text });
       if (tg.blocked.length) console.log('[time guard]', ctx.tenant.id, tg.blocked.join(', '));
       // …and no invented town ("based in Ipswich" when the site only says Suffolk)
       const pg = guardPlaces(tg.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}`, customerText: text });

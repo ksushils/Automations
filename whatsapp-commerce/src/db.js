@@ -533,6 +533,17 @@ export function initDb(file = config.databasePath) {
   // Meta retries webhooks: an owner's phone message or an imported history message is stored once
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_src ON messages(tenant_id, wa_message_id) WHERE wa_message_id IS NOT NULL AND direction = 'out' AND source IS NOT NULL");
   db.exec(OUTCOME_SCHEMA);
+  // Stamp-card rewards (src/loyalty.js): one row per reward code given to a customer
+  db.exec(`CREATE TABLE IF NOT EXISTS loyalty_rewards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    wa_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    value REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_loyalty_code ON loyalty_rewards(tenant_id, code);
+  CREATE INDEX IF NOT EXISTS idx_loyalty_customer ON loyalty_rewards(tenant_id, wa_id);`);
   return db;
 }
 

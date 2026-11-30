@@ -54,6 +54,7 @@ Object.assign(config, {
   stripePrices: { starter: env.STRIPE_PRICE_STARTER || '', growth: env.STRIPE_PRICE_GROWTH || '', pro: env.STRIPE_PRICE_PRO || '' },
   metaAppId: env.META_APP_ID || '',
   metaAppSecret: env.META_APP_SECRET || '',
+  demoHostTenantId: env.DEMO_HOST_TENANT_ID || '', // the business whose WhatsApp number answers "try it on your phone" demos (src/demoHost.js)
   metaConfigId: env.META_CONFIG_ID || '', // WhatsApp Embedded Signup configuration ID (Meta app → Facebook Login for Business → Configurations)
   metaWebhookVerifyToken: env.META_WEBHOOK_VERIFY_TOKEN || '',
   alertWebhookUrl: env.ALERT_WEBHOOK_URL || '', // errors are POSTed here (Slack/Discord/n8n)

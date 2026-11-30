@@ -5,6 +5,8 @@ import { getStore } from '../stores/index.js';
 import { findOrderByReceipt, getOrder, updateOrder, notifyStaff, STATUS_TEXT, paymentLabel } from '../bot/orders.js';
 import { money } from '../bot/cart.js';
 import { orderingState, checkoutQuestions, tipPercents } from '../bot/ordering.js';
+import { loyaltyCard } from '../loyalty.js';
+import { rateLimit } from './web.js';
 import { verifyStripeSignature } from '../payments/stripe.js';
 import { bookingDepositPaid } from '../bookings.js';
 import { handlePlatformStripeEvent } from '../platform.js';
@@ -150,15 +152,33 @@ export async function renderStorefront(tenant, { category, q } = {}) {
     ${notice}<div class="grid">${grid || '<p class="mute">No products found.</p>'}</div>${cartUi}${S.webchat?.enabled !== false ? `<script src="/chat-widget/${esc(tenant.id)}.js" async></script>` : ''}`, { description: S.business.tagline || `Order from ${S.business.name}`, image: products[0]?.image || S.business.logoUrl, brand: S.storefront?.brandColor });
 }
 
+/** The order's progress as steps (delivery or collection), with the current one marked. */
+export function trackerSteps(o) {
+  const delivery = o.fulfilment === 'delivery';
+  const steps = [['new', '📝 Received'], ['confirmed', '✅ Confirmed'], ['preparing', '👩‍🍳 Being prepared'], delivery ? ['shipped', '🚚 On its way'] : ['ready', '🛍️ Ready to collect'], [delivery ? 'delivered' : 'completed', delivery ? '📦 Delivered' : '🎉 Collected']];
+  const order = steps.map((s) => s[0]);
+  let at = order.indexOf(o.status);
+  if (o.status === 'completed' || o.status === 'delivered') at = steps.length - 1;
+  if (o.status === 'ready' && delivery) at = 3;
+  if (o.status === 'shipped' && !delivery) at = 3;
+  return { cancelled: o.status === 'cancelled', done: at === steps.length - 1, steps: steps.map(([key, label], i) => ({ key, label, state: at < 0 ? 'todo' : i < at ? 'done' : i === at ? 'now' : 'todo' })) };
+}
+
 export function renderReceipt(tenant, o, { justPaid } = {}) {
   const S = tenant.settings;
   const sym = S.business.currencySymbol || '£';
   const rows = o.items.map((i) => `<tr><td>${esc(i.title)} × ${i.quantity}</td><td>${money(i.price * i.quantity, sym)}</td></tr>`).join('');
+  const tr = trackerSteps(o);
+  const tracker = tr.cancelled ? '<div class="card">❌ This order was cancelled.</div>' : `<div class="card" aria-label="Order progress"><h2 style="margin-top:0">Your order</h2><ol style="list-style:none;padding:0;margin:0">${tr.steps.map((s) => `<li style="display:flex;gap:10px;align-items:center;padding:7px 0;${s.state === 'todo' ? 'opacity:.45' : ''}"><span style="width:22px;height:22px;border-radius:50%;flex:none;display:inline-block;background:${s.state === 'todo' ? 'transparent' : 'var(--brand,#128c4a)'};border:2px solid var(--brand,#128c4a)"></span><span>${s.state === 'now' ? `<b>${esc(s.label)}</b>` : esc(s.label)}</span></li>`).join('')}</ol>${tr.done ? '' : '<p class="mute" style="margin-bottom:0">This page updates by itself. We\'ll also message you on WhatsApp.</p>'}</div>${tr.done ? '' : '<script>setTimeout(function(){location.reload()},30000)</script>'}`;
+  const stamps = loyaltyCard(tenant, o.wa_id);
   return page(`Order ${o.store_order_name} · ${S.business.name}`, `<div class="card"><h1>${esc(S.business.name)}</h1><div class="mute">Order ${esc(o.store_order_name)} · ${esc(o.created_at)} UTC</div></div>
   ${justPaid ? '<div class="card">✅ Thank you – your payment is being confirmed. You will get a WhatsApp message shortly.</div>' : ''}
+  ${tracker}${stamps ? `<div class="card">${esc(stamps)}</div>` : ''}
   <div class="card"><table>${rows}
     ${o.discount ? `<tr><td>Discount${o.promo_code ? ` (${esc(o.promo_code)})` : ''}</td><td>-${money(o.discount, sym)}</td></tr>` : ''}
     ${o.fulfilment === 'delivery' ? `<tr><td>Delivery</td><td>${o.delivery_fee ? money(o.delivery_fee, sym) : 'FREE'}</td></tr>` : ''}
+    ${o.service_fee ? `<tr><td>${esc(S.ordering?.serviceCharge?.label || 'Service charge')}</td><td>${money(o.service_fee, sym)}</td></tr>` : ''}
+    ${o.tip ? `<tr><td>Tip – thank you!</td><td>${money(o.tip, sym)}</td></tr>` : ''}
     <tr><td><b>Total</b></td><td><b>${money(o.subtotal, sym)}</b></td></tr></table>
     <p>Status: <b>${esc(STATUS_TEXT[o.status] || o.status)}</b><br>Payment: <b>${esc(o.payment_status)}</b> (${esc(paymentLabel(o.payment_method))})<br>
     ${o.fulfilment === 'delivery' ? `Delivery to: ${esc(o.address || '')}` : `Collection${S.ordering.pickupAddress ? ` from ${esc(S.ordering.pickupAddress)}` : ''}`}${o.slot ? `<br>Time: ${esc(o.slot)}` : ''}${o.notes ? `<br>Note: ${esc(o.notes)}` : ''}</p>
@@ -189,6 +209,16 @@ export function publicRouter() {
     res.type('text/calendar; charset=utf-8').set('Content-Disposition', `attachment; filename="booking-${b.id}.ics"`).set('Cache-Control', 'no-store').send(icsFile(t, b));
   });
   r.get('/paid', (req, res) => res.type('html').send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment received</title><body style="font:17px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;text-align:center"><h1>✅ Thank you!</h1><p>Your payment went through. You will get a confirmation in your chat in a moment – you can close this page.</p></body>'));
+  // Missed call from the shop's phone provider (Twilio "From", or from=…) → WhatsApp or a call-back task
+  const missed = async (req, res) => {
+    const { handleMissedCall } = await import('../missedCall.js');
+    const b = req.body || {};
+    const out = await handleMissedCall(req.params.tenantId, req.query.key, b.from || b.From || b.caller || req.query.from).catch((e) => { console.warn('[missed call]', e.message); return { status: 500 }; });
+    res.status(out.status).json({ ok: out.status === 200, outcome: out.outcome || null });
+  };
+  r.post('/hooks/missed-call/:tenantId', rateLimit({ max: 60 }), express.urlencoded({ extended: false, limit: '20kb' }), missed);
+  r.get('/hooks/missed-call/:tenantId', rateLimit({ max: 60 }), missed);
+
   r.get('/r/:token', (req, res) => {
     const o = findOrderByReceipt(req.params.token);
     const t = o && getTenant(o.tenant_id);

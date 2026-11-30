@@ -15,6 +15,8 @@ test('settings form shows code-default-on switches as Yes', () => {
     'ordering.askNote': /askNote !== false/.test(src('bot/engine.js')),
     'notifications.storeTemplates.abandonedCheckout.requireMarketingConsent': /requireMarketingConsent !== false/.test(src('routes/storeWebhooks.js')),
     'bookings.chooseStaff': /chooseStaff !== false/.test(src('bookings.js')),
+    'ordering.quickOrder': /quickOrder !== false/.test(src('bot/engine.js')),
+    'notifications.askOwner': /askOwner === false/.test(src('teachBack.js')),
   };
   for (const [p, on] of Object.entries(onInCode)) {
     assert.ok(on, `${p}: expected the code to treat it as on by default`);

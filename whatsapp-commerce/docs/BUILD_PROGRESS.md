@@ -23,6 +23,31 @@ Read this first when you resume work. Item IDs (R0.1 and so on) are defined in `
 - **Tests:** 367 of 367 pass locally on Node 24 (batch 16). They run again inside the Node 22 image during the deploy.
 - **Real-model AI evaluation on the live server:** 15/15 passed after two fixes (see `END_TO_END_TEST_RESULTS.md`).
 
+## Batch 22 (30 Nov 2026): smarter, easier to set up, and "wow" features
+Everything from the "what next" plan, except connecting a shop's own number in a few clicks (built already; waiting for Meta's Tech Provider approval).
+
+**Smarter**
+- **Live ordering status for the AI** (`ai/direct.liveOrderingNote`): paused / busy / closed / usual wait, so "are you open?" gets the true answer. Also allowed through the time guard.
+- **"Your usual?"** (`continuity.usualOrder`): the same basket in 2+ of the last 6 orders is offered by name ("Friday again, Jane? Your usual?"); otherwise "Same as last time?".
+- **Order in one message** (`bot/quickOrder.js`): "2 large margheritas and a coke, collect at 7pm", a voice note (already transcribed), or a **photo of a shopping list** (`ai/vision.js` now reads lists). The AI only splits the message into lines; each line is matched to a real product by fixed rules (search + word overlap), so nothing is invented. Unclear lines are listed as "couldn't find"; a product with options asks for the option and keeps the quantity; "collect"/"deliver" and a time are carried into checkout. Off with `ordering.quickOrder = false`.
+- **Answer once, it learns** (`teachBack.js`): when the AI can't answer, staff numbers get "❓ Q12 … reply A12 your answer". The reply is saved to the knowledge base (as on the dashboard), closes the same open question, and is sent to the customer inside the 24h window. Off with `notifications.askOwner = false`.
+
+**Owner "wow" figures**
+- **Commission kept** (`wins.commissionKept`): paid and completed-cash orders this month × `results.marketplaceRate` (default 14%). Overview card and a line in the morning briefing; always labelled as an estimate.
+- **Ad results** (`wins.adResults`): Click-to-WhatsApp ad → chats → customers who ordered → orders → sales; with the spend typed per ad, cost per order and money back per £1 (Overview).
+- **Live order tracker** on the receipt page (`/r/<token>`): received → confirmed → being prepared → on its way / ready → delivered / collected, refreshes itself; status messages include "📍 Track it".
+- **Stamp card** (`loyalty.js`, `settings.loyalty`): a stamp per paid or completed-cash order; a full card sends a one-off `THANKS-XXXX` code worth the reward, valid once and only for that customer (checked in `pricing.validatePromo`). Shown on confirmations and receipts. Table `loyalty_rewards`.
+
+**Easier to set up / sell**
+- **Menu photo or PDF → catalogue** (`menuImport.js`, Catalogue page): the AI copies items, sizes and prices as written; items without a readable price are left out and counted; the owner ticks what to add.
+- **Try it on your own WhatsApp** (`demoHost.js`): the instant-demo page shows a QR code / link (`wa.me/<platform number>?text=DEMO ABC123`). That phone is then answered by the demo's assistant through the platform number until the demo expires or they type "exit demo". Needs `DEMO_HOST_TENANT_ID` (a business with the platform's WhatsApp connected and `business.whatsappNumber` set). Messages are recorded under the demo (`createSender(…, { logAs })`).
+- **One-screen checkout** (`flowCheckout.js`, WhatsApp Flows): "Set it up" on the Orders page creates and publishes the form on the business's WhatsApp account; checkout then sends one form (delivery/collection, address, time slot, note) with the shop's live choices in the message; the answers continue the normal checkout. Typing instead falls back to buttons.
+- **Missed call → WhatsApp** (`missedCall.js`): the phone provider POSTs to `/hooks/missed-call/<id>?key=…` (link on the Overview page). Within Meta's rules: a WhatsApp only to callers inside the 24h window (or opted-in callers with an approved template); everyone else becomes a "call back" lead and a staff alert.
+- **No set-up fee on Starter and Growth** (pricing page, comparison pages, the sales assistant's facts). Done-for-you set-up from £500 stays optional, standard on Managed.
+
+- **Tests:** `test/batch22-smart.test.js` (8), `test/batch22-setup.test.js` (6). 443 of 443 pass.
+- **Not verified against the real services:** WhatsApp Flows creation/publishing and the form's look on phones (Meta account needed); the QR demo end to end (needs the platform number); reading real menu photos/PDFs (needs the AI key; the PDF route uses OpenRouter's file input); missed-call providers' exact field names beyond `from`/`From`.
+
 ## Batch 21 (30 Nov 2026): taking orders – pause, busy, hours, tips, service charge, questions
 The quick wins from the competitor review (`reports/WhatsApp ordering rivals ease.md`): what takeaways and cafés need before they can rely on WhatsApp ordering. All in the new `src/bot/ordering.js`.
 - **Open / Busy / Paused** (`ordering.status`). Paused: checkout says so (owner's own message, or a default) and keeps the cart; no order can be placed from WhatsApp, the AI agent or the website. Busy: customers are told the wait before checkout (`busyMinutes`, or the usual wait + 20).

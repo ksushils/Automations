@@ -19,6 +19,7 @@ import { enqueue } from '../whatsapp/webhook.js';
 import { setHandover } from '../bot/state.js';
 import { listOrders, updateOrder, orderUpdateMessage, sendOrderUpdate } from '../bot/orders.js';
 import { orderingState } from '../bot/ordering.js';
+import { commissionKept, adResults } from '../wins.js';
 import { createStaff, listStaff, deleteStaff, authenticateStaff, ROLES } from '../staff.js';
 import { toCsv, productsFromCsv } from '../csv.js';
 import { analytics } from '../analytics.js';
@@ -361,6 +362,15 @@ export function adminRouter() {
   r.get('/tenants/:tenantId/automation-log', requireTenant, (req, res) => res.json({ settings: { maxPerDay: Number(req.tenant.settings.followUps?.maxPerDay) || 2, quietStart: req.tenant.settings.followUps?.quietStart ?? 21, quietEnd: req.tenant.settings.followUps?.quietEnd ?? 8, enabled: req.tenant.settings.followUps?.enabled !== false }, log: automationLog(req.tenant.id, { waId: req.query.waId ? String(req.query.waId) : undefined, limit: req.query.limit }) }));
   r.get('/tenants/:tenantId/answers', requireTenant, (req, res) => res.json({ stats: answerStats(req.tenant.id), answers: listAnswers(req.tenant.id, { flagged: req.query.flagged === '1', limit: req.query.limit }) }));
   r.get('/tenants/:tenantId/results', requireTenant, (req, res) => res.json(resultsBreakdown(req.tenant, req.query.month ? String(req.query.month) : undefined)));
+  // "Commission kept vs a delivery app" and Click-to-WhatsApp ad results
+  r.get('/tenants/:tenantId/wins', requireTenant, (req, res) => res.json({ kept: commissionKept(req.tenant, req.query.month ? String(req.query.month) : undefined), ads: adResults(req.tenant, { days: Number(req.query.days) || 90 }) }));
+  r.post('/tenants/:tenantId/ads/spend', requireTenant, requireOwner, (req, res) => {
+    const adId = String(req.body?.adId || '').slice(0, 64);
+    if (!/^[\w-]+$/.test(adId)) return res.status(400).json({ error: 'adId needed' });
+    const amount = Math.max(0, Math.min(1e6, Number(req.body?.amount) || 0));
+    updateTenantSettings(req.tenant.id, { ads: { spend: { [adId]: amount } } });
+    res.json({ ok: true, adId, amount });
+  });
   r.get('/tenants/:tenantId/entitlements', requireTenant, (req, res) => res.json(entitlements(req.tenant)));
   r.get('/tenants/:tenantId/whatsapp/connection', requireTenant, wrap(async (req, res) => res.json({ connection: req.query.refresh ? await checkConnection(req.tenant) : connectionStatus(req.tenant.id) })));
   // emails sent for this business (alerts, quotes, tickets, follow-ups): status only, never other businesses' mail
@@ -622,6 +632,15 @@ export function adminRouter() {
       { key: 'name' }, { key: 'wa_id', label: 'whatsapp' }, { key: 'email' }, { key: 'address' }, { key: 'opted_in_marketing', label: 'offers_opt_in' }, { key: 'orders' }, { key: 'spent' }, { key: 'created_at', label: 'first_seen' }, { key: 'last_seen_at', label: 'last_seen' },
     ]));
   });
+  // Menu photo / PDF → a draft list of products (nothing saved; the dashboard shows it, the owner presses Add)
+  r.post('/tenants/:tenantId/catalogue/from-photo', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { readMenu } = await import('../menuImport.js');
+    try {
+      const buf = Buffer.from(String(req.body?.data || '').replace(/^data:[^,]*,/, ''), 'base64');
+      const existing = (req.tenant.settings.store?.manual?.products || []).map((p) => p.id);
+      res.json(await readMenu(req.tenant.id, buf, req.body?.mime, { existingIds: existing }));
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Reading the menu failed – try again, or a clearer photo.' }); }
+  }));
   r.post('/tenants/:tenantId/catalogue/import', requireTenant, requireOwner, (req, res) => {
     const { products, errors } = productsFromCsv(req.body?.csv || '');
     if (errors.length) return res.status(400).json({ error: 'CSV has problems', errors: errors.slice(0, 20) });
@@ -657,6 +676,17 @@ export function adminRouter() {
     }
     res.json({ tenant: view(updated) });
   });
+  // The secret link the shop's phone provider calls on a missed call (made on first view)
+  r.get('/tenants/:tenantId/missed-call-link', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { ensureMissedCallKey } = await import('../missedCall.js');
+    const key = ensureMissedCallKey(req.tenant);
+    res.json({ url: `${config.publicUrl}/hooks/missed-call/${req.tenant.id}?key=${key}`, enabled: !!req.tenant.settings.missedCall?.enabled });
+  }));
+  // One-screen checkout (WhatsApp Flows): create + publish the form on the business's WhatsApp account
+  r.post('/tenants/:tenantId/flow-checkout/setup', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { setupFlowCheckout } = await import('../flowCheckout.js');
+    try { res.json(await setupFlowCheckout(req.tenant)); } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  }));
   // Orders open / busy / paused: staff can switch it too (Orders page), without touching other settings
   r.post('/tenants/:tenantId/ordering-status', requireTenant, (req, res) => {
     const status = String(req.body?.status || '');

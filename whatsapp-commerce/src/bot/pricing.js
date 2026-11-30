@@ -1,6 +1,7 @@
 import { getDb } from '../db.js';
 import { subtotal } from './cart.js';
 import { serviceCharge, serviceLabel, tipAmount } from './ordering.js';
+import { findReward } from '../loyalty.js';
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -46,6 +47,12 @@ export function validatePromo(tenant, code, { sub, waId, now = new Date() }) {
   const O = tenant.settings.ordering || {};
   const sym = tenant.settings.business.currencySymbol || '£';
   const promo = findPromo(O, code);
+  if (!promo) {
+    // a stamp-card reward code: this customer's own, once
+    const r = findReward(tenant.id, code, waId);
+    if (r && !r.used) return { ok: true, promo: { code: r.code, type: 'fixed', value: r.value }, discount: Math.min(round(r.value), sub), freeDelivery: false };
+    if (r?.used) return { ok: false, reason: `Code ${r.code} has already been used.` };
+  }
   if (!promo || promo.active === false) return { ok: false, reason: `Sorry, “${code}” isn't a valid code.` };
   if (promo.expires && now > new Date(promo.expires + (String(promo.expires).length <= 10 ? 'T23:59:59' : ''))) return { ok: false, reason: `Sorry, code ${promo.code} has expired.` };
   if (Number(promo.minSpend) > 0 && sub < Number(promo.minSpend)) return { ok: false, reason: `Code ${promo.code} needs a minimum spend of ${sym}${Number(promo.minSpend).toFixed(2)}.` };

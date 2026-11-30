@@ -10,6 +10,7 @@ import { handleInbound } from '../bot/engine.js';
 import { PLANS } from '../tenants.js';
 import { recordStatus, recordReply } from '../campaigns.js';
 import { noteAppActivity, pauseAi } from '../coexistence.js';
+import { routeDemo } from '../demoHost.js';
 
 // Serialise processing per customer so rapid taps don't race each other.
 const queues = new Map();
@@ -35,14 +36,14 @@ export async function forwardInbound(tenant, ev, waMessageId) {
 }
 
 /** Handle one stored inbound message and mark it processed (also used by crash recovery). */
-async function processStored(tenant, ev, waMessageId, send) {
+async function processStored(tenant, ev, waMessageId, send, readAs = tenant) {
   getDb().prepare('UPDATE messages SET attempts = attempts + 1 WHERE tenant_id = ? AND wa_message_id = ? AND direction = ?').run(tenant.id, waMessageId, 'in');
   if (tenant.settings.inboundForward?.url && tenant.settings.inboundForward?.secret) {
     await forwardInbound(tenant, ev, waMessageId); // throws → stays processed = 0 for recoverUnprocessed()
     getDb().prepare('UPDATE messages SET processed = 1 WHERE tenant_id = ? AND wa_message_id = ? AND direction = ?').run(tenant.id, waMessageId, 'in');
     return;
   }
-  markRead(tenant, waMessageId, { typing: true });
+  markRead(readAs, waMessageId, { typing: true }); // a demo answered on the platform number: read receipt from that number
   try {
     if (PLANS[tenant.plan]?.whatsapp !== false) await handleInbound(tenant, ev, send);
   } finally {
@@ -73,7 +74,10 @@ export async function recoverUnprocessed({ olderThanSec = 20 } = {}) {
     }
     const ev = parseInbound(stored.message);
     ev.profileName = stored.profileName || undefined;
-    await enqueue(`${tenant.id}:${ev.waId}`, () => processStored(tenant, ev, r.wa_message_id, createSender(tenant))).then(() => n++);
+    if (stored.text && stored.viaHost) ev.text = stored.text; // a demo's first message ("DEMO ABC123" → "hi")
+    const host = stored.viaHost ? getTenant(stored.viaHost) : null;
+    const via = host?.active ? host : tenant;
+    await enqueue(`${tenant.id}:${ev.waId}`, () => processStored(tenant, ev, r.wa_message_id, via === tenant ? createSender(tenant) : createSender(via, { logAs: tenant }), via)).then(() => n++);
   }
   return n;
 }
@@ -171,16 +175,25 @@ export function processWebhookBody(body, { tenantOverride, strict = false } = {}
       const send = createSender(tenant);
       const names = Object.fromEntries((value.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
       for (const m of value.messages || []) {
-        const ev = parseInbound(m);
+        let ev = parseInbound(m);
         ev.profileName = names[m.from];
+        // The platform's demo number: "DEMO ABC123" links this phone to that instant demo (src/demoHost.js)
+        let target = tenant;
+        const demo = routeDemo(tenant, ev);
+        if (demo?.exit) {
+          if (logMessage(tenant.id, ev.waId, 'in', { type: ev.kind, text: ev.text, message: m }, m.id)) jobs.push(send(ev.waId, { type: 'text', text: demo.exit }).catch((e) => console.warn('[demo host]', e.message)));
+          continue;
+        }
+        if (demo?.tenant) { target = demo.tenant; ev = demo.event; }
         // Persist first (processed = 0), then handle. logMessage returns false for duplicates (Meta retries).
         // If the server dies mid-reply, recoverUnprocessed() replays it – so a retry being de-duplicated never loses a message.
-        const stored = { type: ev.kind, text: ev.text, id: ev.id, raw: m.type, ...(ev.mediaId ? { mediaId: ev.mediaId, mime: ev.mime } : {}), message: m, profileName: ev.profileName || null };
-        if (!logMessage(tenant.id, ev.waId, 'in', stored, m.id, { processed: ev.kind === 'ignore' ? 1 : 0 })) continue;
-        bumpUsage(tenant.id, 'inbound');
-        recordReply(tenant.id, ev.waId, { isButton: m.type === 'button' });
+        const stored = { type: ev.kind, text: ev.text, id: ev.id, raw: m.type, ...(ev.mediaId ? { mediaId: ev.mediaId, mime: ev.mime } : {}), message: m, profileName: ev.profileName || null, ...(target !== tenant ? { viaHost: tenant.id } : {}) };
+        if (!logMessage(target.id, ev.waId, 'in', stored, m.id, { processed: ev.kind === 'ignore' ? 1 : 0 })) continue;
+        bumpUsage(target.id, 'inbound');
+        recordReply(target.id, ev.waId, { isButton: m.type === 'button' });
         if (ev.kind === 'ignore') continue; // reactions, stickers – nothing to answer
-        jobs.push(enqueue(`${tenant.id}:${ev.waId}`, () => processStored(tenant, ev, m.id, send)));
+        const out = target === tenant ? send : createSender(tenant, { logAs: target });
+        jobs.push(enqueue(`${target.id}:${ev.waId}`, () => processStored(target, ev, m.id, out, tenant)));
       }
       // Coexistence: messages the owner sent from the WhatsApp Business app on their phone
       // Stored as source='phone_app' (free at Meta), and the AI pauses in that chat so the owner and bot don't talk over each other.

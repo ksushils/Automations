@@ -24,10 +24,34 @@ const itemsLine = (items) => items.slice(0, 4).map((i) => `${i.quantity}× ${i.t
 /** "Same as last time?" for a returning customer with a past order in this chat (null if none). */
 export function reorderOffer(ctx) {
   if (ctx.S.ordering?.reorder === false || ctx.S.store?.type === 'none' || String(ctx.conv.waId).startsWith('web:')) return null;
-  const o = lastOrder(ctx.tenant.id, ctx.conv.waId);
+  const u = usualOrder(ctx.tenant.id, ctx.conv.waId, { timeZone: ctx.S.business?.timezone });
+  const o = u?.order;
   if (!o?.items?.length) return null;
   const sym = ctx.S.business.currencySymbol || '£';
-  return { type: 'buttons', text: `🔁 Same as last time?\n${itemsLine(o.items)} – ${sym}${Number(o.total ?? o.subtotal ?? 0).toFixed(2)} last time`, buttons: [{ id: `reorder:${o.id}`, title: '🔁 Order again' }, { id: 'browse', title: '🛍️ Something else' }] };
+  const first = String(ctx.customer?.name || '').trim().split(/\s+/)[0];
+  const hi = first && /^[\p{L}'-]{2,20}$/u.test(first) ? `, ${first}` : '';
+  const head = u.usual ? (u.sameDay ? `🔁 ${u.dayName} again${hi}? Your usual?` : `🔁 Your usual${hi}?`) : `🔁 Same as last time${hi}?`;
+  return { type: 'buttons', text: `${head}\n${itemsLine(o.items)} – ${sym}${Number(o.total ?? o.subtotal ?? 0).toFixed(2)} last time`, buttons: [{ id: `reorder:${o.id}`, title: u.usual ? '🔁 Yes, my usual' : '🔁 Order again' }, { id: 'browse', title: '🛍️ Something else' }] };
+}
+
+const basketKey = (items) => items.map((i) => `${i.productId}|${i.variantId || ''}|${i.quantity}`).sort().join(',');
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const weekdayOf = (iso, timeZone) => { try { return DAY_NAMES.indexOf(new Date(String(iso).replace(' ', 'T') + (String(iso).includes('Z') ? '' : 'Z')).toLocaleDateString('en-GB', { weekday: 'long', timeZone: timeZone || 'Europe/London' })); } catch { return -1; } };
+
+/**
+ * The customer's usual: the same basket in 2+ of their last 6 orders (then the latest of those), else the last
+ * order. sameDay: 2+ of those orders were on today's weekday ("Friday again?").
+ */
+export function usualOrder(tenantId, waId, { now = new Date(), timeZone = 'Europe/London' } = {}) {
+  const rows = getDb().prepare("SELECT * FROM orders WHERE tenant_id = ? AND wa_id = ? AND status NOT IN ('cancelled') ORDER BY id DESC LIMIT 6").all(tenantId, waId).map((r) => ({ ...r, items: json(r.items, []) })).filter((r) => r.items.length);
+  if (!rows.length) return null;
+  const groups = new Map();
+  for (const r of rows) { const k = basketKey(r.items); groups.set(k, [...(groups.get(k) || []), r]); }
+  const best = [...groups.values()].sort((a, b) => b.length - a.length)[0];
+  if (best.length < 2) return { order: rows[0], usual: false };
+  const today = weekdayOf(now.toISOString(), timeZone);
+  const sameDay = best.filter((r) => weekdayOf(r.created_at, timeZone) === today).length >= 2;
+  return { order: best[0], usual: true, sameDay, dayName: DAY_NAMES[today] };
 }
 
 /** Rebuild the order from today's catalogue (price and stock now), then go to checkout. */

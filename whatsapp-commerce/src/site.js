@@ -195,7 +195,7 @@ ${faqHtml(HOME_FAQ)}
 const PRICING_FAQ = [
   ['Is there a free plan?', 'Yes, for website chat: 100 chats and 100 AI replies a month, set up by our AI from your website, with a small "Powered by" link. No card needed. WhatsApp needs a paid plan.'],
   ['Is there a free trial?', "The website assistant, yes. We'll put it on your site and you can watch it work before you pay the monthly fee. WhatsApp can't be trialled properly because Meta has to verify your business first, which takes days."],
-  ['How long is the contract?', 'Monthly, cancel whenever. The set-up fee is non-refundable once the work is done.'],
+  ['How long is the contract?', 'Monthly, cancel whenever. There is no set-up fee on Starter and Growth. If you choose our done-for-you set-up, that one-off fee is non-refundable once the work is done.'],
   ['What if I go over my AI replies?', 'We tell you before you get there, and you move up a plan or we add a top-up. It never just stops answering your customers.'],
   ['Do you take a cut of my sales?', 'No. Flat fee, whatever you sell.'],
   ['Who owns the data?', "You do. Export it or have it deleted at any time. We're your data processor and we'll sign a DPA."],
@@ -205,7 +205,7 @@ function pricing() {
   const p = (x) => `${+(x * 100).toFixed(1)}p`;
   const rows = [
     ['Monthly', '£0', '£29', '£79', '£249'],
-    ['Set-up', 'Do it yourself (AI sets it up)', 'From £500', 'From £500', 'From £500'],
+    ['Set-up', 'Do it yourself (AI sets it up)', 'Free (AI sets it up, we check it)', 'Free (AI sets it up, we check it)', 'From £500, done for you'],
     ['Website assistant', 'Yes', 'Yes', 'Yes', 'Yes'],
     ['WhatsApp', '—', 'Yes', 'Yes', 'Yes'],
     ['AI replies included', '100', '300', '3,000', '20,000'],
@@ -219,13 +219,14 @@ function pricing() {
   return layout('/pricing', `
 <section class="hero"><div class="wrap">
 <h1>Two prices, and Meta's</h1>
-<p class="lead">We charge a one-off set-up fee and a monthly fee. Meta charges you separately for WhatsApp messages, directly, at their rates. We don't mark that up and we don't hide it. There's a calculator so you can see yours before you commit.</p>
+<p class="lead">A monthly fee, and no set-up fee on Starter and Growth. Meta charges you separately for WhatsApp messages, directly, at their rates. We don't mark that up and we don't hide it. There's a calculator so you can see yours before you commit.</p>
 </div></section>
 
 <section><div class="wrap">
-<h2>Set-up: from £500</h2>
-<p>We load your products, prices, policies and opening hours, write your message templates, take you through Meta's verification, and test it against real questions until it holds up. One day for a straightforward shop, two or three for something complicated.</p>
-<p>On the paid plans this isn't optional, and it's the reason it works. A bot loaded badly is worse than no bot.</p>
+<h2>Set-up: free, or done for you from £500</h2>
+<p><b>Starter and Growth: no set-up fee.</b> Type your website (or upload a photo of your menu): our AI reads it and sets your assistant up in minutes, and we check it before it goes live.</p>
+<p><b>Done for you (from £500 – optional on Starter and Growth, standard on Managed):</b> we load your products, prices, policies and opening hours, write your message templates, take you through Meta's verification, and test it against real questions until it holds up. One day for a straightforward shop, two or three for something complicated.</p>
+<p>Worth it if you'd rather not touch a dashboard at all. A bot loaded badly is worse than no bot, so we check every assistant before it goes live either way.</p>
 <p>Just want the chat on your website? The <b>Free plan</b> is do-it-yourself: type your website, our AI reads it and sets the assistant up, and you paste one line onto your site.${config.signupEnabled ? ' <a href="/signup?plan=free">Start free</a>' : ''}</p>
 </div></section>
 
@@ -649,7 +650,7 @@ export function siteAssistantKnowledge() {
   const r = getRates().GB;
   return {
     about: `${brand()} is an assistant for UK small businesses' websites and WhatsApp. It answers customer questions from the business's own website, price list and policies, takes orders, chases abandoned baskets, sends order updates, runs campaigns to opted-in customers, and hands over to a person when asked. It is set up for the business (done for you), usually in a day.`,
-    faq: `Pricing: a Free plan for website chat only (do-it-yourself, 100 AI replies a month, no card, "Powered by" link; sign up at /signup?plan=free). Paid plans: one-off set-up from £500, then monthly: Starter £29, Growth £79, Managed £249. Starter: website assistant, WhatsApp, 300 AI replies, products and knowledge base, email support. Growth adds order updates, cart recovery and campaigns with consent records, 3,000 AI replies. Managed: 20,000 AI replies, changes made for you monthly, same-day phone support. Prices exclude VAT where it applies. Monthly, cancel any time; set-up fee non-refundable once the work is done. No cut of sales.
+    faq: `Pricing: a Free plan for website chat only (do-it-yourself, 100 AI replies a month, no card, "Powered by" link; sign up at /signup?plan=free). Paid plans: no set-up fee on Starter and Growth (our AI sets it up, the team checks it); optional done-for-you set-up from £500 (standard on Managed). Monthly: Starter £29, Growth £79, Managed £249. Starter: website assistant, WhatsApp, 300 AI replies, products and knowledge base, email support. Growth adds order updates, cart recovery and campaigns with consent records, 3,000 AI replies. Managed: 20,000 AI replies, changes made for you monthly, same-day phone support. Prices exclude VAT where it applies. Monthly, cancel any time; a done-for-you set-up fee is non-refundable once the work is done. No cut of sales.
 Meta fees: Meta bills the business directly for WhatsApp messages. In the UK: first ${FREE_SERVICE_PER_MONTH} replies a month free, then about ${pence(r.service)} each; order updates about ${pence(r.utility)}; marketing about ${pence(r.marketing)}. Most small businesses pay £0 to £30 a month. Calculator: ${url('/whatsapp-cost-calculator')}.
 Trial: the website assistant can be trialled on your site before paying monthly. WhatsApp can't be trialled properly because Meta must verify the business first (days).
 How it works: 1) we set it up from your website, price list and policies; 2) one line of code on your website, WhatsApp after Meta verification (we help); 3) every conversation lands in one inbox and you can step in from your phone.

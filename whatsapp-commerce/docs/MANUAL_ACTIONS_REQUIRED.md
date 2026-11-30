@@ -63,6 +63,11 @@ This is how failure alerts reach you: failed emails, failing jobs, failed backup
 5. For Embedded Signup, apply to become a Tech Provider; Claude will write the App Review script.
 6. **Unblocks:** live WhatsApp tests (scenario B), template approval, and connection-health checks against a real number.
 
+### 6b. After the platform number works (batch 22 features)
+- **"Try it on your own WhatsApp" demos:** set `DEMO_HOST_TENANT_ID=<the business id that owns the platform number>` in the server `.env`, and make sure that business has `business.whatsappNumber` set. Restart. The instant-demo page then shows a QR code.
+- **One-screen checkout:** for each shop, Orders page → "Set it up" (needs its WhatsApp connected), then try a checkout on a real phone.
+- **Missed calls:** if a shop wants it, switch it on in Settings and give the link from Overview → Technical details to their phone provider.
+
 ## 7. Uptime monitor (5 minutes, free)
 
 1. In UptimeRobot or Better Stack, add a keyword monitor on `https://<domain>/health` that checks for `"ok":true`.
