@@ -8,6 +8,7 @@ import { randomToken } from '../crypto.js';
 import { createCheckoutSession } from '../payments/stripe.js';
 import { toPlainText, notify } from '../whatsapp/cloudApi.js';
 import { sendHook } from '../hooks.js';
+import { orderingState, readyText, answersText, payTrustLine } from './ordering.js';
 
 const PAYMENT_LABELS = { payment_link: 'Pay online', cod: 'Cash on delivery/collection', bank_transfer: 'Bank transfer' };
 export const paymentLabel = (m) => PAYMENT_LABELS[m] || m;
@@ -49,22 +50,29 @@ export const receiptUrl = (order) => (order?.receipt_token ? `${config.publicUrl
  * co = { fulfilment, paymentMethod, address, promoCode, slot, note }
  * Returns { order, messages } – messages are what the customer should receive.
  */
-export async function placeOrder({ tenant, store, conv, customer, fulfilment, paymentMethod, address, send, promoCode, slot, note }) {
+export async function placeOrder({ tenant, store, conv, customer, fulfilment, paymentMethod, address, send, promoCode, slot, note, tip, answers }) {
   const S = tenant.settings;
   const sym = S.business.currencySymbol || '£';
   const items = conv.cart.map((i) => ({ ...i }));
   if (!items.length) throw new Error('Cart is empty');
+  const open = orderingState(S);
+  if (!open.ok) throw Object.assign(new Error(`Ordering ${open.mode}`), { userMessage: open.message, ordering: open.mode });
   const co = conv.data?.checkout || {};
   promoCode ??= co.promoCode;
   slot ??= co.slot;
   note ??= co.note;
-  const q = quote(tenant, items, { fulfilment, address, promoCode }, { waId: conv.waId });
+  tip ??= co.tip;
+  answers ??= co.answers;
+  if (open.preorder && !slot) throw Object.assign(new Error('Closed, no slot'), { userMessage: open.message });
+  const q = quote(tenant, items, { fulfilment, address, promoCode, tip }, { waId: conv.waId });
   if (q.error === 'no_zone') throw Object.assign(new Error('Address outside delivery zones'), { userMessage: 'Sorry, we don’t deliver to that address yet.' });
   if (q.minOrder && q.subtotal < q.minOrder) throw Object.assign(new Error('Below minimum order'), { userMessage: `Our minimum order${q.zone ? ` for ${q.zone.name}` : ''} is ${money(q.minOrder, sym)}.` });
 
   const lowStock = store.type === 'manual' ? adjustManualStock(tenant, items) : [];
   const slotLabel = slot?.label || (typeof slot === 'string' ? slot : '');
-  const fullNote = [note && `Note: ${note}`, slotLabel && `${fulfilment === 'pickup' ? 'Collection' : 'Delivery'} slot: ${slotLabel}`, q.promo && `Promo: ${q.promo.code} (-${money(q.discount, sym)})`].filter(Boolean).join('\n');
+  const qa = answersText(answers);
+  const fullNote = [note && `Note: ${note}`, qa, slotLabel && `${fulfilment === 'pickup' ? 'Collection' : 'Delivery'} slot: ${slotLabel}`, q.promo && `Promo: ${q.promo.code} (-${money(q.discount, sym)})`, q.tip && `Tip: ${money(q.tip, sym)}`].filter(Boolean).join('\n');
+  const fees = [q.serviceFee && { name: q.serviceLabel, amount: q.serviceFee }, q.tip && { name: 'Tip', amount: q.tip }].filter(Boolean);
 
   const result = await store.createOrder({
     items,
@@ -76,6 +84,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
     discount: q.discount,
     promoCode: q.promo?.code || null,
     slot: slotLabel || null,
+    fees, // service charge and tip: [{ name, amount }]
   });
 
   const total = Number.isFinite(result.total) && result.total > 0 && store.type !== 'manual' ? result.total : q.total;
@@ -83,10 +92,10 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   const token = randomToken(16);
   const info = d
     .prepare(
-      `INSERT INTO orders (tenant_id, wa_id, store_order_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency, customer_name, address, checkout_url, discount, delivery_fee, promo_code, slot, notes, receipt_token)
-       VALUES (?, ?, ?, ?, 'new', 'unpaid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO orders (tenant_id, wa_id, store_order_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency, customer_name, address, checkout_url, discount, delivery_fee, service_fee, tip, promo_code, slot, notes, receipt_token)
+       VALUES (?, ?, ?, ?, 'new', 'unpaid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(tenant.id, conv.waId, result.orderId, result.orderName, paymentMethod, fulfilment, JSON.stringify(items), total, result.currency || S.business.currency, customer.name || null, address || null, result.checkoutUrl || null, q.discount, q.deliveryFee, q.promo?.code || null, slotLabel || null, note || null, token);
+    .run(tenant.id, conv.waId, result.orderId, result.orderName, paymentMethod, fulfilment, JSON.stringify(items), total, result.currency || S.business.currency, customer.name || null, address || null, result.checkoutUrl || null, q.discount, q.deliveryFee, q.serviceFee, q.tip, q.promo?.code || null, slotLabel || null, [note, qa].filter(Boolean).join('\n') || null, token);
   const localId = Number(info.lastInsertRowid);
   if (conv.data?.reminded) d.prepare('UPDATE orders SET recovered = 1 WHERE id = ?').run(localId);
   const ref = result.orderName || `WA-${localId}`;
@@ -121,14 +130,18 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
     ...items.map((i) => `• ${i.title} × ${i.quantity}`),
     q.discount ? `• Discount (${q.promo.code}) — -${money(q.discount, sym)}` : null,
     fulfilment === 'delivery' ? `• Delivery — ${q.deliveryFee ? money(q.deliveryFee, sym) : 'FREE'}` : null,
+    q.serviceFee ? `• ${q.serviceLabel} — ${money(q.serviceFee, sym)}` : null,
+    q.tip ? `• Tip — ${money(q.tip, sym)} 🙏` : null,
   ].filter(Boolean);
-  const summary = `${lines.join('\n')}\n*Total: ${money(total, sym)}*${slotLabel ? `\n🕒 ${slotLabel}` : ''}`;
+  const ready = readyText(S, { fulfilment, slot: slotLabel });
+  const summary = `${lines.join('\n')}\n*Total: ${money(total, sym)}*${slotLabel ? `\n🕒 ${slotLabel}` : ''}${ready ? `\n${ready}` : ''}`;
   const receipt = `\n🧾 Receipt: ${receiptUrl(order)}`;
   const messages = [];
   if (fulfilment === 'online_checkout' && checkoutUrl) {
     messages.push({ type: 'cta', text: `🛒 Your basket is ready!\n\n${items.map((i) => `• ${i.title} × ${i.quantity}`).join('\n')}\n*Subtotal: ${money(total, sym)}*\n\nTap below to choose delivery and pay securely on our website.`, buttonText: 'Checkout', url: checkoutUrl });
   } else if (paymentMethod === 'payment_link' && checkoutUrl) {
-    messages.push({ type: 'cta', text: `✅ Order *${ref}* created!\n\n${summary}\n\nTap below to pay securely. Your order is confirmed as soon as payment is received.`, buttonText: 'Pay now', url: checkoutUrl });
+    const trust = payTrustLine({ stripe: !result.checkoutUrl && !!stripe?.secretKey, store: store.type });
+    messages.push({ type: 'cta', text: `✅ Order *${ref}* created!\n\n${summary}\n\nTap *Pay now* to pay. Your order is confirmed as soon as payment is received.\n${trust}`, buttonText: 'Pay now', url: checkoutUrl });
   } else if (paymentMethod === 'bank_transfer') {
     messages.push({ type: 'text', text: `✅ Order *${ref}* received!\n\n${summary}\n\nPlease transfer *${money(total, sym)}* to:\n${S.ordering.bankDetails || '(bank details will be sent by our team)'}\nReference: *${ref}*\n\nReply here with a screenshot once paid.${receipt}` });
   } else {
@@ -146,7 +159,7 @@ export async function notifyStaff(tenant, order, send, { lowStock = [], text: cu
   const S = tenant.settings;
   const sym = S.business.currencySymbol || '£';
   const web = String(order.wa_id || '').startsWith('web:');
-  const text = customText || `🛒 *New ${web ? 'website chat' : 'WhatsApp'} order ${order.store_order_name}*\nCustomer: ${order.customer_name || ''}${web ? '' : ` (+${order.wa_id})`}\n${order.items.map((i) => `• ${i.title} × ${i.quantity}`).join('\n')}${order.discount ? `\nDiscount ${order.promo_code}: -${money(order.discount, sym)}` : ''}\nTotal: ${money(order.subtotal, sym)}\n${order.fulfilment}${order.address ? `: ${order.address}` : ''}${order.slot ? `\nSlot: ${order.slot}` : ''}${order.notes ? `\nNote: ${order.notes}` : ''}\nPayment: ${paymentLabel(order.payment_method)}${lowStock.length ? `\n\n⚠️ Low stock: ${lowStock.map((l) => `${l.title} (${l.stock} left)`).join(', ')}` : ''}`;
+  const text = customText || `🛒 *New ${web ? 'website chat' : 'WhatsApp'} order ${order.store_order_name}*\nCustomer: ${order.customer_name || ''}${web ? '' : ` (+${order.wa_id})`}\n${order.items.map((i) => `• ${i.title} × ${i.quantity}`).join('\n')}${order.discount ? `\nDiscount ${order.promo_code}: -${money(order.discount, sym)}` : ''}${order.service_fee ? `\nService charge: ${money(order.service_fee, sym)}` : ''}${order.tip ? `\nTip: ${money(order.tip, sym)}` : ''}\nTotal: ${money(order.subtotal, sym)}\n${order.fulfilment}${order.address ? `: ${order.address}` : ''}${order.slot ? `\nSlot: ${order.slot}` : ''}${order.notes ? `\nNote: ${order.notes}` : ''}\nPayment: ${paymentLabel(order.payment_method)}${lowStock.length ? `\n\n⚠️ Low stock: ${lowStock.map((l) => `${l.title} (${l.stock} left)`).join(', ')}` : ''}`;
   const jobs = [];
   const staffTpl = S.notifications?.templates?.staffAlert;
   for (const staff of S.notifications?.staffWaIds || []) {

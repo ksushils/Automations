@@ -23,6 +23,20 @@ Read this first when you resume work. Item IDs (R0.1 and so on) are defined in `
 - **Tests:** 367 of 367 pass locally on Node 24 (batch 16). They run again inside the Node 22 image during the deploy.
 - **Real-model AI evaluation on the live server:** 15/15 passed after two fixes (see `END_TO_END_TEST_RESULTS.md`).
 
+## Batch 21 (30 Nov 2026): taking orders – pause, busy, hours, tips, service charge, questions
+The quick wins from the competitor review (`reports/WhatsApp ordering rivals ease.md`): what takeaways and cafés need before they can rely on WhatsApp ordering. All in the new `src/bot/ordering.js`.
+- **Open / Busy / Paused** (`ordering.status`). Paused: checkout says so (owner's own message, or a default) and keeps the cart; no order can be placed from WhatsApp, the AI agent or the website. Busy: customers are told the wait before checkout (`busyMinutes`, or the usual wait + 20).
+- **Switch it three ways:** the new box at the top of the Orders page (staff can use it; `POST /api/tenants/:id/ordering-status`), Settings, or by texting **pause orders**, **busy 40** or **open orders** to the shop number from a staff number.
+- **Ordering hours** (`ordering.hours`: per day, e.g. "11:30-14:00, 17:00-01:00", past midnight works). Outside them, customers are told when the shop next opens; if time slots are on, they can pre-order for later instead.
+- **Prep time** (`ordering.prepMinutes`): "Ready for collection in about 25 minutes" / "Estimated delivery in about 25 minutes" on the summary and confirmation (not when a time slot is chosen).
+- **Tips** (`ordering.tips`): a step after payment with up to 2 percentage buttons, "No thanks", or a typed amount ("£2", "12%"). Website form: a tip drop-down.
+- **Service / packaging charge** (`ordering.serviceCharge`: percent and/or fixed, own label). Tip and charge are worked out on the items after any discount, never on delivery, and added to the total, the Stripe amount, the receipt and the staff alert. Shopify gets them as custom draft-order lines; WooCommerce as fee lines; custom stores receive `fees: [{name, amount}]` in the order payload.
+- **Checkout questions** (`ordering.questions`: one per line, `*` = required, max 5), e.g. "Any allergies? *". Optional ones have a Skip button. Answers go into the order notes, the summary and the staff alert. The website form shows them as fields.
+- **Trust line under "Pay now"**: "🔒 Secure card payment by Stripe – Apple Pay and Google Pay work too. We never see your card details." (Shopify/WooCommerce: "You pay on our own website's secure checkout.") Also on the website order confirmation.
+- **Database:** `orders.service_fee`, `orders.tip` (added on start).
+- **Tests:** `test/batch21-ordering.test.js` (10). 429 of 429 pass.
+- **Not done / not verified:** Apple Pay showing on Stripe Checkout opened from WhatsApp still needs a real-phone test. The AI's answers don't yet know the shop is paused (checkout does). Shopify custom-line field names are checked against the 2025-07 API docs, not a live store.
+
 ## Batch 20 (26 Nov 2026): fixes from the round-3 test report
 Round 3 stopped early: on 10 new sites (8 readable, 88 AI answers) it scored 87.5% good but 2.3% critical (target at most 2%). The 4 critical answers were an invented email, an invented bookable service, and a false "from £2 to £16" menu range (twice). Batch 19's new checks removed no real towns, buttons or prices; the time guard wrongly removed one bakery's real hours.
 - **From the tester's patch:** "8.30 till 3pm" is read as a time, so real hours aren't removed; `privacy.html`, `cookies.htm`, `.php`/`.aspx` versions and `basket/` pages are skipped.

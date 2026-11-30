@@ -10,6 +10,10 @@ import { createSender } from '../whatsapp/cloudApi.js';
 import { toWaId } from './storeWebhooks.js';
 import { updateContact } from '../bot/flows.js';
 import { recordConsent, defaultWording } from '../consent.js';
+import { checkoutQuestions, tipPercents, payTrustLine } from '../bot/ordering.js';
+
+// Only the tip percentages the shop offers
+const webTip = (t, v) => (tipPercents(t.settings.ordering).includes(Number(v)) ? { percent: Number(v) } : null);
 
 // ---------- tiny in-memory rate limiter ----------
 export function rateLimit({ windowMs = 60000, max = 30, key = (req) => req.ip } = {}) {
@@ -51,7 +55,7 @@ export function webRouter() {
     if (!t?.active) return res.sendStatus(404);
     try {
       const items = await priceItems(getStore(t), req.body?.items);
-      const co = { fulfilment: req.body?.fulfilment, address: req.body?.address, promoCode: req.body?.promoCode };
+      const co = { fulfilment: req.body?.fulfilment, address: req.body?.address, promoCode: req.body?.promoCode, tip: webTip(t, req.body?.tip) };
       const q = quote(t, items, co);
       const promo = co.promoCode ? validatePromo(t, co.promoCode, { sub: subtotal(items) }) : null;
       res.json({ ...q, items, promoError: promo && !promo.ok ? promo.reason : null, slots: upcomingSlots(t.settings.ordering.slots, { timeZone: t.settings.business.timezone }) });
@@ -77,6 +81,10 @@ export function webRouter() {
       const slots = upcomingSlots(S.ordering.slots, { timeZone: S.business.timezone });
       const slot = slots.find((x) => x.id === b.slot) || null;
       if (S.ordering.slots?.enabled && slots.length && !slot) return res.status(400).json({ error: 'Please choose a time slot' });
+      const questions = checkoutQuestions(S.ordering);
+      const answers = questions.map((x, i) => ({ question: x.text, answer: String(b[`q${i}`] || '').trim().slice(0, 300) }));
+      const missing = questions.find((x, i) => x.required && !answers[i].answer);
+      if (missing) return res.status(400).json({ error: `Please answer: ${missing.text}` });
 
       const customer = upsertCustomer(t.id, waId, String(b.name).slice(0, 120));
       updateCustomer(t.id, waId, { name: String(b.name).slice(0, 120), ...(b.email ? { email: String(b.email).slice(0, 200) } : {}), ...(fulfilment === 'delivery' ? { address: String(b.address).slice(0, 500) } : {}) });
@@ -87,7 +95,7 @@ export function webRouter() {
       const conv = getConversation(t.id, waId);
       const savedCart = conv.cart;
       conv.cart = items;
-      conv.data.checkout = { promoCode: b.promoCode || null, slot, note: b.note ? String(b.note).slice(0, 300) : null };
+      conv.data.checkout = { promoCode: b.promoCode || null, slot, note: b.note ? String(b.note).slice(0, 300) : null, tip: webTip(t, b.tip), answers };
       const send = whatsappReady(t) ? createSender(t) : async () => {};
       const { order } = await placeOrder({ tenant: t, store, conv, customer, fulfilment, paymentMethod, address: fulfilment === 'delivery' ? String(b.address) : '', send });
       conv.cart = savedCart.filter((i) => !items.some((x) => x.productId === i.productId && x.variantId === i.variantId));
@@ -106,6 +114,7 @@ export function webRouter() {
         total: order.subtotal,
         receiptUrl: receiptUrl(order),
         payUrl: paymentMethod === 'payment_link' ? order.checkout_url : null,
+        payNote: paymentMethod === 'payment_link' && order.checkout_url ? payTrustLine({ stripe: !!order.stripe_session_id, store: store.type }) : null,
         whatsappUrl: S.business.whatsappNumber ? `https://wa.me/${String(S.business.whatsappNumber).replace(/\D/g, '')}?text=${encodeURIComponent(summary)}` : null,
       });
     } catch (e) {

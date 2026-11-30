@@ -4,6 +4,7 @@ import { getTenant, listTenants } from '../tenants.js';
 import { getStore } from '../stores/index.js';
 import { findOrderByReceipt, getOrder, updateOrder, notifyStaff, STATUS_TEXT, paymentLabel } from '../bot/orders.js';
 import { money } from '../bot/cart.js';
+import { orderingState, checkoutQuestions, tipPercents } from '../bot/ordering.js';
 import { verifyStripeSignature } from '../payments/stripe.js';
 import { bookingDepositPaid } from '../bookings.js';
 import { handlePlatformStripeEvent } from '../platform.js';
@@ -78,6 +79,8 @@ export async function renderStorefront(tenant, { category, q } = {}) {
   const chips = cats.length > 1 ? `<div class="chips"><a href="?" class="${!category ? 'on' : ''}">All</a>${cats.map((c) => `<a href="?category=${encodeURIComponent(c.id)}" class="${category === c.id ? 'on' : ''}">${esc(c.title)}</a>`).join('')}</div>` : '';
   const O = S.ordering || {};
   const cfg = { tenant: tenant.id, sym, fulfilment: O.fulfilment || ['delivery'], payments: (O.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || O.paymentLinkUrl), slots: !!O.slots?.enabled, promos: (O.promoCodes || []).length > 0, pickupAddress: O.pickupAddress || '' };
+  const open = orderingState(S);
+  const notice = open.message ? `<div class="card" role="status">${open.ok ? '⏱️' : '⏸️'} ${esc(open.message)}</div>` : '';
   const cartUi = mode !== 'cart' ? '' : `
   <button id="cartbar" class="btn" hidden>🛒 <span id="cartn">0</span> · <span id="cartt"></span> — Checkout</button>
   <div id="co" class="card" hidden>
@@ -89,7 +92,9 @@ export async function renderStorefront(tenant, { category, q } = {}) {
       <label id="addrw">Delivery address (incl. postcode)<textarea name="address" autocomplete="street-address"></textarea></label>
       ${cfg.slots ? '<label>Time<select name="slot" id="slot"></select></label>' : ''}
       ${cfg.promos ? '<label>Promo code<input name="promoCode" autocapitalize="characters"></label>' : ''}
+      ${checkoutQuestions(O).map((x, i) => `<label>${esc(x.text)}${x.required ? '' : ' (optional)'}<input name="q${i}" maxlength="300" ${x.required ? 'required' : ''}></label>`).join('')}
       <label>Note (optional)<input name="note" placeholder="Gift message, instructions…"></label>
+      ${tipPercents(O).length ? `<label>Add a tip?<select name="tip"><option value="">No tip</option>${tipPercents(O).map((p) => `<option value="${p}">${p}%</option>`).join('')}</select></label>` : ''}
       <label>Payment<select name="paymentMethod">${cfg.payments.map((m) => `<option value="${m}">${{ payment_link: '💳 Pay online by card', cod: '💵 Cash on delivery / collection', bank_transfer: '🏦 Bank transfer' }[m] || m}</option>`).join('')}</select></label>
       <label class="chk"><input type="checkbox" name="optIn"> Send me offers on WhatsApp</label>
       <div id="tot" class="tot"></div><p id="err" class="err"></p>
@@ -125,7 +130,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
     function requote(){clearTimeout(qt);qt=setTimeout(function(){fx();if(!cart.length)return;
       fetch('/s/'+C.tenant+'/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())}).then(function(r){return r.json()}).then(function(q){
         if(q.error){$('#tot').textContent=q.error;return}
-        $('#tot').innerHTML='Subtotal '+m(q.subtotal)+(q.discount?'<br>Discount −'+m(q.discount):'')+(q.deliveryFee||q.zone?'<br>Delivery '+(q.deliveryFee?m(q.deliveryFee):'FREE'):'')+'<br><b>Total '+m(q.total)+'</b>'+(q.error==='no_zone'?'<br>⚠️ We don\\'t deliver to that postcode yet':'')+(q.promoError?'<br>⚠️ '+esc(q.promoError):'');
+        $('#tot').innerHTML='Subtotal '+m(q.subtotal)+(q.discount?'<br>Discount −'+m(q.discount):'')+(q.deliveryFee||q.zone?'<br>Delivery '+(q.deliveryFee?m(q.deliveryFee):'FREE'):'')+(q.serviceFee?'<br>'+esc(q.serviceLabel)+' '+m(q.serviceFee):'')+(q.tip?'<br>Tip '+m(q.tip):'')+'<br><b>Total '+m(q.total)+'</b>'+(q.error==='no_zone'?'<br>⚠️ We don\\'t deliver to that postcode yet':'')+(q.promoError?'<br>⚠️ '+esc(q.promoError):'');
         var s=$('#slot');if(s&&!s.options.length)s.innerHTML=(q.slots||[]).map(function(x){return '<option value="'+x.id+'">'+x.label+'</option>'}).join('');
       })},300)}
     f.addEventListener('input',requote);f.addEventListener('change',requote);
@@ -133,7 +138,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
       fetch('/s/'+C.tenant+'/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())}).then(function(r){return r.json()}).then(function(r){
         btn.disabled=false;if(!r.ok){$('#err').textContent=r.error||'Something went wrong';return}
         cart=[];save();$('#co').hidden=true;var d=$('#done');d.hidden=false;
-        d.innerHTML='<h2>✅ Order '+esc(r.order)+' placed!</h2><p>Total '+m(r.total)+'</p>'+(r.payUrl?'<p><a class="btn" href="'+r.payUrl+'">💳 Pay now</a></p>':'')+(r.whatsappUrl?'<p><a class="btn" href="'+r.whatsappUrl+'">💬 Send order on WhatsApp</a></p><p class="mute">Tap to confirm with us on WhatsApp and get updates there.</p>':'')+'<p><a href="'+r.receiptUrl+'">View receipt</a></p>';
+        d.innerHTML='<h2>✅ Order '+esc(r.order)+' placed!</h2><p>Total '+m(r.total)+'</p>'+(r.payUrl?'<p><a class="btn" href="'+r.payUrl+'">💳 Pay now</a></p>'+(r.payNote?'<p class="mute">'+esc(r.payNote)+'</p>':''):'')+(r.whatsappUrl?'<p><a class="btn" href="'+r.whatsappUrl+'">💬 Send order on WhatsApp</a></p><p class="mute">Tap to confirm with us on WhatsApp and get updates there.</p>':'')+'<p><a href="'+r.receiptUrl+'">View receipt</a></p>';
         d.scrollIntoView({behavior:'smooth'});
       }).catch(function(){btn.disabled=false;$('#err').textContent='Network error – please try again'})};
     draw();fx();
@@ -142,7 +147,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
   return page(S.business.name, `<div class="card"><header>${S.business.logoUrl ? `<img src="${esc(S.business.logoUrl)}" alt="">` : ''}<div><h1>${esc(S.business.name)}</h1><div class="mute">${esc(S.business.tagline || (mode === 'cart' ? 'Order online in a few taps' : 'Order in a few taps on WhatsApp'))}</div></div></header>
     ${number ? `<p><a class="btn ${mode === 'cart' ? 'ghost' : ''}" href="${esc(waLink(number, 'Hi'))}">💬 Chat with us on WhatsApp</a></p>` : mode === 'chat' ? '<p class="mute">(Set the business WhatsApp number in Settings to enable ordering buttons.)</p>' : ''}
     <form><input name="q" value="${esc(q || '')}" placeholder="Search products…" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></form>${chips}</div>
-    <div class="grid">${grid || '<p class="mute">No products found.</p>'}</div>${cartUi}${S.webchat?.enabled !== false ? `<script src="/chat-widget/${esc(tenant.id)}.js" async></script>` : ''}`, { description: S.business.tagline || `Order from ${S.business.name}`, image: products[0]?.image || S.business.logoUrl, brand: S.storefront?.brandColor });
+    ${notice}<div class="grid">${grid || '<p class="mute">No products found.</p>'}</div>${cartUi}${S.webchat?.enabled !== false ? `<script src="/chat-widget/${esc(tenant.id)}.js" async></script>` : ''}`, { description: S.business.tagline || `Order from ${S.business.name}`, image: products[0]?.image || S.business.logoUrl, brand: S.storefront?.brandColor });
 }
 
 export function renderReceipt(tenant, o, { justPaid } = {}) {

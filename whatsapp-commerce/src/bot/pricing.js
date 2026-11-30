@@ -1,5 +1,6 @@
 import { getDb } from '../db.js';
 import { subtotal } from './cart.js';
+import { serviceCharge, serviceLabel, tipAmount } from './ordering.js';
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -64,7 +65,7 @@ export function validatePromo(tenant, code, { sub, waId, now = new Date() }) {
 export function quote(tenant, cart, co = {}, { waId } = {}) {
   const O = tenant.settings.ordering || {};
   const sub = subtotal(cart);
-  const res = { subtotal: sub, discount: 0, deliveryFee: 0, total: sub, zone: null, promo: null, minOrder: Number(O.minOrder) || 0, error: null };
+  const res = { subtotal: sub, discount: 0, deliveryFee: 0, serviceFee: 0, serviceLabel: '', tip: 0, total: sub, zone: null, promo: null, minOrder: Number(O.minOrder) || 0, error: null };
 
   if (co.fulfilment === 'delivery') {
     const zones = (O.deliveryZones || []).filter((z) => z && (z.postcodes?.length || z.areas?.length));
@@ -89,7 +90,12 @@ export function quote(tenant, cart, co = {}, { waId } = {}) {
       if (v.freeDelivery) res.deliveryFee = 0;
     }
   }
-  res.total = round(Math.max(0, sub - res.discount) + res.deliveryFee);
+  // Service charge and tip are worked out on the items after any discount (never on delivery)
+  const items = Math.max(0, sub - res.discount);
+  res.serviceFee = serviceCharge(O, items);
+  res.serviceLabel = res.serviceFee ? serviceLabel(O) : '';
+  res.tip = tipAmount(co.tip, items);
+  res.total = round(items + res.deliveryFee + res.serviceFee + res.tip);
   return res;
 }
 
