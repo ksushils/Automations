@@ -226,6 +226,15 @@ export function publicRouter() {
     res.set('Cache-Control', 'no-store').send(renderReceipt(t, o, { justPaid: req.query.paid === '1' }));
   });
 
+  // Print & share kit: posters, table cards, website button, share links (public info only)
+  r.get('/kit/:tenantId', async (req, res) => {
+    const t = getTenant(req.params.tenantId);
+    if (!t || !t.active) return res.status(404).send(page('Not found', '<div class="card">Shop not found.</div>'));
+    const { renderKit } = await import('../printKit.js');
+    const products = t.settings.store?.type === 'none' ? [] : await cached(`${t.id}:kit`, 300000, () => getStore(t).searchProducts('', { limit: 60 }).catch(() => []));
+    res.set('X-Robots-Tag', 'noindex').send(page(`Print & share kit · ${t.settings.business.name}`, renderKit(t, products, { publicUrl: config.publicUrl, tables: req.query.tables }), { brand: t.settings.storefront?.brandColor }));
+  });
+
   r.get('/s/:tenantId', async (req, res) => {
     const t = getTenant(req.params.tenantId);
     if (!t || !t.active) return res.status(404).send(page('Not found', '<div class="card">Shop not found.</div>'));

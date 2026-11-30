@@ -30,6 +30,23 @@ export function keptLine(tenant, sym = '£') {
   return `💷 This month: ${k.orders} order${k.orders === 1 ? '' : 's'}, ${sym}${k.sales.toFixed(2)} – about *${sym}${k.kept.toFixed(2)} commission kept* vs a ${k.rate}% delivery app`;
 }
 
+/** Print-kit results: customers by the code they scanned (poster, window, table-5, website…) and what they ordered. */
+export function qrResults(tenant, { days = 90 } = {}) {
+  const d = getDb();
+  const rows = d.prepare("SELECT wa_id, source FROM customers WHERE tenant_id = ? AND source LIKE '%\"qr\"%' AND created_at > datetime('now', ?)").all(tenant.id, `-${Math.min(Number(days) || 90, 365)} days`);
+  const by = new Map();
+  for (const r of rows) {
+    const s = json(r.source, {});
+    if (s.source_type !== 'qr' || !s.source_id) continue;
+    const k = /^table-\d+$/.test(s.source_id) ? 'tables' : s.source_id;
+    by.set(k, [...(by.get(k) || []), r.wa_id]);
+  }
+  return [...by.entries()].map(([source, waIds]) => {
+    const o = d.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(subtotal), 0) AS v FROM orders WHERE tenant_id = ? AND wa_id IN (${waIds.map(() => '?').join(',')}) AND ${VERIFIED}`).get(tenant.id, ...waIds);
+    return { source, chats: waIds.length, orders: o.n, sales: r2(o.v) };
+  }).sort((a, b) => b.chats - a.chats);
+}
+
 export function adResults(tenant, { days = 90 } = {}) {
   const d = getDb();
   const rows = d.prepare("SELECT wa_id, source, created_at FROM customers WHERE tenant_id = ? AND source IS NOT NULL AND created_at > datetime('now', ?)").all(tenant.id, `-${Math.min(Number(days) || 90, 365)} days`);

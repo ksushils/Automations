@@ -1,7 +1,7 @@
 import { getDb } from './db.js';
 import { askCopilot, copilotText, detectIntent } from './copilot.js';
 import { listTenants, updateTenantSettings } from './tenants.js';
-import { staffCommand, orderingState } from './bot/ordering.js';
+import { staffCommand, orderingState, closureCommand, UK_BANK_HOLIDAYS } from './bot/ordering.js';
 import { keptLine } from './wins.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
 import { emailShop } from './email.js';
@@ -82,6 +82,26 @@ export function ownerCommand(tenant, waId, text) {
   if (/^(waiting|who'?s waiting|queue)$/.test(t)) return waitingText(tenant);
   // questions about the business ("which customers need callbacks?") – read-only answers from the records
   if (/\?$|^(what|which|who|how many|any)\b/.test(t) && detectIntent(t)) return copilotText(askCopilot(tenant, text));
+  // Days off from the phone: "closed monday", "closed 24/12-27/12 for Christmas", "open today"
+  const tz = tenant.settings.business?.timezone || 'Europe/London';
+  const day = closureCommand(String(text || ''), { timeZone: tz });
+  if (day) {
+    const O = (tenant.settings.ordering ||= {});
+    const list = (Array.isArray(O.closures) ? O.closures : []).filter((c) => c?.from && String(c.to || c.from) >= new Date().toISOString().slice(0, 10)); // drop past ones
+    const nice = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    let reply;
+    if (day.add) {
+      list.push(day.add);
+      reply = `🗓️ Got it – closed ${day.add.from === day.add.to ? nice(day.add.from) : `${nice(day.add.from)} to ${nice(day.add.to)}`}${day.add.note ? ` (${day.add.note})` : ''}. Customers are told, and no orders or time slots are offered for those days. Send *open ${day.add.from === day.add.to ? 'that day' : 'dd/mm'}* to undo.`;
+    } else {
+      const before = list.length;
+      for (let i = list.length - 1; i >= 0; i--) if (day.remove >= String(list[i].from) && day.remove <= String(list[i].to || list[i].from)) list.splice(i, 1);
+      reply = before === list.length ? `There was no day off set for ${nice(day.remove)}.${UK_BANK_HOLIDAYS[day.remove] && O.bankHolidays ? ' (It\'s a bank holiday – switch bank holidays off in Settings to open.)' : ''}` : `✅ Open again on ${nice(day.remove)}.`;
+    }
+    updateTenantSettings(tenant.id, { ordering: { closures: list } });
+    O.closures = list;
+    return reply;
+  }
   // Ordering on/off from the phone: "pause orders", "busy 40", "open orders"
   const change = staffCommand(t);
   if (change) {
@@ -92,7 +112,7 @@ export function ownerCommand(tenant, waId, text) {
     if (change.status === 'busy') return `⏱️ *Busy mode on.* Customers are told ${st.waitMinutes ? `orders take about ${st.waitMinutes} minutes` : 'orders may take longer'}. Send *open orders* when it calms down.`;
     return `✅ *Orders open.*${st.mode === 'closed' ? ` (Outside your ordering hours right now: ${st.ok ? 'pre-orders only' : 'customers are told when you open'}.)` : ''}`;
   }
-  if (/^(owner|commands|owner help)$/.test(t)) return '🛠️ *Owner commands*\n• *briefing* – yesterday and what needs you\n• *waiting* – chats waiting for a person\n• *pause orders* / *busy 40* / *open orders* – stop orders, warn of a 40-minute wait, or start again\n• ask a question, e.g. *which customers need callbacks?*, *what appointments are booked tomorrow?*, *what should I prioritise today?*\n\nEverything else you send here is treated like a customer message, so you can test your assistant.';
+  if (/^(owner|commands|owner help)$/.test(t)) return '🛠️ *Owner commands*\n• *briefing* – yesterday and what needs you\n• *waiting* – chats waiting for a person\n• *pause orders* / *busy 40* / *open orders* – stop orders, warn of a 40-minute wait, or start again\n• *closed monday* / *closed 24/12-27/12 for Christmas* / *open today* – days off\n• ask a question, e.g. *which customers need callbacks?*, *what appointments are booked tomorrow?*, *what should I prioritise today?*\n\nEverything else you send here is treated like a customer message, so you can test your assistant.';
   return null;
 }
 

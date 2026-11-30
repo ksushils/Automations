@@ -56,6 +56,80 @@ export function hoursState(hours, { now = new Date(), timeZone = 'Europe/London'
   return { open: false, next: null };
 }
 
+// ---------- closures: holidays and days off ----------
+// England & Wales bank holidays (gov.uk). Scotland and Northern Ireland differ: owners there add their own days.
+export const UK_BANK_HOLIDAYS = {
+  '2026-01-01': "New Year's Day", '2026-04-03': 'Good Friday', '2026-04-06': 'Easter Monday', '2026-05-04': 'Early May bank holiday', '2026-05-25': 'Spring bank holiday', '2026-08-31': 'Summer bank holiday', '2026-12-25': 'Christmas Day', '2026-12-28': 'Boxing Day (substitute day)',
+  '2027-01-01': "New Year's Day", '2027-03-26': 'Good Friday', '2027-03-29': 'Easter Monday', '2027-05-03': 'Early May bank holiday', '2027-05-31': 'Spring bank holiday', '2027-08-30': 'Summer bank holiday', '2027-12-27': 'Christmas Day (substitute day)', '2027-12-28': 'Boxing Day (substitute day)',
+};
+
+const ymdIn = (date, timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+
+/** Why the shop is closed on this date (YYYY-MM-DD), or null. ordering.closures: [{ from, to, note }]; ordering.bankHolidays: true. */
+export function closedOn(O, ymd) {
+  for (const c of Array.isArray(O?.closures) ? O.closures : []) {
+    if (c?.from && ymd >= String(c.from).slice(0, 10) && ymd <= String(c.to || c.from).slice(0, 10)) return String(c.note || '').trim() || 'closed';
+  }
+  if (O?.bankHolidays && UK_BANK_HOLIDAYS[ymd]) return UK_BANK_HOLIDAYS[ymd];
+  return null;
+}
+
+/** The next day (within 3 weeks) that isn't a closure, as "Tuesday 30 December"; null if none found. */
+export function nextOpenDay(O, { now = new Date(), timeZone = 'Europe/London' } = {}) {
+  for (let i = 1; i <= 21; i++) {
+    const d = new Date(now.getTime() + i * 86400000);
+    if (!closedOn(O, ymdIn(d, timeZone))) return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone });
+  }
+  return null;
+}
+
+/** Closures in the next N days, for the AI and the dashboard: [{ ymd, label, note }]. */
+export function upcomingClosures(O, { now = new Date(), timeZone = 'Europe/London', days = 14 } = {}) {
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const d = new Date(now.getTime() + i * 86400000);
+    const ymd = ymdIn(d, timeZone);
+    const why = closedOn(O, ymd);
+    if (why) out.push({ ymd, label: i === 0 ? 'today' : i === 1 ? 'tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone }), note: why });
+  }
+  return out;
+}
+
+const DAY_INDEX = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+/**
+ * "closed today", "closed tomorrow", "closed monday", "closed 25/12", "closed 24/12-27/12 for Christmas", "open today".
+ * → { add: { from, to, note } } | { remove: ymd } | null. Dates are the shop's local dates.
+ */
+export function closureCommand(text, { now = new Date(), timeZone = 'Europe/London' } = {}) {
+  const t = String(text || '').trim().replace(/[.!]+$/, ''); // the note keeps the owner's capitals
+  const m = t.match(/^(closed|open|not closed)\s+(?:on\s+)?(today|tomorrow|mon|tue|wed|thu|fri|sat|sun)[a-z]*(?:\s+(?:for|–|-)\s+(.{1,40}))?$/i) || t.match(/^(closed|open|not closed)\s+(?:on\s+)?(\d{1,2}\/\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}\/\d{1,2}))?(?:\s+(?:for|–|-)\s+(.{1,40}))?$/i);
+  if (!m) return null;
+  m[1] = m[1].toLowerCase();
+  m[2] = m[2].toLowerCase();
+  const today = ymdIn(now, timeZone);
+  const toYmd = (word) => {
+    if (word === 'today') return today;
+    if (word === 'tomorrow') return ymdIn(new Date(now.getTime() + 86400000), timeZone);
+    if (word in DAY_INDEX) {
+      for (let i = 0; i < 7; i++) { const d = new Date(now.getTime() + i * 86400000); if (new Date(`${ymdIn(d, timeZone)}T12:00:00Z`).getUTCDay() === DAY_INDEX[word]) return ymdIn(d, timeZone); }
+    }
+    const dm = String(word).match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (dm) {
+      let y = Number(today.slice(0, 4));
+      const s = `${y}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+      if (s < today) y++; // "25/12" in January means next December
+      return `${y}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+    }
+    return null;
+  };
+  const isDate = /\//.test(m[2]);
+  const from = toYmd(isDate ? m[2] : m[2].slice(0, 3) in DAY_INDEX ? m[2].slice(0, 3) : m[2]);
+  const to = isDate && m[3] ? toYmd(m[3]) : from;
+  const note = String((isDate ? m[4] : m[3]) || '').trim();
+  if (!from || !to || to < from) return null;
+  return m[1] === 'closed' ? { add: { from, to, note } } : { remove: from };
+}
+
 /**
  * Can customers order right now?
  * Returns { ok, mode: 'open'|'busy'|'paused'|'closed', preorder, message, waitMinutes }
@@ -66,7 +140,15 @@ export function orderingState(S, { now = new Date() } = {}) {
   if (O.status === 'paused') {
     return { ok: false, mode: 'paused', message: String(O.pausedMessage || '').trim() || "Sorry, we're not taking orders right now. Please try again a little later. 🙏" };
   }
-  const h = hoursState(O.hours, { now, timeZone: S.business?.timezone || 'Europe/London' });
+  const tz = S.business?.timezone || 'Europe/London';
+  const closedWhy = closedOn(O, ymdIn(now, tz));
+  if (closedWhy) {
+    const next = nextOpenDay(O, { now, timeZone: tz });
+    const why = closedWhy === 'closed' ? '' : ` (${closedWhy})`;
+    if (O.slots?.enabled) return { ok: true, mode: 'closed', preorder: true, message: `We're closed today${why}, but you can order now for a later day.` };
+    return { ok: false, mode: 'closed', message: `Sorry, we're closed today${why}${next ? ` – we're open again ${next}` : ''}. You can still ask us anything.` };
+  }
+  const h = hoursState(O.hours, { now, timeZone: tz });
   if (!h.open) {
     if (O.slots?.enabled) return { ok: true, mode: 'closed', preorder: true, message: `We're closed right now${h.next ? ` (we open ${h.next})` : ''}, but you can order now for a later time.` };
     return { ok: false, mode: 'closed', message: `Sorry, we're closed right now${h.next ? ` – we open again ${h.next}` : ''}. You can still browse and ask us anything.` };

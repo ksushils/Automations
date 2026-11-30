@@ -84,7 +84,7 @@ function layout(path, body, { ld = [], title, description, noindex = false, extr
   const l = legal();
   const org = { '@type': 'Organization', name: brand(), url: url('/'), ...(config.supportEmail ? { email: config.supportEmail } : {}), ...(config.contactPhone ? { telephone: config.contactPhone } : {}), ...(l.company ? { legalName: l.company } : {}), ...(l.address ? { address: l.address } : {}) };
   const graph = { '@context': 'https://schema.org', '@graph': [org, { '@type': 'WebSite', name: brand(), url: url('/') }, ...ld] };
-  const navItems = [['/#how-it-works', 'How it works'], ['/pricing', 'Pricing'], ['/takeaways', 'For takeaways'], ['/whatsapp-cost-calculator', 'Cost calculator']];
+  const navItems = [['/#how-it-works', 'How it works'], ['/pricing', 'Pricing'], ['/takeaways', 'For takeaways'], ['/commission-calculator', 'Commission calculator'], ['/whatsapp-cost-calculator', 'Cost calculator'], ['/try', 'Try it free']];
   const chat = ['/', '/examples', '/pricing'].includes(path) && siteChatTenant() ? `<script src="/chat-widget/${esc(siteChatTenant())}.js" async></script>` : '';
   return `<!doctype html>
 <html lang="en-GB">
@@ -194,7 +194,7 @@ ${faqHtml(HOME_FAQ)}
 // ---------------- Pricing ----------------
 const PRICING_FAQ = [
   ['Is there a free plan?', 'Yes, for website chat: 100 chats and 100 AI replies a month, set up by our AI from your website, with a small "Powered by" link. No card needed. WhatsApp needs a paid plan.'],
-  ['Is there a free trial?', "The website assistant, yes. We'll put it on your site and you can watch it work before you pay the monthly fee. WhatsApp can't be trialled properly because Meta has to verify your business first, which takes days."],
+  ['Is there a free trial?', `Yes. Paid plans start with a ${config.trialDays}-day free trial, no card needed. You can also try your own assistant right now: type your website on the home page. WhatsApp itself goes live once Meta has checked your business, which usually takes a few days.`],
   ['How long is the contract?', 'Monthly, cancel whenever. There is no set-up fee on Starter and Growth. If you choose our done-for-you set-up, that one-off fee is non-refundable once the work is done.'],
   ['What if I go over my AI replies?', 'We tell you before you get there, and you move up a plan or we add a top-up. It never just stops answering your customers.'],
   ['Do you take a cut of my sales?', 'No. Flat fee, whatever you sell.'],
@@ -238,7 +238,8 @@ function pricing() {
 <tbody>${rows.map(([k, ...v], i) => `<tr><th scope="row">${esc(k)}</th>${v.map((x) => `<td>${i === 0 ? `<span class="price">${esc(x)}</span>` : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody>
 </table></div>
 <p class="mute">Prices exclude VAT where it applies.</p>
-<p><a class="btn" href="/demo">Book a demo</a>${config.signupEnabled ? ' <a class="btn ghost" href="/signup?plan=free">Start free</a>' : ''}</p>
+<p><a class="btn" href="/try">Try your own assistant free</a> <a class="btn ghost" href="/demo">Book a demo</a>${config.signupEnabled ? ' <a class="btn ghost" href="/signup?plan=free">Start free</a>' : ''}</p>
+<p class="mute" style="font-size:14px">✓ ${config.trialDays}-day free trial on paid plans &nbsp;·&nbsp; ✓ No card needed to start &nbsp;·&nbsp; ✓ Monthly, cancel any time &nbsp;·&nbsp; ✓ No set-up fee on Starter and Growth &nbsp;·&nbsp; ✓ No cut of your sales</p>
 </div></section>
 
 <section id="meta-fees"><div class="wrap">
@@ -608,6 +609,7 @@ export function siteRouter() {
   r.get('/trades', (req, res) => html(res, trades()));
   r.get('/salons', (req, res) => html(res, salons()));
   r.get('/whatsapp-cost-calculator', (req, res) => html(res, calculator(req.query)));
+  r.get('/commission-calculator', (req, res) => html(res, commissionCalculator()));
   r.get('/demo', (req, res) => html(res, demo()));
   for (const c of COMPARISONS) r.get(`/${c.slug}`, (req, res) => html(res, comparePage(comparison(c.slug))));
   r.get('/sitemap.xml', (req, res) => res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(sitemapXml()));
@@ -645,6 +647,67 @@ export function siteRouter() {
   return r;
 }
 
+// ---------------- Delivery-app commission calculator (free tool) ----------------
+// Rates as published or widely reported for the UK (checked Nov 2026). Shown as "about" – owners should check their own contract.
+export const APP_RATES = [
+  ['je-own', 'Just Eat – you deliver (about 14% + VAT)', 14],
+  ['je-del', 'Just Eat – they deliver (about 30%)', 30],
+  ['deliveroo', 'Deliveroo (about 25–35%)', 30],
+  ['uber-del', 'Uber Eats – they deliver (30%)', 30],
+  ['uber-own', 'Uber Eats – you deliver or pick-up (13%)', 13],
+];
+
+/** Monthly figures for the calculator (also used by its tests). */
+export function commissionSums({ ordersPerWeek = 100, avgOrder = 25, rate = 14, movePct = 30, plan = 79, cardPct = 1.5, cardFixed = 0.2, metaPerOrder = 0.1 } = {}) {
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const orders = Math.max(0, Number(ordersPerWeek) || 0) * 52 / 12;
+  const sales = orders * Math.max(0, Number(avgOrder) || 0);
+  const commission = sales * Math.min(Math.max(Number(rate) || 0, 0), 60) / 100;
+  const moved = orders * Math.min(Math.max(Number(movePct) || 0, 0), 100) / 100;
+  const movedSales = moved * (Number(avgOrder) || 0);
+  const saved = movedSales * (Number(rate) || 0) / 100;
+  const ourCost = (Number(plan) || 0) + movedSales * cardPct / 100 + moved * cardFixed + moved * metaPerOrder;
+  return { orders: r2(orders), sales: r2(sales), commission: r2(commission), moved: r2(moved), saved: r2(saved), ourCost: r2(ourCost), net: r2(saved - ourCost), yearNet: r2((saved - ourCost) * 12) };
+}
+
+function commissionCalculator() {
+  const opts = APP_RATES.map(([k, l, v], i) => `<option value="${v}"${i === 0 ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  return layout('/commission-calculator', `
+<section class="hero"><div class="wrap">
+<h1>How much do delivery apps cost you?</h1>
+<p class="lead">Put in your numbers. See what the apps take each month, and what you'd keep if some of your regulars ordered from you directly on WhatsApp instead.</p>
+</div></section>
+<section><div class="wrap grid">
+<div class="card"><form id="cc" onsubmit="return false">
+<label>Orders a week through the app<input name="o" type="number" min="0" value="100"></label>
+<label>Average order (£)<input name="a" type="number" min="0" step="0.5" value="25"></label>
+<label>App and plan<select name="r">${opts}<option value="custom">Other – type the %</option></select></label>
+<label id="cw" hidden>Commission %<input name="rc" type="number" min="0" max="60" step="0.5" value="20"></label>
+<label>Regulars who might order direct instead (%)<input name="m" type="number" min="0" max="100" value="30"></label>
+<label>Our plan<select name="p"><option value="29">Starter £29</option><option value="79" selected>Growth £79</option><option value="249">Managed £249</option></select></label>
+</form></div>
+<div class="card" id="out" aria-live="polite"></div>
+</div>
+<div class="wrap"><p class="mute" style="font-size:13px">How it's worked out: orders a week × 52 ÷ 12. Direct orders cost you our monthly plan, card fees (Stripe's UK rate, 1.5% + 20p) and about 10p of WhatsApp messages per order. App rates are the ones published or widely reported in the UK; your own contract may differ (some add VAT, tablet rental or service fees). An estimate, not advice.</p>
+<p><a class="btn" href="/try">Try your own assistant free</a> <a class="btn ghost" href="/pricing">See pricing</a></p></div></section>
+<script>
+(function(){
+  var f=document.getElementById('cc'), out=document.getElementById('out');
+  var gbp=function(n){return '£'+Math.round(n).toLocaleString('en-GB')};
+  function calc(){
+    var rate=f.r.value==='custom'?Number(f.rc.value):Number(f.r.value); document.getElementById('cw').hidden=f.r.value!=='custom';
+    var orders=Math.max(0,Number(f.o.value)||0)*52/12, avg=Math.max(0,Number(f.a.value)||0), sales=orders*avg, commission=sales*rate/100;
+    var moved=orders*Math.min(100,Math.max(0,Number(f.m.value)||0))/100, movedSales=moved*avg, saved=movedSales*rate/100;
+    var cost=Number(f.p.value)+movedSales*0.015+moved*0.2+moved*0.1, net=saved-cost;
+    out.innerHTML='<h2>Each month</h2><p>The app takes about <b style="font-size:26px">'+gbp(commission)+'</b> of your '+gbp(sales)+' in orders.</p>'
+      +'<p>If '+Math.round(moved)+' of those orders came to you directly, you\\'d keep about <b>'+gbp(saved)+'</b> in commission, and pay about '+gbp(cost)+' for the plan, card fees and messages.</p>'
+      +(net>0?'<p style="font-size:20px">✅ About <b>'+gbp(net)+' a month</b> better off – <b>'+gbp(net*12)+' a year</b>.</p>':'<p>At these numbers it doesn\\'t pay yet – fewer than '+Math.ceil(cost/Math.max(0.01,avg*rate/100))+' direct orders a month covers the cost. Try a different mix.</p>');
+  }
+  f.addEventListener('input',calc); f.addEventListener('change',calc); calc();
+})();
+</script>`, { title: 'Delivery app commission calculator', description: 'See what Just Eat, Deliveroo and Uber Eats take each month, and what you would keep by taking regular orders directly on WhatsApp.' });
+}
+
 /** The homepage assistant's knowledge, written from the website copy. Used when the operator creates it from Setup. */
 export function siteAssistantKnowledge() {
   const r = getRates().GB;
@@ -652,7 +715,7 @@ export function siteAssistantKnowledge() {
     about: `${brand()} is an assistant for UK small businesses' websites and WhatsApp. It answers customer questions from the business's own website, price list and policies, takes orders, chases abandoned baskets, sends order updates, runs campaigns to opted-in customers, and hands over to a person when asked. It is set up for the business (done for you), usually in a day.`,
     faq: `Pricing: a Free plan for website chat only (do-it-yourself, 100 AI replies a month, no card, "Powered by" link; sign up at /signup?plan=free). Paid plans: no set-up fee on Starter and Growth (our AI sets it up, the team checks it); optional done-for-you set-up from £500 (standard on Managed). Monthly: Starter £29, Growth £79, Managed £249. Starter: website assistant, WhatsApp, 300 AI replies, products and knowledge base, email support. Growth adds order updates, cart recovery and campaigns with consent records, 3,000 AI replies. Managed: 20,000 AI replies, changes made for you monthly, same-day phone support. Prices exclude VAT where it applies. Monthly, cancel any time; a done-for-you set-up fee is non-refundable once the work is done. No cut of sales.
 Meta fees: Meta bills the business directly for WhatsApp messages. In the UK: first ${FREE_SERVICE_PER_MONTH} replies a month free, then about ${pence(r.service)} each; order updates about ${pence(r.utility)}; marketing about ${pence(r.marketing)}. Most small businesses pay £0 to £30 a month. Calculator: ${url('/whatsapp-cost-calculator')}.
-Trial: the website assistant can be trialled on your site before paying monthly. WhatsApp can't be trialled properly because Meta must verify the business first (days).
+Trial: paid plans start with a ${config.trialDays}-day free trial, no card needed. Anyone can try their own assistant now by typing their website at /try (free, no sign-up). WhatsApp goes live once Meta has checked the business, usually a few days.
 How it works: 1) we set it up from your website, price list and policies; 2) one line of code on your website, WhatsApp after Meta verification (we help); 3) every conversation lands in one inbox and you can step in from your phone.
 WhatsApp Business app: you can keep using it on your phone; when you reply yourself, the assistant steps back.
 It does not replace staff: it handles the repetitive questions so staff handle the rest.

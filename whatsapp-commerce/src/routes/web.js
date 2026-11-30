@@ -58,7 +58,7 @@ export function webRouter() {
       const co = { fulfilment: req.body?.fulfilment, address: req.body?.address, promoCode: req.body?.promoCode, tip: webTip(t, req.body?.tip) };
       const q = quote(t, items, co);
       const promo = co.promoCode ? validatePromo(t, co.promoCode, { sub: subtotal(items) }) : null;
-      res.json({ ...q, items, promoError: promo && !promo.ok ? promo.reason : null, slots: upcomingSlots(t.settings.ordering.slots, { timeZone: t.settings.business.timezone }) });
+      res.json({ ...q, items, promoError: promo && !promo.ok ? promo.reason : null, slots: upcomingSlots(t.settings.ordering.slots, { timeZone: t.settings.business.timezone, ordering: t.settings.ordering }) });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
 
@@ -78,7 +78,7 @@ export function webRouter() {
       const methods = (S.ordering.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || S.ordering.paymentLinkUrl);
       const paymentMethod = methods.includes(b.paymentMethod) ? b.paymentMethod : methods[0];
       const items = await priceItems(store, b.items);
-      const slots = upcomingSlots(S.ordering.slots, { timeZone: S.business.timezone });
+      const slots = upcomingSlots(S.ordering.slots, { timeZone: S.business.timezone, ordering: S.ordering });
       const slot = slots.find((x) => x.id === b.slot) || null;
       if (S.ordering.slots?.enabled && slots.length && !slot) return res.status(400).json({ error: 'Please choose a time slot' });
       const questions = checkoutQuestions(S.ordering);

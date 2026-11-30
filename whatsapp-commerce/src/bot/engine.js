@@ -18,6 +18,7 @@ import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
 import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
 import { captureLead } from '../leads.js';
+import { readSourceTag } from '../printKit.js';
 
 const isWebChat = (ctx) => String(ctx.conv.waId).startsWith('web:');
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
@@ -333,6 +334,7 @@ function startCheckout(ctx) {
     if (pre.fulfilment && ful.includes(pre.fulfilment)) ctx.conv.data.checkout.fulfilment = pre.fulfilment;
     if (pre.time && !ctx.S.ordering.slots?.enabled) ctx.conv.data.checkout.note = `Wanted for ${pre.time}`;
   }
+  if (ctx.conv.data.table && !ctx.conv.data.checkout.note) ctx.conv.data.checkout.note = `Table ${ctx.conv.data.table}`; // scanned a table card
   if (open.message) ctx.reply({ type: 'text', text: open.message }); // busy, or closed but pre-orders are open
   return nextCheckoutStep(ctx);
 }
@@ -345,7 +347,7 @@ async function nextCheckoutStep(ctx) {
   // One-screen checkout form (WhatsApp Flows), when the business has set it up
   if (ctx.store.type !== 'shopify_public' && !co.flowDone && flowCheckoutOn(ctx.S, ctx.conv.waId)) {
     const ful = (O.fulfilment?.length ? O.fulfilment : ['delivery']).filter((f) => FUL_BUTTONS[f]);
-    const slots = O.slots?.enabled ? upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London' }) : [];
+    const slots = O.slots?.enabled ? upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London', ordering: O }) : [];
     co.flowDone = 'sent';
     co.flowToken = `checkout:${Math.random().toString(36).slice(2, 12)}`;
     ctx.conv.data.slotOptions = slots;
@@ -386,7 +388,7 @@ async function nextCheckoutStep(ctx) {
     }
   }
   if (O.slots?.enabled && !co.slot) {
-    const slots = upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London' });
+    const slots = upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London', ordering: O });
     if (slots.length) {
       ctx.conv.state = 'checkout_slot';
       ctx.conv.data.slotOptions = slots;
@@ -975,6 +977,13 @@ async function handleText(ctx, raw) {
   const text = String(raw || '').trim();
   const t = norm(text);
   if (!t) return ctx.reply(mainMenu(ctx));
+  // Scanned from the print kit ("Hi! [src:poster]", "… table 5 [src:table-5]"): remember where they came from
+  const tag = readSourceTag(text);
+  if (tag) {
+    getDb().prepare('UPDATE customers SET source = COALESCE(source, ?) WHERE tenant_id = ? AND wa_id = ?').run(JSON.stringify({ source_type: 'qr', source_id: tag.src, at: new Date().toISOString() }), ctx.tenant.id, ctx.conv.waId);
+    if (tag.table) ctx.conv.data.table = tag.table;
+    return handleText(ctx, tag.text || 'hi');
+  }
   // "Hi! I'd like to continue my chat (ref ABC123)" – the website chat moving to WhatsApp
   const continued = claimHandoff(ctx, text);
   if (continued) { ctx.conv.data.greeted = true; ctx.conv.state = 'idle'; return ctx.reply(mainMenu(ctx, continued)); }

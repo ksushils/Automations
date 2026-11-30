@@ -80,6 +80,8 @@ export function defaultSettings(name) {
       pausedMessage: '',
       prepMinutes: 0, // usual wait told to customers (0 = don't say)
       busyMinutes: 0, // wait while busy (0 = prepMinutes + 20)
+      closures: [], // [{ from: '2026-12-24', to: '2026-12-27', note: 'Christmas' }] – staff can text "closed monday"
+      bankHolidays: false, // closed on England & Wales bank holidays
       hours: { enabled: false, mon: '', tue: '', wed: '', thu: '', fri: '', sat: '', sun: '' }, // "11:30-14:00, 17:00-23:00"; empty = closed
       tips: { enabled: false, percents: [10, 15] },
       serviceCharge: { percent: 0, fixed: 0, label: '' },
