@@ -40,6 +40,9 @@ async function harness(fn) {
   const base = `http://127.0.0.1:${server.address().port}/webhooks/whatsapp`;
   const post = (path, raw, headers = {}) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: raw });
   try { await fn({ post, base, sent, warns }); } finally {
+    // let this test's messages finish before the next test's fake WhatsApp starts counting (was flaky under load)
+    const { queuesIdle } = await import('../src/whatsapp/webhook.js');
+    await queuesIdle();
     server.close(); globalThis.fetch = prevFetch; console.warn = prevWarn;
     Object.assign(config, { metaAppSecret: prevCfg.secret, metaWebhookVerifyToken: prevCfg.token, aiApiKey: prevCfg.ai });
   }

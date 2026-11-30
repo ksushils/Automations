@@ -61,7 +61,7 @@ Object.assign(config, {
   backupDir: env.BACKUP_DIR || './data/backups',
   backupKeep: Number(env.BACKUP_KEEP || 14),
   stripeAutomaticTax: env.STRIPE_AUTOMATIC_TAX === 'true', // UK VAT etc. via Stripe Tax (enable Stripe Tax in your dashboard first)
-  productName: env.PRODUCT_NAME || 'WhatsApp Commerce',
+  productName: env.PRODUCT_NAME || 'Karat IT',
   supportEmail: env.SUPPORT_EMAIL || env.LEGAL_CONTACT_EMAIL || '',
   contactPhone: env.CONTACT_PHONE || '', // shown on the public website
   demoUrl: env.DEMO_URL || '', // optional booking link (Calendly etc.) for "Book a demo"

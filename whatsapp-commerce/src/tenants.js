@@ -80,6 +80,7 @@ export function defaultSettings(name) {
       pausedMessage: '',
       prepMinutes: 0, // usual wait told to customers (0 = don't say)
       busyMinutes: 0, // wait while busy (0 = prepMinutes + 20)
+      preorder: { enabled: false, name: 'Christmas', until: '', days: [], perDay: 0 }, // seasonal pre-orders (src/bot/ordering.js)
       closures: [], // [{ from: '2026-12-24', to: '2026-12-27', note: 'Christmas' }] – staff can text "closed monday"
       bankHolidays: false, // closed on England & Wales bank holidays
       hours: { enabled: false, mon: '', tue: '', wed: '', thu: '', fri: '', sat: '', sun: '' }, // "11:30-14:00, 17:00-23:00"; empty = closed
@@ -88,6 +89,8 @@ export function defaultSettings(name) {
       questions: '', // one per line, * at the end = required (e.g. "Any allergies?")
     },
     missedCall: { enabled: false, key: '', message: '', template: '', language: 'en_GB' }, // src/missedCall.js
+    vouchers: { enabled: false, amounts: [10, 25, 50] }, // gift vouchers sold in the chat (needs Stripe) – src/rewards.js
+    referral: { enabled: false, value: 5 }, // "give £5, get £5" friend codes – src/rewards.js
     loyalty: { enabled: false, stamps: 10, rewardValue: 5, minSpend: 0, label: '' }, // stamp card (src/loyalty.js)
     results: { marketplaceRate: 14 }, // "commission kept" compares with a delivery app taking this % (src/wins.js)
     ads: { spend: {} }, // { adId: £ spent } for the ad results table

@@ -10,7 +10,16 @@ import { createSender } from '../whatsapp/cloudApi.js';
 import { toWaId } from './storeWebhooks.js';
 import { updateContact } from '../bot/flows.js';
 import { recordConsent, defaultWording } from '../consent.js';
-import { checkoutQuestions, tipPercents, payTrustLine } from '../bot/ordering.js';
+import { checkoutQuestions, tipPercents, payTrustLine, preorderActive, preorderSlots } from '../bot/ordering.js';
+import { getDb } from '../db.js';
+
+// the usual time slots, or the seasonal pre-order days (each until it's full)
+const webSlots = (t) => {
+  const S = t.settings;
+  return preorderActive(S.ordering, { timeZone: S.business.timezone })
+    ? preorderSlots(S.ordering, { timeZone: S.business.timezone, countOn: (label) => getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE tenant_id = ? AND slot = ? AND status != 'cancelled'").get(t.id, label).n })
+    : upcomingSlots(S.ordering.slots, { timeZone: S.business.timezone, ordering: S.ordering });
+};
 
 // Only the tip percentages the shop offers
 const webTip = (t, v) => (tipPercents(t.settings.ordering).includes(Number(v)) ? { percent: Number(v) } : null);
@@ -58,7 +67,7 @@ export function webRouter() {
       const co = { fulfilment: req.body?.fulfilment, address: req.body?.address, promoCode: req.body?.promoCode, tip: webTip(t, req.body?.tip) };
       const q = quote(t, items, co);
       const promo = co.promoCode ? validatePromo(t, co.promoCode, { sub: subtotal(items) }) : null;
-      res.json({ ...q, items, promoError: promo && !promo.ok ? promo.reason : null, slots: upcomingSlots(t.settings.ordering.slots, { timeZone: t.settings.business.timezone, ordering: t.settings.ordering }) });
+      res.json({ ...q, items, promoError: promo && !promo.ok ? promo.reason : null, slots: webSlots(t) });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
 
@@ -78,9 +87,9 @@ export function webRouter() {
       const methods = (S.ordering.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || S.ordering.paymentLinkUrl);
       const paymentMethod = methods.includes(b.paymentMethod) ? b.paymentMethod : methods[0];
       const items = await priceItems(store, b.items);
-      const slots = upcomingSlots(S.ordering.slots, { timeZone: S.business.timezone, ordering: S.ordering });
+      const slots = webSlots(t);
       const slot = slots.find((x) => x.id === b.slot) || null;
-      if (S.ordering.slots?.enabled && slots.length && !slot) return res.status(400).json({ error: 'Please choose a time slot' });
+      if ((S.ordering.slots?.enabled || preorderActive(S.ordering, { timeZone: S.business.timezone })) && slots.length && !slot) return res.status(400).json({ error: 'Please choose a time slot' });
       const questions = checkoutQuestions(S.ordering);
       const answers = questions.map((x, i) => ({ question: x.text, answer: String(b[`q${i}`] || '').trim().slice(0, 300) }));
       const missing = questions.find((x, i) => x.required && !answers[i].answer);

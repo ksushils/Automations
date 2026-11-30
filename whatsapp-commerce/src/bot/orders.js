@@ -10,6 +10,7 @@ import { toPlainText, notify } from '../whatsapp/cloudApi.js';
 import { sendHook } from '../hooks.js';
 import { orderingState, readyText, answersText, payTrustLine } from './ordering.js';
 import { loyaltyCard, afterOrderChange } from '../loyalty.js';
+import { rewardReferrer, referralValue } from '../rewards.js';
 
 const PAYMENT_LABELS = { payment_link: 'Pay online', cod: 'Cash on delivery/collection', bank_transfer: 'Bank transfer' };
 export const paymentLabel = (m) => PAYMENT_LABELS[m] || m;
@@ -135,8 +136,9 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
     q.tip ? `• Tip — ${money(q.tip, sym)} 🙏` : null,
   ].filter(Boolean);
   const ready = readyText(S, { fulfilment, slot: slotLabel });
+  const refer = referralValue(S) && !String(conv.waId).startsWith('web:') ? `\n\n🎁 Give ${money(referralValue(S), sym)}, get ${money(referralValue(S), sym)}: type *refer* for your friend code.` : '';
   const card = loyaltyCard(tenant, conv.waId);
-  const summary = `${lines.join('\n')}\n*Total: ${money(total, sym)}*${slotLabel ? `\n🕒 ${slotLabel}` : ''}${ready ? `\n${ready}` : ''}${card ? `\n\n${card}\n_This order adds a stamp once it's paid or collected._` : ''}`;
+  const summary = `${lines.join('\n')}\n*Total: ${money(total, sym)}*${slotLabel ? `\n🕒 ${slotLabel}` : ''}${ready ? `\n${ready}` : ''}${card ? `\n\n${card}\n_This order adds a stamp once it's paid or collected._` : ''}${refer}`;
   const receipt = `\n🧾 Receipt: ${receiptUrl(order)}`;
   const messages = [];
   if (fulfilment === 'online_checkout' && checkoutUrl) {
@@ -199,7 +201,10 @@ export function updateOrder(tenantId, id, { status, payment_status, notes }) {
     .prepare(`UPDATE orders SET status = ?, payment_status = ?, notes = ?, paid_at = CASE WHEN ? THEN datetime('now') ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
     .run(status ?? o.status, payment_status ?? o.payment_status, notes ?? o.notes, paidNow ? 1 : 0, id);
   const after = getOrder(tenantId, id);
-  if (!counts(o) && counts(after)) afterOrderChange(tenantId, after.wa_id); // a stamp-card stamp: maybe a full card
+  if (!counts(o) && counts(after)) {
+    afterOrderChange(tenantId, after.wa_id); // a stamp-card stamp: maybe a full card
+    rewardReferrer(tenantId, after.id).catch((e) => console.warn('[referral]', e.message)); // a friend's first order
+  }
   return after;
 }
 

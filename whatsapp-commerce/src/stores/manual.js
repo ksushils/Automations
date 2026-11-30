@@ -14,6 +14,9 @@ export function manualStore(settings, { currency = 'GBP' } = {}) {
     currency,
     price: Number(p.price || 0),
     compareAtPrice: Number(p.compareAtPrice) > Number(p.price) ? Number(p.compareAtPrice) : null,
+    // owner-confirmed only (src/diet.js): ['vegan', 'vegetarian', 'gluten-free', 'halal'…] and the 14 UK allergens it contains
+    dietary: Array.isArray(p.dietary) ? p.dietary.map((d) => String(d).toLowerCase().trim()).filter(Boolean) : [],
+    allergens: Array.isArray(p.allergens) ? p.allergens.map((a) => String(a).toLowerCase().trim()).filter(Boolean) : null,
     variants: (p.variants?.length ? p.variants : [{ id: String(p.id), title: p.title, price: p.price, stock: p.stock }]).map((v) => ({
       id: String(v.id), title: v.title, price: Number(v.price ?? p.price), available: v.available !== false && inStock(v.stock ?? p.stock), stock: v.stock ?? p.stock,
     })),

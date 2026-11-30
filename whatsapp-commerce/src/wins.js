@@ -30,6 +30,29 @@ export function keptLine(tenant, sym = '£') {
   return `💷 This month: ${k.orders} order${k.orders === 1 ? '' : 's'}, ${sym}${k.sales.toFixed(2)} – about *${sym}${k.kept.toFixed(2)} commission kept* vs a ${k.rate}% delivery app`;
 }
 
+/** The monthly owner report: one page with the month's numbers, money, sources and what customers asked. */
+export async function monthlyReport(tenant, month) {
+  const { month: m, start, end } = monthRange(month);
+  const d = getDb();
+  const one = (sql, ...a) => d.prepare(sql).get(tenant.id, ...a).n;
+  const { resultsBreakdown } = await import('./results.js');
+  const { topQuestions } = await import('./learn.js').catch(() => ({}));
+  const chats = one("SELECT COUNT(DISTINCT wa_id) AS n FROM messages WHERE tenant_id = ? AND direction = 'in' AND created_at >= ? AND created_at < ? AND wa_id NOT LIKE 'qa:%'", start, end);
+  const messages = one("SELECT COUNT(*) AS n FROM messages WHERE tenant_id = ? AND direction = 'in' AND created_at >= ? AND created_at < ?", start, end);
+  const orders = d.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(subtotal), 0) AS v FROM orders WHERE tenant_id = ? AND status != 'cancelled' AND created_at >= ? AND created_at < ?").get(tenant.id, start, end);
+  const leads = one('SELECT COUNT(*) AS n FROM chat_leads WHERE tenant_id = ? AND created_at >= ? AND created_at < ?', start, end);
+  const bookings = one("SELECT COUNT(*) AS n FROM bookings WHERE tenant_id = ? AND status != 'cancelled' AND created_at >= ? AND created_at < ?", start, end);
+  const unanswered = one('SELECT COUNT(*) AS n FROM unanswered WHERE tenant_id = ? AND created_at >= ? AND created_at < ?', start, end);
+  const newCustomers = one('SELECT COUNT(*) AS n FROM customers WHERE tenant_id = ? AND created_at >= ? AND created_at < ?', start, end);
+  let questions = [];
+  try { questions = (topQuestions?.(tenant.id, { days: 31, n: 5 }) || []).map((q) => q.example || q.q || q.text || String(q)).slice(0, 5); } catch {}
+  return {
+    month: m, business: tenant.settings.business?.name || tenant.name, sym: tenant.settings.business?.currencySymbol || '£',
+    chats, messages, newCustomers, orders: orders.n, orderValue: r2(orders.v), leads, bookings, unanswered,
+    results: resultsBreakdown(tenant, m), kept: commissionKept(tenant, m), qr: qrResults(tenant, { days: 31 }), ads: adResults(tenant, { days: 31 }).ads.slice(0, 5), questions,
+  };
+}
+
 /** Print-kit results: customers by the code they scanned (poster, window, table-5, website…) and what they ordered. */
 export function qrResults(tenant, { days = 90 } = {}) {
   const d = getDb();

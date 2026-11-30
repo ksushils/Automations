@@ -11,7 +11,7 @@ export async function alert(text, { key = text, throttleMs = 10 * 60000 } = {}) 
   const last = recent.get(key);
   if (last && Date.now() - last < throttleMs) return false;
   recent.set(key, Date.now());
-  const body = { text: `⚠️ WhatsApp Commerce: ${text}`, content: `⚠️ WhatsApp Commerce: ${text}` }; // Slack uses text, Discord uses content
+  const body = { text: `⚠️ ${config.productName}: ${text}`, content: `⚠️ ${config.productName}: ${text}` }; // Slack uses text, Discord uses content
   return fetch(config.alertWebhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) }).then((r) => r.ok, () => false);
 }
 

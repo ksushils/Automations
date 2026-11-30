@@ -18,7 +18,7 @@ import { scenariosRouter } from './scenarios.js';
  */
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const brand = () => config.productName || 'WhatsApp Commerce';
+const brand = () => config.productName || 'Karat IT';
 const url = (path = '/') => `${config.publicUrl}${path}`;
 const BUILT = new Date().toISOString().slice(0, 10);
 const legal = () => ({
@@ -29,7 +29,10 @@ const legal = () => ({
 
 export const PAGES = [
   { path: '/', title: () => `WhatsApp and website AI assistant for UK small businesses | ${brand()}`, description: 'Answer customer questions, take orders and recover abandoned carts on WhatsApp and your website. Set up for you in a day.' },
-  { path: '/pricing', title: () => `Pricing | ${brand()}`, description: "Free website chat plan, paid plans from £29 a month plus a set-up service. A clear explanation of Meta's own per-message fees, so there are no surprises." },
+  { path: '/pricing', title: () => `Pricing | ${brand()}`, description: "Free website chat plan, paid plans from £29 a month with no set-up fee on Starter and Growth. A clear explanation of Meta's own per-message fees, so there are no surprises." },
+  { path: '/try', title: () => `Try your own assistant free | ${brand()}`, description: 'Type your website and chat with your own AI assistant in about a minute. Free, no sign-up.' },
+  { path: '/commission-calculator', title: () => 'Delivery app commission calculator (UK)', description: 'See what Just Eat, Deliveroo and Uber Eats take each month, and what you would keep by taking regular orders directly.' },
+  ...['cafes', 'florists', 'garages', 'cleaners', 'shops', 'clinics'].map((k) => ({ path: `/for-${k}`, title: () => `${k[0].toUpperCase() + k.slice(1)} | ${brand()}`, description: `${brand()} for ${k}: answers, orders and bookings on your website and WhatsApp.` })),
   { path: '/takeaways', title: () => `WhatsApp ordering for UK takeaways | ${brand()}`, description: 'Take orders and answer questions on WhatsApp automatically. No commission per order, unlike the delivery apps.' },
   { path: '/whatsapp-cost-calculator', title: () => 'WhatsApp Business API cost calculator (UK, 2026)', description: 'Work out what Meta will charge you per month. Current UK rates, free service-message allowance included.' },
   { path: '/whatsapp-fee-checker', title: () => 'WhatsApp fee checker: how much is your provider adding? (UK)', description: "See how much your WhatsApp platform adds on top of Meta's own UK message fees, per month and per year: markups, per-message fees and per-user fees." },
@@ -108,7 +111,7 @@ function layout(path, body, { ld = [], title, description, noindex = false, extr
 <main>${body}</main>
 <footer><div class="wrap">
 <div><b style="color:var(--ink)">${esc(brand())}</b><p>An assistant for your website and WhatsApp that answers customers, takes orders and hands the tricky ones to you. Set up for you.</p></div>
-<div><ul><li><a href="/#how-it-works">How it works</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/takeaways">For takeaways</a></li><li><a href="/trades">For trades</a></li><li><a href="/salons">For salons and barbers</a></li><li><a href="/whatsapp-cost-calculator">WhatsApp cost calculator</a></li><li><a href="/whatsapp-fee-checker">WhatsApp fee checker</a></li><li><a href="/examples">See it handle real situations</a></li><li><a href="/demo">Book a demo</a></li></ul><p style="margin:14px 0 6px;color:var(--ink)"><b>Compare</b></p><ul>${COMPARISONS.map((c) => `<li><a href="/${c.slug}">${esc(c.name)} alternative</a></li>`).join('')}</ul></div>
+<div><ul><li><a href="/#how-it-works">How it works</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/takeaways">For takeaways</a></li><li><a href="/trades">For trades</a></li><li><a href="/salons">For salons and barbers</a></li>${Object.entries(VERTICALS).map(([k, v]) => `<li><a href="/for-${k}">For ${esc(v.name)}</a></li>`).join('')}<li><a href="/whatsapp-cost-calculator">WhatsApp cost calculator</a></li><li><a href="/whatsapp-fee-checker">WhatsApp fee checker</a></li><li><a href="/examples">See it handle real situations</a></li><li><a href="/demo">Book a demo</a></li></ul><p style="margin:14px 0 6px;color:var(--ink)"><b>Compare</b></p><ul>${COMPARISONS.map((c) => `<li><a href="/${c.slug}">${esc(c.name)} alternative</a></li>`).join('')}</ul></div>
 <div><ul><li><a href="/legal/privacy">Privacy</a></li><li><a href="/legal/terms">Terms</a></li><li><a href="/legal/dpa">Data processing agreement</a></li>${config.supportEmail ? `<li><a href="mailto:${esc(config.supportEmail)}">${esc(config.supportEmail)}</a></li>` : ''}${config.contactPhone ? `<li><a href="tel:${esc(config.contactPhone.replace(/[^\d+]/g, ''))}">${esc(config.contactPhone)}</a></li>` : ''}</ul></div>
 <div>${l.company ? `<p>${esc(l.company)}${l.number ? `<br>Registered in England and Wales, company no. ${esc(l.number)}` : ''}${l.address ? `<br>${esc(l.address)}` : ''}</p>` : ''}</div>
 </div></footer>${chat}
@@ -515,6 +518,76 @@ function trades() {
 </div></section>`, { ld: [faqLd(TRADES_FAQ), { '@type': 'Service', name: 'AI receptionist for trades businesses', provider: { '@type': 'Organization', name: brand() }, areaServed: 'GB', serviceType: 'Website and WhatsApp enquiry handling' }] });
 }
 
+// ---------------- More trade pages (one template; only features the product really has) ----------------
+export const VERTICALS = {
+  cafes: {
+    name: 'cafés and bakeries', title: 'WhatsApp ordering for cafés and bakeries',
+    h1: 'Pre-orders and "what time do you close?" – answered while you bake.',
+    lead: 'Customers order ahead on WhatsApp or your website, pick a collection time and pay by card or on collection. You get the order, not the questions.',
+    pains: ['Phone ringing during the morning rush.', 'Christmas and cake orders written on scraps of paper.', '"Do you have vegan options?" messages at 10pm.', 'Paying an app 14–30% on orders from your own regulars.'],
+    does: ['Order ahead for collection, with time slots and your opening hours – and days off when you text "closed monday".', 'Takes a photo of your menu and turns it into an order list you check.', 'Stamp card in the chat ("7/10 – 3 more for a free coffee") and one-tap "your usual?" for regulars.', 'Table cards with QR codes: customers order from the table, the order says which table.', 'Busy? Text "busy 20" and customers are told the wait before they order.'],
+    faq: [['Do I need a website?', 'No. You get a free order page and a print kit with posters and table cards.'], ['Can customers pay on collection?', 'Yes – or by card through Stripe, with the confirmation back in the same chat.']],
+  },
+  florists: {
+    name: 'florists', title: 'WhatsApp ordering for florists',
+    h1: 'Bouquet orders with the card message, the date and the address – first time.',
+    lead: 'Customers choose a bouquet, a delivery day and write the card message in WhatsApp or on your site. It asks what you would have asked, and you get a tidy order.',
+    pains: ['Missing card messages and wrong delivery addresses.', 'Valentine\'s and Mother\'s Day enquiries piling up.', '"Do you deliver to…?" for every postcode.', 'Photos of "something like this" with no budget.'],
+    does: ['Checkout questions you choose: card message, recipient, delivery instructions.', 'Delivery areas by postcode with their own fees and minimums, and delivery days and time slots.', 'A photo of a bouquet becomes a search of your own range.', 'Days off and seasonal busy periods: text "busy" or "closed 24/12-26/12".', 'Order updates in the chat: being made, out for delivery, delivered.'],
+    faq: [['Can it take payment?', 'Yes, by card with Stripe, through your Shopify or WooCommerce checkout, or bank transfer.'], ['Will it promise a delivery time I can\'t do?', 'No. It only offers the days and times you set, and never invents a price.']],
+  },
+  garages: {
+    name: 'garages and MOT centres', title: 'AI assistant for garages and MOT centres',
+    h1: 'MOT and service enquiries booked in – not lost while you\'re under a car.',
+    lead: 'It answers prices you list, takes the reg, the job and a preferred day, and books the slot or sends you a tidy lead. Missed calls get a WhatsApp reply.',
+    pains: ['Phone ringing while your hands are dirty.', '"How much for a service on a 2015 Golf?" with no reg.', 'MOT reminders done by hand.', 'Customers who never call back after a quote.'],
+    does: ['Bookings in the chat with your real times, a deposit if you want one, and reminders.', 'Asks for the reg, mileage and the problem, one question at a time.', 'Photo quotes: customers send a photo, you price it, they accept on a quote page.', 'Missed call → a WhatsApp message to people who have messaged you before, or a call-back task.', 'Only gives prices you have listed – everything else goes to you.'],
+    faq: [['Can it check the MOT history?', 'Not yet – it asks for the reg and passes it to you.'], ['What about urgent breakdowns?', 'They\'re flagged 🚨 in your alert so you see them first.']],
+  },
+  cleaners: {
+    name: 'cleaning companies', title: 'AI assistant for cleaning companies',
+    h1: 'Quotes asked for at 9pm, answered at 9pm.',
+    lead: 'It asks the size of the property, how often and the postcode, checks you cover the area, and sends you the lead – or books a slot.',
+    pains: ['"How much for a 3-bed end of tenancy?" with no details.', 'Enquiries from outside the areas you cover.', 'Leads that go cold while you\'re on a job.'],
+    does: ['Qualifying questions you choose (bedrooms, how often, pets, access).', 'Postcode check against your areas, honestly saying when it\'s outside.', 'Quote pages customers accept with one tap, and one friendly reminder.', 'A board of your leads: new, contacted, won, lost.'],
+    faq: [['Will it give prices?', 'Only the ones on your website or price list. Anything else goes to you to quote.']],
+  },
+  shops: {
+    name: 'independent shops', title: 'WhatsApp ordering for independent shops',
+    h1: 'Your shop on WhatsApp – with the basket, the payment and the "is it in stock?"',
+    lead: 'It answers from your Shopify or WooCommerce store or a built-in catalogue, puts items in the basket, takes payment and tells you. No cut of your sales.',
+    pains: ['"Have you got this in a medium?" messages all evening.', 'Abandoned baskets you never hear about.', 'Customers who\'d buy again if someone asked.'],
+    does: ['Live products, prices and stock from Shopify or WooCommerce – or a catalogue from a photo of your price list.', 'Basket, delivery or collection, payment link and the confirmation in the same chat.', 'Basket reminders and win-back messages to customers who said yes to offers.', '"Customers often add…" suggestions from what your customers really buy together.', 'Share links for every product for Instagram and Facebook.'],
+    faq: [['Does it take a commission?', 'No. Flat monthly price; card fees are Stripe\'s or your own store\'s.']],
+  },
+  clinics: {
+    name: 'clinics and therapists', title: 'AI assistant for clinics, physios and therapists',
+    h1: 'New patient enquiries answered – and booked – out of hours.',
+    lead: 'It answers questions from your own website, offers your real appointment times, takes a deposit if you want, and sends reminders. Anything clinical goes to you.',
+    pains: ['Enquiries while you\'re with a patient.', 'No-shows.', '"Do you treat…?" questions you\'ve answered a hundred times.'],
+    does: ['Bookings with your real times, staff and services, deposits and reminders.', 'Never gives medical advice: anything clinical is passed to you.', 'Answers from your own pages only – fees, opening times, parking, what to bring.', 'A short "how was it?" and a Google review request after the visit.'],
+    faq: [['Is patient data safe?', 'Data is kept in the UK on our server, you can export or delete it, and we sign a data processing agreement.']],
+  },
+};
+
+function vertical(key) {
+  const v = VERTICALS[key];
+  const B = esc(brand());
+  return layout(`/for-${key}`, `
+<section class="hero"><div class="wrap">
+<h1>${esc(v.h1)}</h1>
+<p class="lead">${B} ${esc(v.lead.replace(/^It /, 'It '))}</p>
+<p><a class="btn" href="/try">Try it on your website – free</a> <a class="btn ghost" href="/pricing">See pricing</a></p>
+<p class="mute" style="font-size:13px">No card needed · ${config.trialDays}-day free trial on paid plans · No set-up fee on Starter and Growth</p>
+</div></section>
+<section><div class="wrap"><h2>Sound familiar?</h2><ul class="plain">${v.pains.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div></section>
+<section><div class="wrap"><h2>What it does for ${esc(v.name)}</h2><ul class="ticks">${v.does.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
+<p><a href="/commission-calculator">See what delivery apps cost you</a> · <a href="/examples">Watch it handle real situations</a></p></div></section>
+<section><div class="wrap"><h2>Questions ${esc(v.name)} ask</h2>${faqHtml(v.faq)}</div></section>
+<section><div class="wrap"><h2>See it on your own business</h2><p class="lead">Put your website address in and it reads your pages in about a minute. No website? Paste a few lines or a photo of your menu or price list.</p>
+<p><a class="btn" href="/try">Try it free</a></p></div></section>`, { title: `${v.title} | ${brand()}`, description: v.lead.slice(0, 155), ld: [faqLd(v.faq)] });
+}
+
 function salons() {
   const B = esc(brand());
   return layout('/salons', `
@@ -608,6 +681,7 @@ export function siteRouter() {
   r.get('/takeaways', (req, res) => html(res, takeaways()));
   r.get('/trades', (req, res) => html(res, trades()));
   r.get('/salons', (req, res) => html(res, salons()));
+  for (const key of Object.keys(VERTICALS)) r.get(`/for-${key}`, (req, res) => html(res, vertical(key)));
   r.get('/whatsapp-cost-calculator', (req, res) => html(res, calculator(req.query)));
   r.get('/commission-calculator', (req, res) => html(res, commissionCalculator()));
   r.get('/demo', (req, res) => html(res, demo()));

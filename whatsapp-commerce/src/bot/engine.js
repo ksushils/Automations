@@ -12,13 +12,17 @@ import { getConversation, saveConversation, upsertCustomer, updateCustomer } fro
 import { addToCart, removeFromCart, subtotal, money, formatCart } from './cart.js';
 import { placeOrder, listOrders, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
-import { orderingState, readyText, tipPercents, checkoutQuestions } from './ordering.js';
+import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
 import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
 import { captureLead } from '../leads.js';
 import { readSourceTag } from '../printKit.js';
+import { voucherAmounts, createVoucher, referralValue, referralCode, findVoucher } from '../rewards.js';
+import { createCheckoutSession } from '../payments/stripe.js';
+import { payTrustLine } from './ordering.js';
+import { dietAsked, suitable, dietLine, ALLERGY_NOTE } from '../diet.js';
 
 const isWebChat = (ctx) => String(ctx.conv.waId).startsWith('web:');
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
@@ -226,7 +230,8 @@ async function showProduct(ctx, productId) {
   if (!p) return ctx.reply(mainMenu(ctx, 'Sorry, that product is no longer available.'));
   const sym = ctx.S.business.currencySymbol || '£';
   const price = p.compareAtPrice ? `~${money(p.compareAtPrice, sym)}~ *${money(p.price, sym)}* 🔥` : money(p.price, sym);
-  const caption = `*${p.title}*\n${price}${p.available ? '' : ' — currently out of stock'}\n\n${p.description || ''}`.trim();
+  const diet = dietLine(p);
+  const caption = `*${p.title}*\n${price}${p.available ? '' : ' — currently out of stock'}\n\n${p.description || ''}${diet ? `\n\n${diet}\n_${ALLERGY_NOTE}_` : ''}`.trim();
   if (p.image) ctx.reply({ type: 'image', url: p.image, caption });
   const variants = p.variants.filter((v) => v.available);
   if (!p.available || !variants.length) {
@@ -387,12 +392,16 @@ async function nextCheckoutStep(ctx) {
       return ctx.reply({ type: 'buttons', text: `The minimum order for ${q.zone?.name || 'delivery to your area'} is ${money(q.minOrder, sym)}. Your cart is ${money(q.subtotal, sym)}.`, buttons: [{ id: 'browse', title: '🛍️ Add more' }, ...((O.fulfilment || []).includes('pickup') ? [{ id: 'ful:pickup', title: FUL_BUTTONS.pickup }] : [])] });
     }
   }
-  if (O.slots?.enabled && !co.slot) {
-    const slots = upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London', ordering: O });
+  const pre = preorderActive(O, { timeZone: ctx.S.business.timezone || 'Europe/London' });
+  if ((O.slots?.enabled || pre) && !co.slot) {
+    // seasonal pre-orders (Christmas…) offer only their days, each until it's full; otherwise the usual slots
+    const slots = pre ? preorderSlots(O, { timeZone: ctx.S.business.timezone || 'Europe/London', countOn: (label) => getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE tenant_id = ? AND slot = ? AND status != 'cancelled'").get(ctx.tenant.id, label).n })
+      : upcomingSlots(O.slots, { timeZone: ctx.S.business.timezone || 'Europe/London', ordering: O });
+    if (pre && !slots.length) return ctx.reply({ type: 'buttons', text: `😔 Sorry, ${pre.name} orders are full. Please ask us if anything frees up.`, buttons: [{ id: 'human', title: '🙋 Ask the team' }] });
     if (slots.length) {
       ctx.conv.state = 'checkout_slot';
       ctx.conv.data.slotOptions = slots;
-      return ctx.reply({ type: 'list', text: `🕒 When would you like your ${co.fulfilment === 'pickup' ? 'collection' : 'delivery'}?`, button: 'Choose time', sections: [{ title: 'Available times', rows: slots.map((x) => ({ id: `slot:${x.id}`, title: x.label.split(' · ')[0], description: x.label.split(' · ')[1] })) }] });
+      return ctx.reply({ type: 'list', text: pre ? `🎄 ${pre.name} orders: which day would you like your ${co.fulfilment === 'pickup' ? 'collection' : 'delivery'}?${pre.until ? ` (orders close ${new Date(`${String(pre.until).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })})` : ''}` : `🕒 When would you like your ${co.fulfilment === 'pickup' ? 'collection' : 'delivery'}?`, button: pre ? 'Choose day' : 'Choose time', sections: [{ title: pre ? pre.name.slice(0, 24) : 'Available times', rows: slots.map((x) => ({ id: `slot:${x.id}`, title: x.label.split(' · ')[0], description: x.label.split(' · ')[1] })) }] });
     }
   }
   if (!co.paymentMethod) {
@@ -499,7 +508,7 @@ function showSummary(ctx, intro) {
   const ready = readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot });
   const answered = (co.answers || []).filter((a) => a.answer).map((a) => `\n❓ ${a.question} ${a.answer}`).join('');
   ctx.conv.state = 'checkout_confirm';
-  const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled) && !q.promo ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
+  const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled || ctx.S.vouchers?.enabled || ctx.S.referral?.enabled) && !q.promo ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
   ctx.reply({
     type: 'buttons',
     header: 'Order summary',
@@ -915,6 +924,20 @@ async function handleAction(ctx, id) {
       co.tip = p > 0 && tipPercents(ctx.S.ordering).includes(p) ? { percent: p } : null;
       return nextCheckoutStep(ctx);
     }
+    case 'gv': { // buy a gift voucher of this amount
+      const value = Number(arg);
+      const stripe = ctx.S.payments?.stripe;
+      if (!voucherAmounts(ctx.S).includes(value) || !stripe?.secretKey) return ctx.reply(mainMenu(ctx));
+      const v = createVoucher(ctx.tenant.id, ctx.conv.waId, value);
+      try {
+        const s = await createCheckoutSession({ secretKey: stripe.secretKey, amount: value, currency: ctx.S.business.currency || 'GBP', orderRef: v.code, description: `Gift voucher – ${ctx.S.business.name}`, successUrl: `${appConfig.publicUrl}/s/${ctx.tenant.id}?voucher=paid`, cancelUrl: `${appConfig.publicUrl}/s/${ctx.tenant.id}`, metadata: { tenant_id: ctx.tenant.id, voucher_id: String(v.id) } });
+        getDb().prepare('UPDATE gift_vouchers SET stripe_session_id = ? WHERE id = ?').run(s.id, v.id);
+        return ctx.reply({ type: 'cta', text: `🎁 ${money(value, ctx.S.business.currencySymbol || '£')} gift voucher. Pay below – your code arrives here as soon as it's paid.\n${payTrustLine({ stripe: true })}`, buttonText: 'Pay now', url: s.url });
+      } catch (e) {
+        console.warn('[voucher]', e.message);
+        return ctx.reply({ type: 'buttons', text: 'Sorry, vouchers can\'t be paid for right now. Please try again later, or ask our team.', buttons: [{ id: 'human', title: '🙋 Ask the team' }] });
+      }
+    }
     case 'qskip': return ctx.conv.data.checkout ? answerQuestion(ctx, null) : ctx.reply(mainMenu(ctx));
     case 'confirm': return confirmOrder(ctx);
     case 'cancel': ctx.conv.state = 'idle'; delete ctx.conv.data.checkout; return ctx.reply(mainMenu(ctx, 'Checkout cancelled — your cart is still saved.'));
@@ -1093,7 +1116,7 @@ async function handleText(ctx, raw) {
     const O = ctx.S.ordering;
     const explicit = t.match(/^(?:promo|code|coupon|discount)(?: code)?\s*:?\s*([a-z0-9_-]{2,30})$/);
     const candidate = explicit ? explicit[1] : /^[a-z0-9_-]{3,30}$/.test(t) && !COMMANDS.has(t) && !['yes', 'no', 'ok', 'confirm'].includes(t) ? t : null;
-    if (candidate && (explicit || findPromo(O, candidate) || findReward(ctx.tenant.id, candidate, ctx.conv.waId))) {
+    if (candidate && (explicit || findPromo(O, candidate) || findReward(ctx.tenant.id, candidate, ctx.conv.waId) || findVoucher(ctx.tenant.id, candidate) || /^ref-[0-9a-f]{6}$/i.test(candidate))) {
       const v = validatePromo(ctx.tenant, candidate, { sub: subtotal(ctx.conv.cart), waId: ctx.conv.waId });
       if (!v.ok) return showSummary(ctx, `❌ ${v.reason}`);
       co.promoCode = v.promo.code;
@@ -1154,6 +1177,33 @@ async function handleText(ctx, raw) {
   const os = t.match(/(?:order|track|tracking|status)\D{0,15}#?\s*(\d{3,})/) || (t.match(/^#(\d{3,})$/));
   if (os) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
+
+  // "Any vegan options?" / "dairy free?": only what the owner marked on each product (src/diet.js)
+  const diet = ctx.store?.type === 'manual' ? dietAsked(text) : null;
+  if (diet) {
+    const all = await ctx.store.searchProducts('', { limit: 300 }).catch(() => []);
+    if (all.some((p) => (p.dietary || []).length || Array.isArray(p.allergens))) {
+      const ok = suitable(all, diet).filter((p) => p.available !== false);
+      if (!ok.length) return ctx.reply({ type: 'buttons', text: `I can't see anything marked ${diet.replace('-', ' ')} on our menu. ${ALLERGY_NOTE}`, buttons: [{ id: 'human', title: '🙋 Ask the team' }, { id: 'browse', title: '🛍️ Browse' }] });
+      ctx.conv.data.lastList = ok.slice(0, 10).map((p) => p.id);
+      return ctx.reply(productList(ctx, ok, `🥗 Marked ${diet.replace('-', ' ')} by us:\n_${ALLERGY_NOTE}_`));
+    }
+  }
+
+  // Gift vouchers and friend codes (src/rewards.js)
+  if (/^(gift ?(voucher|card)s?|buy a (gift )?(voucher|gift card)|vouchers?)$/.test(t) && voucherAmounts(ctx.S).length) {
+    const sym = ctx.S.business.currencySymbol || '£';
+    return ctx.reply({ type: 'buttons', text: `🎁 A gift voucher for ${ctx.S.business.name}. Pick an amount – you pay securely by card and get a code to forward.`, buttons: voucherAmounts(ctx.S).map((a) => ({ id: `gv:${a}`, title: `${sym}${a}` })) });
+  }
+  if (/^(refer|refer a friend|my (friend|referral) code|invite a friend)$/.test(t) && referralValue(ctx.S) && !isWebChat(ctx)) {
+    const sym = ctx.S.business.currencySymbol || '£';
+    const v = money(referralValue(ctx.S), sym);
+    const c = referralCode(ctx.tenant.id, ctx.conv.waId);
+    const number = String(ctx.S.business.whatsappNumber || '').replace(/\D/g, '');
+    const link = number ? `https://wa.me/${number}?text=${encodeURIComponent(`Hi! My friend's code is ${c}`)}` : '';
+    ctx.reply({ type: 'text', text: `🎁 Give ${v}, get ${v}! Your friends get ${v} off their first order with your code, and when they order you get ${v} off your next one.\n\nForward the message below 👇` });
+    return ctx.reply({ type: 'text', text: `I order from ${ctx.S.business.name} on WhatsApp – use my code *${c}* for ${v} off your first order 🙂${link ? `\n${link}` : ''}` });
+  }
 
   // The closer (src/closer.js): details typed in → a lead; "I want to go ahead" → the ways to go ahead; "I'll think
   // about it" → keep the door open. Fixed rules, before the AI, so a keen customer is never asked "what do you want?" again.

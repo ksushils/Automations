@@ -20,7 +20,7 @@ export const PROVIDERS = ['Wati', 'Interakt', 'AiSensy', 'Gallabox', 'Respond.io
 export const ukRates = () => getRates().GB || getRates().DEFAULT;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const brand = () => config.productName || 'WhatsApp Commerce';
+const brand = () => config.productName || 'Karat IT';
 const url = (p = '/') => `${config.publicUrl}${p}`;
 const clean = (v, n = 200) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, n);
 const isEmail = (s) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s);

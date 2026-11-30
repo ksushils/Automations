@@ -10,7 +10,7 @@ const L = () => ({
   number: env.LEGAL_COMPANY_NUMBER || '[company number]',
   address: env.LEGAL_ADDRESS || '[registered address]',
   email: env.LEGAL_CONTACT_EMAIL || '[contact email]',
-  product: env.PRODUCT_NAME || 'WhatsApp Commerce',
+  product: env.PRODUCT_NAME || 'Karat IT',
   url: config.publicUrl,
   draft: !env.LEGAL_COMPANY_NAME,
 });

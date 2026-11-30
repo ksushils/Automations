@@ -4,7 +4,7 @@ import { getTenant, listTenants } from '../tenants.js';
 import { getStore } from '../stores/index.js';
 import { findOrderByReceipt, getOrder, updateOrder, notifyStaff, STATUS_TEXT, paymentLabel } from '../bot/orders.js';
 import { money } from '../bot/cart.js';
-import { orderingState, checkoutQuestions, tipPercents } from '../bot/ordering.js';
+import { orderingState, checkoutQuestions, tipPercents, preorderActive } from '../bot/ordering.js';
 import { loyaltyCard } from '../loyalty.js';
 import { rateLimit } from './web.js';
 import { verifyStripeSignature } from '../payments/stripe.js';
@@ -80,7 +80,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
   }).join('');
   const chips = cats.length > 1 ? `<div class="chips"><a href="?" class="${!category ? 'on' : ''}">All</a>${cats.map((c) => `<a href="?category=${encodeURIComponent(c.id)}" class="${category === c.id ? 'on' : ''}">${esc(c.title)}</a>`).join('')}</div>` : '';
   const O = S.ordering || {};
-  const cfg = { tenant: tenant.id, sym, fulfilment: O.fulfilment || ['delivery'], payments: (O.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || O.paymentLinkUrl), slots: !!O.slots?.enabled, promos: (O.promoCodes || []).length > 0, pickupAddress: O.pickupAddress || '' };
+  const cfg = { tenant: tenant.id, sym, fulfilment: O.fulfilment || ['delivery'], payments: (O.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || O.paymentLinkUrl), slots: !!O.slots?.enabled || !!preorderActive(O, { timeZone: S.business.timezone }), promos: (O.promoCodes || []).length > 0 || !!S.vouchers?.enabled || !!S.referral?.enabled || !!S.loyalty?.enabled, pickupAddress: O.pickupAddress || '' };
   const open = orderingState(S);
   const notice = open.message ? `<div class="card" role="status">${open.ok ? '⏱️' : '⏸️'} ${esc(open.message)}</div>` : '';
   const cartUi = mode !== 'cart' ? '' : `
@@ -275,6 +275,7 @@ export function publicRouter() {
     const session = ev.data?.object || {};
     if (session.payment_status && session.payment_status !== 'paid') return;
     if (await bookingDepositPaid(t, session).catch((e) => { console.warn('[booking deposit]', e.message); return true; })) return;
+    if (session.metadata?.voucher_id) { const { voucherPaid } = await import('../rewards.js'); await voucherPaid(t, session).catch((e) => console.warn('[voucher]', e.message)); return; }
     const orderId = Number(session.metadata?.order_id);
     const row = getDb().prepare('SELECT id FROM orders WHERE tenant_id = ? AND (id = ? OR stripe_session_id = ?)').get(t.id, orderId || -1, session.id || '');
     const o = row && getOrder(t.id, row.id);
