@@ -12,7 +12,7 @@ import { retrieve } from './rag.js';
 import { TOOL_DEFS, runTool } from './storeTools.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
-import { orderingState } from '../bot/ordering.js';
+import { orderingState, upcomingClosures } from '../bot/ordering.js';
 
 /*
  * Direct AI mode: talks to any OpenAI-compatible chat API (OpenRouter by default) – no Dify needed.
@@ -166,6 +166,8 @@ export function liveOrderingNote(S, { now = new Date() } = {}) {
   else if (st.mode === 'closed') line = st.ok ? `The shop is closed right now but takes pre-orders for later times. ${st.message}` : `The shop is closed for orders right now. ${st.message}`;
   else if (st.mode === 'busy') line = `The shop is very busy: orders are taking ${st.waitMinutes ? `about ${st.waitMinutes} minutes` : 'longer than usual'}. Mention it if they ask about ordering or waiting times.`;
   else if (st.waitMinutes) line = `Orders are usually ready in about ${st.waitMinutes} minutes.`;
+  const off = upcomingClosures(O, { now, timeZone: S.business?.timezone || 'Europe/London' }).filter((c) => c.label !== 'today' || st.mode !== 'closed');
+  if (off.length) line = `${line ? line + ' ' : ''}Days the shop is closed soon: ${off.map((c) => `${c.label}${c.note && c.note !== 'closed' ? ` (${c.note})` : ''}`).join(', ')}.`;
   return line || hours ? `Ordering right now (live – this overrides anything older):\n${line}${hours}`.trim() : '';
 }
 

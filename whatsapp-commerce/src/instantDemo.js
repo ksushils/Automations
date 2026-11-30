@@ -319,6 +319,19 @@ function demoPage(token, s, layout) {
 export function instantDemoRouter(layout) {
   const r = express.Router();
   const limiter = rateLimit({ windowMs: 3600000, max: 4 });
+  // "Try it on your website" links from every page land here (it used to be a 404: the form was only on the home page)
+  r.get('/try', (req, res) => {
+    res.send(layout('/try', `
+<section class="hero"><div class="wrap">
+<h1>See your own assistant in 60 seconds</h1>
+<p class="lead">Type your website. We read a few of its public pages and you chat with an assistant that knows your products, prices and opening hours – the one your customers would talk to.</p>
+<form class="tryform" method="post" action="/try">
+<label for="tryurl2" class="tlabel">Your website:</label>
+<div class="trow"><input id="tryurl2" name="website" required placeholder="yourshop.co.uk" autocomplete="url" inputmode="url" value="${esc(String(req.query.website || '').slice(0, 200))}"><input type="text" name="company_website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><button class="btn" type="submit">Build my assistant</button></div>
+<p class="mute" style="font-size:13px;margin:6px 0 0">Free, no sign-up, no card. No website, or one we can't read? You can paste a few lines about your business instead.</p>
+</form>
+</div></section>`, { title: 'Try your own assistant', description: 'Type your website and chat with your own AI assistant in about a minute. Free, no sign-up.' }));
+  });
   r.post('/try', limiter, express.urlencoded({ extended: false, limit: '4kb' }), express.json({ limit: '4kb' }), async (req, res) => {
     const wantsJson = req.is('application/json');
     if (req.body?.company_website) return res.status(400).end(); // bot trap

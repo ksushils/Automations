@@ -1,6 +1,6 @@
 import { getDb } from '../db.js';
 import { subtotal } from './cart.js';
-import { serviceCharge, serviceLabel, tipAmount } from './ordering.js';
+import { serviceCharge, serviceLabel, tipAmount, closedOn } from './ordering.js';
 import { findReward } from '../loyalty.js';
 
 const round = (n) => Math.round(n * 100) / 100;
@@ -117,7 +117,7 @@ function zonedParts(date, timeZone) {
  * slots config: { enabled, days: 3, times: ["10:00-12:00", "14:00-16:00"], leadHours: 2, closedDays: [0] (0 = Sunday) }
  * Returns up to `max` upcoming slots: [{ id: "2026-11-05|14:00-16:00", label: "Thu 5 Nov · 14:00–16:00" }]
  */
-export function upcomingSlots(slotsCfg, { now = new Date(), timeZone = 'Europe/London', max = 10 } = {}) {
+export function upcomingSlots(slotsCfg, { now = new Date(), timeZone = 'Europe/London', max = 10, ordering = null } = {}) {
   const cfg = slotsCfg || {};
   if (!cfg.enabled || !cfg.times?.length) return [];
   const days = Math.min(Number(cfg.days) || 3, 14);
@@ -131,6 +131,7 @@ export function upcomingSlots(slotsCfg, { now = new Date(), timeZone = 'Europe/L
     const dow = day.getUTCDay();
     if (closed.has(dow)) continue;
     const ymd = day.toISOString().slice(0, 10);
+    if (ordering && closedOn(ordering, ymd)) continue; // holidays and days off
     const label = day.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
     for (const t of cfg.times) {
       const [start] = String(t).split('-');
