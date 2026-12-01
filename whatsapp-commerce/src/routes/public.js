@@ -108,7 +108,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
   (function(){
     var C=${JSON.stringify(cfg).replace(/</g, '\\u003c')}, K='wa-cart-'+C.tenant, cart=[];
     try{cart=JSON.parse(localStorage.getItem(K)||'[]')}catch(e){}
-    try{var hc=new URLSearchParams(location.search).get('cart');if(hc){var items=JSON.parse(atob(hc.replace(/-/g,'+').replace(/_/g,'/')));if(Array.isArray(items)&&items.length){cart=items.slice(0,50).map(function(i){return{productId:String(i.productId),variantId:String(i.variantId),title:String(i.title||''),price:Number(i.price)||0,quantity:Math.max(1,Math.min(99,Number(i.quantity)||1)),extras:Array.isArray(i.extras)?i.extras.slice(0,20):undefined}});try{localStorage.setItem(K,JSON.stringify(cart))}catch(e){}history.replaceState(null,'',location.pathname);setTimeout(function(){document.getElementById('cartbar').click()},300)}}}catch(e){}
+    try{var fr=new URLSearchParams(location.search).get('from');if(fr&&/^[A-Za-z0-9_-]{16}$/.test(fr))try{sessionStorage.setItem(K+'-from',fr)}catch(e){}var hc=new URLSearchParams(location.search).get('cart');if(hc){var items=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(hc.replace(/-/g,'+').replace(/_/g,'/')),function(c){return c.charCodeAt(0)})));if(Array.isArray(items)&&items.length){cart=items.slice(0,50).map(function(i){return{productId:String(i.productId),variantId:String(i.variantId),title:String(i.title||''),price:Number(i.price)||0,quantity:Math.max(1,Math.min(99,Number(i.quantity)||1)),extras:Array.isArray(i.extras)?i.extras.slice(0,20):undefined}});try{localStorage.setItem(K,JSON.stringify(cart))}catch(e){}history.replaceState(null,'',location.pathname);setTimeout(function(){document.getElementById('cartbar').click()},300)}}}catch(e){}
     var $=function(s){return document.querySelector(s)}, m=function(n){return C.sym+Number(n).toFixed(2)};
     function save(){try{localStorage.setItem(K,JSON.stringify(cart))}catch(e){} draw()}
     function draw(){
@@ -127,11 +127,11 @@ export async function renderStorefront(tenant, { category, q } = {}) {
     $('#lines').onclick=function(e){var k=e.target.dataset.k;if(k===undefined)return;cart[k].quantity+=Number(e.target.dataset.d);if(cart[k].quantity<1)cart.splice(k,1);save();requote()};
     $('#cartbar').onclick=function(){$('#co').hidden=false;$('#co').scrollIntoView({behavior:'smooth'});requote()};
     var f=$('#cof'), qt;
-    function body(){var d=Object.fromEntries(new FormData(f));d.optIn=!!f.optIn&&f.optIn.checked;d.items=cart.map(function(i){return{productId:i.productId,variantId:i.variantId,quantity:i.quantity,extras:i.extras}});return d}
+    function body(){var d=Object.fromEntries(new FormData(f));d.optIn=!!f.optIn&&f.optIn.checked;try{d.from=sessionStorage.getItem(K+'-from')||undefined}catch(x){}d.items=cart.map(function(i){return{productId:i.productId,variantId:i.variantId,quantity:i.quantity,extras:i.extras}});return d}
     function fx(){var fl=(f.querySelector('[name=fulfilment]:checked')||f.fulfilment).value;$('#addrw').hidden=fl!=='delivery'}
     function requote(){clearTimeout(qt);qt=setTimeout(function(){fx();if(!cart.length)return;
       fetch('/s/'+C.tenant+'/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())}).then(function(r){return r.json()}).then(function(q){
-        if(q.error){$('#tot').textContent=q.error;return}
+        if(q.error&&q.error!=='no_zone'){$('#tot').textContent=q.error;return}
         $('#tot').innerHTML='Subtotal '+m(q.subtotal)+(q.discount?'<br>Discount −'+m(q.discount):'')+(q.deliveryFee||q.zone?'<br>Delivery '+(q.deliveryFee?m(q.deliveryFee):'FREE'):'')+(q.serviceFee?'<br>'+esc(q.serviceLabel)+' '+m(q.serviceFee):'')+(q.tip?'<br>Tip '+m(q.tip):'')+'<br><b>Total '+m(q.total)+'</b>'+(q.error==='no_zone'?'<br>⚠️ We don\\'t deliver to that postcode yet':'')+(q.promoError?'<br>⚠️ '+esc(q.promoError):'');
         var s=$('#slot');if(s&&!s.options.length)s.innerHTML=(q.slots||[]).map(function(x){return '<option value="'+x.id+'">'+x.label+'</option>'}).join('');
       })},300)}

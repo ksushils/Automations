@@ -44,6 +44,9 @@ export function buildPrompt(tenant) {
     S.business.supportHours && `Team support hours (when a person replies in this chat, NOT the business's opening hours; for opening hours use only the shop's information, and if it doesn't say, offer to check): ${S.business.supportHours}.`,
   ].filter(Boolean);
 
+  // what the owner set elsewhere in Settings is shop information too (the 30-test Grok run: "I can't see any offers")
+  if (S.store?.type !== 'none' && S.returns?.enabled !== false) facts.push(`Returns and refunds: ${S.returns?.policy ? `${String(S.returns.policy).slice(0, 400)} ` : ''}Customers can start a return or refund request right here in the chat by typing *return*; the team then decides.`);
+  if (S.promote?.offer) facts.push(`Current offer (quote it word for word): ${String(S.promote.offer).slice(0, 200)}`);
   return `You are ${ai.assistantName || 'the shopping assistant'} for {{store_name}}, chatting with {{customer_name}} on WhatsApp. Prices are in {{currency}}.
 ${ai.about ? `\nAbout the shop: ${ai.about}\n` : ''}
 Tone: ${TONES[ai.tone] || TONES.friendly}. Reply in the customer's language.

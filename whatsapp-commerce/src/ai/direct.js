@@ -13,6 +13,30 @@ import { TOOL_DEFS, runTool } from './storeTools.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
 import { orderingState, upcomingClosures, preorderActive } from '../bot/ordering.js';
+import { groupsFor } from '../bot/addons.js';
+
+/**
+ * The whole built-in catalogue for the AI (small shops: up to 60 products), so "what do you recommend?", "a present
+ * for my mum" and "anything vegetarian?" get real items with prices – a keyword search finds nothing for those.
+ * Allergens and dietary tags only as the owner marked them.
+ */
+export function catalogueText(S, sym = '£', { max = 60 } = {}) {
+  if (S.store?.type !== 'manual') return '';
+  const m = (n) => `${sym}${Number(n || 0).toFixed(2)}`;
+  const cats = new Map((S.store.manual?.categories || []).map((c) => [String(c.id), c.title]));
+  const list = (S.store.manual?.products || []).filter((p) => p && p.available !== false).slice(0, max);
+  if (!list.length) return '';
+  const line = (p) => {
+    const prices = [p.price, ...(p.variants || []).map((v) => v.price ?? p.price)].map(Number).filter((n) => Number.isFinite(n));
+    const vs = (p.variants || []).length > 1 ? ` (${p.variants.map((v) => `${v.title} ${m(v.price ?? p.price)}`).join(', ')})` : '';
+    const out = p.stock !== undefined && p.stock !== null && p.stock !== '' && Number(p.stock) <= 0 ? ' | out of stock' : '';
+    const diet = (p.dietary || []).length ? ` | ${p.dietary.join(', ')}` : '';
+    const allergens = Array.isArray(p.allergens) ? ` | allergens (as the shop lists them): ${p.allergens.length ? p.allergens.join(', ') : 'none listed'}` : '';
+    const ex = groupsFor(S, { id: String(p.id) }).map((g) => `${g.name}${g.min ? ' (must choose)' : ''}: ${g.options.map((o) => `${o.name}${o.price ? ` +${m(o.price)}` : ''}`).join(', ')}`).join('; ');
+    return `- ${p.title}${cats.get(String(p.category)) ? ` | ${cats.get(String(p.category))}` : ''} | ${(p.variants || []).length > 1 ? 'from ' : ''}${m(Math.min(...prices))}${vs}${out}${diet}${allergens}${p.description ? ` | ${String(p.description).slice(0, 120)}` : ''}${ex ? ` | extras: ${ex}` : ''}`;
+  };
+  return `Full menu / catalogue (every item this shop sells in this chat):\n${list.map(line).join('\n')}`;
+}
 
 /*
  * Direct AI mode: talks to any OpenAI-compatible chat API (OpenRouter by default) – no Dify needed.
@@ -198,7 +222,9 @@ export async function directTurn(ctx, text) {
     agent || S.store?.type === 'none' ? Promise.resolve([]) : ctx.store.searchProducts(text, { limit: 5 }).catch(() => []),
   ]);
   const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
+  const menuText = agent ? '' : catalogueText(S, sym);
   const data = [
+    menuText,
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
     `Customer cart: ${ctx.conv.cart.length ? ctx.conv.cart.map((i) => `${i.title} x${i.quantity}`).join(', ') : 'empty'}`,
@@ -254,7 +280,7 @@ export async function directTurn(ctx, text) {
       // amounts the assistant already gave earlier in this chat were checked against the shop's information then
       const earlier = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join(' ');
       // what the owner wrote in Settings (about / FAQ) is the shop's own information, like its pages
-      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}`;
+      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}`;
       const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, extra, customerText: text });
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –

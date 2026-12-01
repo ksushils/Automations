@@ -3,7 +3,7 @@ import { getTenant, listTenants } from './tenants.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
 import { sendEmail, emailShop } from './email.js';
 import { getStore } from './stores/index.js';
-import { getOrder, updateOrder } from './bot/orders.js';
+import { getOrder, updateOrder, ownsOrder } from './bot/orders.js';
 
 /*
  * Smaller "smart assistant" features from the research:
@@ -97,7 +97,7 @@ export function orderChangeButtons(o) {
 
 function ownOrder(ctx, id) {
   const o = getOrder(ctx.tenant.id, Number(id));
-  return o && o.wa_id === ctx.conv.waId ? o : null;
+  return ownsOrder(ctx.conv, o) ? o : null;
 }
 export function tellTeam(t, subject, text, rawSend) {
   emailShop(t, subject, text, { button: 'Open Orders' }).catch(() => {});

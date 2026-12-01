@@ -1096,10 +1096,10 @@ async function bookings() {
 }
 
 async function orders() {
-  const { orders } = await api(T('/orders?limit=100'));
+  const { orders: list } = await api(T('/orders?limit=100'));
   const sym = S.tenant.settings.business.currencySymbol || '£';
   $('#app').innerHTML = `<div class="card"><h2>Orders <button class="btn ghost" data-csv="orders">⬇ Export CSV</button> <button class="btn ghost" data-csv="customers">⬇ Customers CSV</button></h2><div class="tablewrap"><table><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th><th>Payment</th><th></th></tr>
-    ${orders.map((o) => `<tr><td><b>${esc(o.store_order_name)}</b><div class="mute">${esc(o.created_at)}</div></td><td>${esc(o.customer_name || '')}<div class="mute">+${esc(o.wa_id)}</div><div class="mute">${esc(o.fulfilment)}${o.address ? ': ' + esc(o.address) : ''}</div>${o.slot ? `<div class="mute">🕒 ${esc(o.slot)}</div>` : ''}${o.notes ? `<div class="mute">📝 ${esc(o.notes)}</div>` : ''}</td>
+    ${list.map((o) => `<tr><td><b>${esc(o.store_order_name)}</b><div class="mute">${esc(o.created_at)}</div></td><td>${esc(o.customer_name || '')}<div class="mute">+${esc(o.wa_id)}</div><div class="mute">${esc(o.fulfilment)}${o.address ? ': ' + esc(o.address) : ''}</div>${o.slot ? `<div class="mute">🕒 ${esc(o.slot)}</div>` : ''}${o.notes ? `<div class="mute">📝 ${esc(o.notes)}</div>` : ''}</td>
       <td>${o.items.map((i) => `${esc(i.title)} ×${i.quantity}`).join('<br>')}</td><td>${sym}${Number(o.subtotal).toFixed(2)}${o.promo_code ? `<div class="mute">🏷️ ${esc(o.promo_code)} -${sym}${Number(o.discount).toFixed(2)}</div>` : ''}${o.receipt_token ? `<div><a href="/r/${esc(o.receipt_token)}" target="_blank" rel="noopener">receipt</a></div>` : ''}</td>
       <td><select data-s="${o.id}">${STATUSES.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td>
       <td><select data-p="${o.id}">${['unpaid', 'paid', 'refunded'].map((s) => `<option ${s === o.payment_status ? 'selected' : ''}>${s}</option>`).join('')}</select><div class="mute">${esc(o.payment_method)}</div></td>
