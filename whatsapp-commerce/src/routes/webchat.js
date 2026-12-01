@@ -33,6 +33,26 @@ function cors(req, res, next) {
 
 const visitorId = (sessionId) => `web:${sessionId}`;
 
+/** The last 24 hours of one website chat, ready for the widget: { messages: [{ from: 'u'|'a', text, link? }], lastId }. */
+export function chatHistory(tenantId, waId, { hours = 24, max = 40 } = {}) {
+  const rows = getDb().prepare(`SELECT id, direction, body FROM messages WHERE tenant_id = ? AND wa_id = ? AND created_at >= datetime('now', ?) ORDER BY id DESC LIMIT ?`)
+    .all(tenantId, waId, `-${hours} hours`, max * 2).reverse();
+  const out = [];
+  for (const r of rows) {
+    const m = json(r.body, {});
+    if (r.direction === 'in') {
+      const text = m.type === 'text' ? m.text : m.label; // a tapped button shows its label; hidden actions ("open") show nothing
+      if (text && m.type !== 'event') out.push({ from: 'u', text: String(text) });
+      continue;
+    }
+    if (['site_cart', 'fill_form', 'reaction'].includes(m.type)) continue;
+    const text = String(m.text || m.caption || m.body || '').trim();
+    const link = m.type === 'cta' && /^https:\/\//.test(m.url || '') ? { url: m.url, title: m.buttonText || 'Open' } : undefined;
+    if (text || link) out.push({ from: 'a', text, link });
+  }
+  return { messages: out.slice(-max), lastId: rows.at(-1)?.id || 0 };
+}
+
 // Files visitors send in the website chat (photos and PDFs): kept beside the database, unguessable names, 90 days.
 export const FILE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf' };
 const MIME = Object.fromEntries(Object.entries(FILE_TYPES).map(([m, e]) => [e, m]));
@@ -166,7 +186,8 @@ export function webchatRouter() {
     const ev = actionId
       ? { waId, kind: 'action', id: String(actionId).slice(0, 200), text: '', page, utm, ab, who }
       : { waId, kind: 'text', text: String(text).slice(0, 2000), profileName: null, page, utm, ab, who };
-    logMessage(t.id, waId, 'in', { type: ev.kind, text: ev.kind === 'text' ? ev.text : `[${ev.id}]`, channel: 'web' });
+    const label = actionId && typeof req.body?.label === 'string' ? req.body.label.slice(0, 100) : undefined; // the button text the visitor tapped
+    logMessage(t.id, waId, 'in', { type: ev.kind, text: ev.kind === 'text' ? ev.text : `[${ev.id}]`, label, channel: 'web' });
     bumpUsage(t.id, 'inbound');
     const sink = [];
     const toVisitor = createSender(t, { sink });
@@ -372,6 +393,17 @@ export function webchatRouter() {
     res.json({ messages: rows.map((m) => json(m.body, {})), lastId: rows.at(-1)?.id || after });
   });
 
+  // The chat so far, so a page refresh or the next page on the site carries on where the visitor left off.
+  // Only this browser's random chat ID can read it, and only the last 24 hours. Old buttons come back as plain
+  // text (the choices they offered may no longer apply), and nothing that acts on the page is replayed.
+  r.get('/chat/:tenantId/history', limiter, (req, res) => {
+    const t = getTenant(req.params.tenantId);
+    if (!t?.active) return res.sendStatus(404);
+    const sessionId = String(req.query.sessionId || '');
+    if (!SESSION.test(sessionId)) return res.status(400).json({ error: 'invalid session' });
+    res.json(chatHistory(t.id, visitorId(sessionId)));
+  });
+
   // The embeddable widget: <script src="https://YOUR_SERVER/chat-widget/<tenantId>.js" async></script>
   r.get('/chat-widget/:tenantId.js', (req, res) => {
     const t = getTenant(req.params.tenantId);
@@ -541,11 +573,12 @@ function send(body,label){
   if(body.text){sentN++;clearTimeout(rateT)}if(body.actionId&&/^rate:/.test(body.actionId))mark(K+'-rated','1',1);
   var typing=add('…','a wc-t');busy++;
   if(body.text||(body.actionId&&body.actionId!=='open'))mark(K+'-chatted','1',1);
-  fetch(C.api+'/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({sessionId:sid,page:pg(),utm:UTM||undefined,ab:AB||undefined,who:WHO||undefined},body))})
+  fetch(C.api+'/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({sessionId:sid,page:pg(),utm:UTM||undefined,ab:AB||undefined,who:WHO||undefined,label:body.actionId&&label?String(label).slice(0,100):undefined},body))})
   .then(function(r){return r.json()}).then(function(r){busy--;typing.remove();(r.replies||[]).forEach(render);if((r.replies||[]).length)ping();if(r.lastId)last=Math.max(last,r.lastId);rateLater()})
   .catch(function(){busy--;typing.remove();add('Sorry – connection problem, please try again.','a')});
 }
-function poll(){if(busy)return;fetch(C.api+'/poll?sessionId='+sid+'&after='+last).then(function(r){return r.json()}).then(function(r){if(last&&r.messages&&r.messages.length){r.messages.forEach(render);ping()}last=Math.max(last,r.lastId||0)}).catch(function(){})}
+// a = where this request started: if the chat moved on meanwhile (a reply, the history loading) the answer is stale – the next poll asks again
+function poll(){if(busy)return;var a=last;fetch(C.api+'/poll?sessionId='+sid+'&after='+a).then(function(r){return r.json()}).then(function(r){if(a!==last)return;if(a&&r.messages&&r.messages.length){r.messages.forEach(render);ping()}last=Math.max(last,r.lastId||0)}).catch(function(){})}
 var PB=w.querySelector('.wc-pb');if(PB){PB.textContent=C.badge.text;PB.href=C.badge.url}
 var WA=w.querySelector('.wc-wa');if(WA)WA.onclick=function(e){e.preventDefault();var win=window.open('','_blank');fetch(C.api+'/handoff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid})}).then(function(r){return r.json()}).then(function(r){var u=r.url||WA.href;if(win)win.location=u;else location.href=u}).catch(function(){if(win)win.location=WA.href})};
 M.addEventListener('click',function(e){var hl=e.target.closest('button[data-hl]');if(hl){showSection(hl.dataset.hl);return}var b=e.target.closest('button[data-a]');if(b)send({actionId:b.dataset.a},b.dataset.l)});
@@ -581,7 +614,11 @@ function preChat(go){var Q=C.preChat,b=d.createElement('div');b.className='wc-pc
   b.querySelector('.go').onclick=function(){fetch(C.api+'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid,name:v('.n'),email:v('.e'),phone:v('.p')})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Please check your details');b.remove();mark(K+'-pc','1');go()})}).catch(function(e){b.querySelector('.er').textContent=e.message})};
   var sk=b.querySelector('.sk');if(sk)sk.onclick=function(){b.remove();mark(K+'-pc','1');go()}}
 var SKIPGREET=0;
-function toggle(first,label){if(EMB&&open)return;open=!open;P.classList.toggle('on',open);w.classList.toggle('open',open);if(open){I.focus();if(L)L.style.display='none';if(!M.children.length&&!SKIPGREET){var go=function(){send(first||(O?{actionId:'open'}:{text:C.greeting}),label)};if(C.preChat&&!got(K+'-pc'))preChat(go);else go()}clearInterval(polling);polling=setInterval(poll,8000);poll()}else clearInterval(polling)}
+// carry on the chat from earlier pages or a refresh (the last 24 hours of this browser's chat)
+function loadHist(cb){var t=setTimeout(function(){t=0;cb(false)},4000);fetch(C.api+'/history?sessionId='+sid).then(function(r){return r.json()}).then(function(r){if(!t)return;clearTimeout(t);var ms=(r&&r.messages)||[];if(M.children.length)ms=[];
+  ms.forEach(function(m){if(m.from==='u')add(esc(m.text),'u');else add(fmt(m.text||'')+(m.link?'<div class="wc-c"><a href="'+esc(m.link.url)+'" target="_blank" rel="noopener">'+esc(m.link.title)+' ↗</a></div>':''),'a')});
+  if(r&&r.lastId)last=Math.max(last,r.lastId);cb(ms.length>0)}).catch(function(){if(t){clearTimeout(t);cb(false)}})}
+function toggle(first,label){if(EMB&&open)return;open=!open;P.classList.toggle('on',open);w.classList.toggle('open',open);if(open){I.focus();if(L)L.style.display='none';if(!M.children.length&&!SKIPGREET){var go=function(){send(first||(O?{actionId:'open'}:{text:C.greeting}),label)};SKIPGREET=1;loadHist(function(had){if(had&&!first)return;if(!had&&C.preChat&&!got(K+'-pc'))preChat(go);else go()})}clearInterval(polling);polling=setInterval(poll,8000);poll()}else clearInterval(polling)}
 w.querySelector('.wc-b').onclick=function(){toggle()};w.querySelector('.wc-x').onclick=function(){toggle()};
 var L=w.querySelector('.wc-l');
 function snoozed(){return got(K+'-hint')==='1'}
