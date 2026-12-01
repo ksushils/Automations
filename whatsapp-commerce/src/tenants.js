@@ -18,7 +18,7 @@ export function defaultSettings(name) {
       currency: 'GBP',
       currencySymbol: '£',
       welcomeMessage: `Hi{{name}}! 👋 Welcome to ${name}. Browse our products, ask me anything, or type *menu* at any time.`,
-      supportHours: 'Mon–Fri 9am–5pm',
+      supportHours: '', // when a person replies in the chat (e.g. Mon–Fri 9am–5pm) – empty = never stated (not every shop keeps office hours)
       timezone: 'Europe/London',
       whatsappNumber: '', // public number customers message, e.g. 447700900123 (used by the storefront page)
       customDomain: '', // e.g. order.myshop.co.uk → CNAME to this server to serve the storefront

@@ -184,7 +184,27 @@ export function getOrder(tenantId, id) {
   return mapOrder(getDb().prepare('SELECT * FROM orders WHERE tenant_id = ? AND id = ?').get(tenantId, id));
 }
 
-export function listOrders(tenantId, { waId, limit = 50, offset = 0, status } = {}) {
+/**
+ * This chat's orders: the ones placed in it, plus orders placed on the order page it handed over to
+ * (website chat → "Checkout ↗" → order saved under the phone number typed there; linked back in conv.data.webOrders).
+ */
+export function ordersFor(tenantId, conv, { limit = 5 } = {}) {
+  const own = listOrders(tenantId, { waId: conv.waId, limit });
+  const linked = (conv.data?.webOrders || []).map((id) => getOrder(tenantId, Number(id))).filter((o) => o && !own.some((x) => x.id === o.id));
+  return [...own, ...linked].sort((a, b) => b.id - a.id).slice(0, limit);
+}
+export const ownsOrder = (conv, o) => !!o && (o.wa_id === conv.waId || (conv.data?.webOrders || []).map(Number).includes(Number(o.id)));
+
+/** "WA-8", "wa8", "#8", "8", "order 008" all name order WA-8 (letters must match when given). */
+export function sameOrderRef(name, ref) {
+  const n = String(name || '').toLowerCase(), r = String(ref || '').toLowerCase().replace(/^order\s*/, '');
+  const digits = (s) => s.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  if (!digits(r) || digits(n) !== digits(r)) return false;
+  const letters = (s) => s.replace(/[^a-z]/g, '');
+  return !letters(r) || letters(r) === letters(n);
+}
+
+export function listOrders(tenantId,{ waId, limit = 50, offset = 0, status } = {}) {
   const where = ['tenant_id = ?'];
   const args = [tenantId];
   if (waId) { where.push('wa_id = ?'); args.push(waId); }

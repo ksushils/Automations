@@ -6,7 +6,7 @@
  * settings.returns = { enabled (default on when the shop sells in the chat), days: 30 (0 = no window), policy: "…" }
  */
 import { getDb } from './db.js';
-import { listOrders, getOrder } from './bot/orders.js';
+import { getOrder, ordersFor, ownsOrder, sameOrderRef } from './bot/orders.js';
 import { tellTeam } from './extras.js';
 import { notify } from './whatsapp/cloudApi.js';
 
@@ -93,12 +93,12 @@ const sym = (ctx) => ctx.S.business.currencySymbol || '£';
 
 export function startReturn(ctx) {
   if (!returnsOn(ctx.S)) return false;
-  const orders = listOrders(ctx.tenant.id, { waId: ctx.conv.waId, limit: 8 }).filter((o) => o.status !== 'cancelled').slice(0, 5);
+  const orders = ordersFor(ctx.tenant.id, ctx.conv, { limit: 8 }).filter((o) => o.status !== 'cancelled').slice(0, 5);
   ctx.conv.data.ret = {};
   const policy = ctx.S.returns?.policy ? `${String(ctx.S.returns.policy).slice(0, 300)}\n\n` : '';
   if (!orders.length) {
     ctx.conv.state = 'return_ref';
-    ctx.reply({ type: 'buttons', text: `${policy}↩️ Happy to help with a return. What's your order number? It's on your order confirmation email.`, buttons: [{ id: 'menu', title: 'Cancel' }] });
+    ctx.reply({ type: 'buttons', text: `${policy}↩️ Happy to help with a return. What's your order number? It's on your receipt (for example *WA-12*).`, buttons: [{ id: 'menu', title: 'Cancel' }] });
     return true;
   }
   ctx.conv.state = 'idle';
@@ -118,9 +118,9 @@ export function returnAction(ctx, cmd, arg) {
   const R = (ctx.conv.data.ret ||= {});
   if (cmd === 'ret') return startReturn(ctx) || ctx.reply({ type: 'buttons', text: 'For a return, our team will help you.', buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
   if (cmd === 'rto') {
-    if (arg === 'other') { ctx.conv.state = 'return_ref'; return ctx.reply({ type: 'buttons', text: 'What\'s the order number? It\'s on your order confirmation email.', buttons: [{ id: 'menu', title: 'Cancel' }] }); }
+    if (arg === 'other') { ctx.conv.state = 'return_ref'; return ctx.reply({ type: 'buttons', text: "What's the order number? It's on your receipt (for example *WA-12*).", buttons: [{ id: 'menu', title: 'Cancel' }] }); }
     const o = getOrder(ctx.tenant.id, Number(arg));
-    if (!o || o.wa_id !== ctx.conv.waId) return ctx.reply({ type: 'text', text: "I couldn't find that order. Type *human* and our team will help." });
+    if (!ownsOrder(ctx.conv, o)) return ctx.reply({ type: 'text', text: "I couldn't find that order. Type *human* and our team will help." });
     R.orderId = o.id; R.items = [];
     if (o.items.length > 1) {
       return ctx.reply({ type: 'list', text: `Which item from *${o.store_order_name || '#' + o.id}*?`, button: 'Choose item', sections: [{ title: 'Items', rows: [
@@ -152,8 +152,11 @@ export function returnAction(ctx, cmd, arg) {
 export function returnText(ctx, text) {
   const R = (ctx.conv.data.ret ||= {});
   if (ctx.conv.state === 'return_ref') {
-    const ref = String(text).replace(/[^\w#-]/g, '').slice(0, 30);
-    if (ref.replace(/\D/g, '').length < 2) return ctx.reply({ type: 'buttons', text: 'Please type the order number (for example *#1042*).', buttons: [{ id: 'menu', title: 'Cancel' }] });
+    const ref = String(text).replace(/^\s*order\s*/i, '').replace(/[^\w#-]/g, '').slice(0, 30);
+    // one of this chat's own orders after all ("WA-8"): go on to the item step
+    const mine = ordersFor(ctx.tenant.id, ctx.conv, { limit: 20 }).find((o) => sameOrderRef(o.store_order_name, ref));
+    if (mine) return returnAction(ctx, 'rto', String(mine.id));
+    if (!/\d/.test(ref)) return ctx.reply({ type: 'buttons', text: "Please type the order number – it's on your receipt (for example *WA-12*).", buttons: [{ id: 'menu', title: 'Cancel' }] });
     R.orderRef = ref; R.items = [];
     return askReason(ctx);
   }

@@ -10,13 +10,13 @@ import { createSessionToken } from '../session.js';
 import { withinLimit, bumpUsage, aiBudgetUsed } from '../tenants.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from './state.js';
 import { addToCart, removeFromCart, subtotal, money, formatCart } from './cart.js';
-import { placeOrder, listOrders, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
+import { placeOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
-import { applyWho, loginHello, orderProof, tameName } from '../identity.js';
+import { applyWho, loginHello, orderProof, tameName, chatLinkToken } from '../identity.js';
 import { RETURN_INTENT, returnsOn, returnAction, returnText } from '../returns.js';
 import { groupsFor, groupMessage, pickExtra, typedExtras, extrasTotal, extrasLabel } from './addons.js';
 import { promoteAfterAnswer } from '../promote.js';
@@ -308,11 +308,19 @@ function extrasStep(ctx, arg, typed) {
   return askQty(ctx);
 }
 
-function askQty(ctx) {
+async function askQty(ctx) {
   const p = { id: ctx.conv.data.pending.productId };
   // from a one-message order: the quantity was already said
   const qq = ctx.conv.data.quickQty;
-  if (qq && String(qq.productId) === String(p.id)) { delete ctx.conv.data.quickQty; return addPending(ctx, qq.quantity); }
+  if (qq && String(qq.productId) === String(p.id)) {
+    delete ctx.conv.data.quickQty;
+    await addPending(ctx, qq.quantity);
+    // more items from that message still need their extras chosen ("2 pepperoni and a margherita")
+    const next = (ctx.conv.data.extrasQueue || []).shift();
+    if (!ctx.conv.data.extrasQueue?.length) delete ctx.conv.data.extrasQueue;
+    if (next) { ctx.conv.data.quickQty = { productId: next.productId, quantity: next.quantity }; return chooseVariant(ctx, next.productId, next.variantId); }
+    return;
+  }
   ctx.reply({
     type: 'list',
     text: `How many *${ctx.conv.data.pending.title}* would you like? (or type a number)`,
@@ -368,7 +376,7 @@ function startCheckout(ctx) {
   // (Shopify URL-only shops go straight to Shopify's checkout through the normal flow).
   if (String(ctx.conv.waId).startsWith('web:') && ctx.store.type !== 'shopify_public') {
     const cart = Buffer.from(JSON.stringify(ctx.conv.cart.map(({ productId, variantId, quantity, title, price, extras }) => ({ productId, variantId, quantity, title, price, ...(extras?.length ? { extras } : {}) })))).toString('base64url');
-    return ctx.reply({ type: 'cta', text: `🛒 ${formatCart(ctx.conv.cart, sym)}\n\nTap below to choose delivery or collection and pay securely.`, buttonText: 'Checkout', url: `${appConfig.publicUrl}/s/${ctx.tenant.id}?cart=${cart}#checkout` });
+    return ctx.reply({ type: 'cta', text: `🛒 ${formatCart(ctx.conv.cart, sym)}\n\nTap below to choose delivery or collection and pay securely.`, buttonText: 'Checkout', url: `${appConfig.publicUrl}/s/${ctx.tenant.id}?cart=${cart}&from=${chatLinkToken(ctx.tenant.id, ctx.conv.waId)}#checkout` });
   }
   // paused, or closed with no time slots to pre-order: say so before asking anything
   const open = orderingState(ctx.S);
@@ -494,6 +502,19 @@ async function quickOrder(ctx, text) {
   const m = await matchLines(ctx.store, split.items);
   if (!m.matched.length && !m.needsOption.length) return false;
   const sym = ctx.S.business.currencySymbol || '£';
+  // items with paid extras (toppings, a required side) go through the extras step, one after another
+  const withExtras = siteCartFor(ctx) ? [] : m.matched.filter((x) => groupsFor(ctx.S, x.product).length);
+  m.matched = m.matched.filter((x) => !withExtras.includes(x));
+  if (withExtras.length && !m.needsOption.length) {
+    for (const x of m.matched) addToCart(ctx.conv.cart, { productId: x.product.id, variantId: x.variant?.id ?? null, title: x.variant && x.variant.title !== x.product.title && (x.product.variants || []).length > 1 ? `${x.product.title} (${x.variant.title})` : x.product.title, price: Number(x.variant?.price ?? x.product.price) || 0, quantity: x.quantity });
+    const [first, ...rest] = withExtras.map((x) => ({ productId: x.product.id, variantId: x.variant?.id ?? x.product.variants?.[0]?.id, quantity: x.quantity, title: x.product.title }));
+    if (rest.length) ctx.conv.data.extrasQueue = rest;
+    ctx.conv.data.quickQty = { productId: first.productId, quantity: first.quantity };
+    const added = m.matched.map((x) => `${x.quantity} × ${x.product.title}`);
+    ctx.reply({ type: 'text', text: `${added.length ? `🛒 Added ${added.join(', ')}.\n` : ''}Now let's set up your *${first.title}*${first.quantity > 1 ? ` (× ${first.quantity})` : ''}${rest.length ? `, then ${rest.map((r) => r.title).join(', ')}` : ''} 👇` });
+    return chooseVariant(ctx, first.productId, first.variantId);
+  }
+  m.matched.push(...withExtras); // a size to pick first: the extras come with the normal steps after it
   for (const x of m.matched) {
     addToCart(ctx.conv.cart, { productId: x.product.id, variantId: x.variant?.id ?? null, title: x.variant && x.variant.title !== x.product.title && (x.product.variants || []).length > 1 ? `${x.product.title} (${x.variant.title})` : x.product.title, price: Number(x.variant?.price ?? x.product.price) || 0, quantity: x.quantity });
   }
@@ -666,10 +687,19 @@ async function orderStatus(ctx, ref) {
     }
     if (live) return ctx.reply({ type: 'text', text: liveOrderText(live) });
   }
-  const orders = listOrders(ctx.tenant.id, { waId: ctx.conv.waId, limit: 3 });
-  const match = ref ? orders.filter((o) => String(o.store_order_name).replace(/\D/g, '') === String(ref).replace(/\D/g, '')) : orders;
+  const orders = ordersFor(ctx.tenant.id, ctx.conv, { limit: ref ? 20 : 3 });
+  const match = ref ? orders.filter((o) => sameOrderRef(o.store_order_name, ref)) : orders;
+  if (!match.length && ref) {
+    // an order placed somewhere else (another phone, the order page): show it once they confirm the mobile number on it
+    const other = getDb().prepare('SELECT id, store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 500').all(ctx.tenant.id).find((o) => sameOrderRef(o.store_order_name, ref));
+    if (other) {
+      ctx.conv.state = 'order_verify_local';
+      ctx.conv.data.orderVerifyLocal = { id: other.id, tries: 0 };
+      return ctx.reply({ type: 'buttons', text: `I found order *${other.store_order_name}*. To keep your details private, please type the *mobile number* used on the order.`, buttons: [{ id: 'menu', title: 'Cancel' }] });
+    }
+  }
   if (!match.length) {
-    return ctx.reply(mainMenu(ctx, ref ? `I couldn't find order ${ref}. Please check the number on your order confirmation email, or type *human* to ask our team.` : "To check an order, type its number (it's in your order confirmation email), e.g. *order 1001*."));
+    return ctx.reply(mainMenu(ctx, ref ? `I couldn't find order ${ref}. Please check the number on your receipt, or type *human* to ask our team.` : "To check an order, type its number – it's on your receipt (for example *order WA-12*)."));
   }
   ctx.reply({
     type: 'text',
@@ -678,6 +708,22 @@ async function orderStatus(ctx, ref) {
   // still changeable (not being prepared yet): cancel or a new address, right here
   const open = match.find((o) => orderChangeButtons(o).length);
   if (open) ctx.reply({ type: 'buttons', text: `Need to change order *${open.store_order_name || '#' + open.id}*? You can until we start preparing it.`, buttons: orderChangeButtons(open) });
+}
+
+/** The mobile number on an order placed elsewhere: matches → the order is linked to this chat and shown. */
+function verifyLocalOrder(ctx, text) {
+  const v = ctx.conv.data.orderVerifyLocal;
+  const o = v && getDb().prepare('SELECT id, wa_id, store_order_name FROM orders WHERE tenant_id = ? AND id = ?').get(ctx.tenant.id, v.id);
+  const d = String(text).replace(/\D/g, '');
+  const typed = d.startsWith('0') ? `44${d.slice(1)}` : d;
+  if (o && typed.length >= 9 && String(o.wa_id).replace(/\D/g, '') === typed) {
+    ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerifyLocal;
+    ctx.conv.data.webOrders = [...new Set([...(ctx.conv.data.webOrders || []), o.id])].slice(-10);
+    return orderStatus(ctx, o.store_order_name);
+  }
+  v.tries = (v.tries || 0) + 1;
+  if (!o || v.tries >= 3) { ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerifyLocal; return ctx.reply(mainMenu(ctx, "Sorry, that number doesn't match the order. Type *human* and our team will help.")); }
+  return ctx.reply({ type: 'buttons', text: "That number doesn't match the order. Please type the mobile number you gave when ordering.", buttons: [{ id: 'menu', title: 'Cancel' }] });
 }
 
 async function verifyOrder(ctx, text) {
@@ -856,7 +902,9 @@ function noteGap(ctx, question, answer) {
 }
 
 /** The reply ASKS whether they'd like a person ("Would you like me to get someone from the team?"). */
-export const offersPerson = (s) => /\b(would you like|shall i|should i|do you want|want me to|can i)\b[^?]{0,80}\b(team|someone|person|colleague|staff|human|agent)\b[^?]{0,60}\?/i.test(String(s));
+export const offersPerson = (s) => /\b(would you like|shall i|should i|do you want|want me to|can i)\b[^?]{0,80}\b(team|someone|person|colleague|staff|human|agent)\b[^?]{0,60}\?/i.test(String(s))
+  // "I can get someone from the team to help you. Would you like me to do that?" (the offer, then the question)
+  || /\b(get|ask|pass (?:this|it|you) to|put you in touch with|connect you (?:with|to))\b[^.?!]{0,40}\b(team|someone|person|colleague|staff)\b[^?]{0,80}\b(would you like|shall i|do you want|want me to)\b[^?]{0,40}\?\s*\S{0,4}\s*$/i.test(String(s));
 /** The customer asked for a person, complained, or reported a problem – a handover needs no extra yes. */
 export const wantsPerson = (s) => /\b(human|real person|a person|someone|staff|team|agent|manager|speak|talk to|call me|ring me|complain|complaint|refund|wrong|broken|damaged|late|missing|never arrived|not arrived|unhappy|angry|terrible|awful)\b/i.test(String(s));
 
@@ -1152,13 +1200,14 @@ async function handleText(ctx, raw) {
     if (r !== false) return r;
   }
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
+  if (ctx.conv.state === 'order_verify_local' && ctx.conv.data.orderVerifyLocal && !GREETING.test(t) && !COMMANDS.has(t) && t !== 'menu') return verifyLocalOrder(ctx, text);
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
   if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) return extrasStep(ctx, null, text);
   // returns: the steps that need typing (order number, what's wrong), then "I want to return…" from anywhere
   if (['return_ref', 'return_note'].includes(ctx.conv.state) && !COMMANDS.has(t) && !['menu', 'cancel'].includes(t)) return returnText(ctx, text);
   if (returnsOn(ctx.S) && (RETURN_INTENT.test(text) || /^(return|returns|refund|start a return)$/.test(t))) return returnAction(ctx, 'ret');
-  if (returnsOn(ctx.S) && /\b(arrived|came|is|was|it's|its)\s+(damaged|broken|faulty|smashed|cracked|wrong)\b|\bwrong (item|size|colou?r|order|product)\b/i.test(text) && listOrders(ctx.tenant.id, { waId: ctx.conv.waId, limit: 1 }).length) {
+  if (returnsOn(ctx.S) && /\b(arrived|came|is|was|it's|its)\s+(damaged|broken|faulty|smashed|cracked|wrong)\b|\bwrong (item|size|colou?r|order|product)\b/i.test(text) && ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length) {
     return ctx.reply({ type: 'buttons', text: "I'm really sorry about that. 😔 I can start a return or refund request for you now, or get someone from the team.", buttons: [{ id: 'ret', title: '↩️ Start a return' }, { id: 'human', title: '🙋 Talk to a person' }] });
   }
   // typed instead of opening the one-screen form: carry on with the normal step-by-step checkout
@@ -1249,9 +1298,15 @@ async function handleText(ctx, raw) {
   }
   const rm = t.match(/^(remove|delete)\s+(\d+)$/);
   if (rm) { removeFromCart(ctx.conv.cart, Number(rm[2]) - 1); return showCart(ctx); }
-  const os = t.match(/(?:order|track|tracking|status)\D{0,15}#?\s*(\d{3,})/) || (t.match(/^#(\d{3,})$/));
+  // "order 1042", "track #1042", "order WA-8", "status of wa8", or just "WA-8" / "#1042" (2+ digits alone could be a quantity)
+  const os = t.match(/(?:order|track|tracking|status)\D{0,15}?#?\s*\b([a-z]{1,4}-?\d{1,7}|\d{3,})\b/) || t.match(/^#?([a-z]{1,4}-\d{1,7}|\d{3,})$/) || t.match(/^#(\d{1,7})$/);
   if (os) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
+  // "cancel my order": their latest order – cancel it if it isn't being prepared yet, otherwise a person (src/extras.js)
+  if (/\bcancel (?:my|the|this|our|that) (?:last |latest )?order\b/.test(t)) {
+    const o = ordersFor(ctx.tenant.id, ctx.conv, { limit: 3 }).find((x) => x.status !== 'cancelled');
+    if (o) return orderAction(ctx, 'ocxl', String(o.id));
+  }
 
   // "Any vegan options?" / "dairy free?": only what the owner marked on each product (src/diet.js)
   const diet = ctx.store?.type === 'manual' ? dietAsked(text) : null;
@@ -1418,7 +1473,7 @@ export async function handleInbound(tenant, event, send) {
   }
 
   try {
-    const busy = ['awaiting_address', 'awaiting_qty', 'choosing_extras', 'return_note', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
+    const busy = ['awaiting_address', 'awaiting_qty', 'choosing_extras', 'return_note', 'order_verify_local', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
     let flow = null;
     if (event.kind === 'action' && event.id.startsWith('flow:')) {
       if (!(await handleFlowButton(ctx, event.id))) ctx.reply(mainMenu(ctx));

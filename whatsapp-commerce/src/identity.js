@@ -99,6 +99,27 @@ export function tameName(text, name, st, { every = 3 } = {}) {
 }
 const cap = (s) => { const t = String(s).trimStart(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
 
+/**
+ * The website chat hands its basket to the order page; this signed link token brings the order back to that chat
+ * ("order status", "cancel my order", returns), since the order itself is saved under the phone number typed there.
+ */
+// A random code kept on the server (never the chat's session id in a URL that could be shared).
+export function chatLinkToken(tenantId, waId) {
+  const d = getDb();
+  const k = `chatlinkof:${tenantId}:${waId}`;
+  const have = d.prepare('SELECT value FROM kv WHERE key = ?').get(k)?.value;
+  if (have) return have;
+  const token = crypto.randomBytes(12).toString('base64url');
+  d.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(`chatlink:${tenantId}:${token}`, String(waId));
+  d.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)').run(k, token);
+  return token;
+}
+export function readChatLink(tenantId, token) {
+  if (!/^[\w-]{16}$/.test(String(token || ''))) return null;
+  const waId = getDb().prepare('SELECT value FROM kv WHERE key = ?').get(`chatlink:${tenantId}:${token}`)?.value;
+  return waId && waId.startsWith('web:') ? waId : null;
+}
+
 /** Proof for an order look-up: the verified email of the logged-in customer (never an unsigned one). */
 export const orderProof = (conv) => (conv?.data?.login?.verified && conv.data.login.email) || null;
 

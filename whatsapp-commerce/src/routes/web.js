@@ -13,6 +13,7 @@ import { recordConsent, defaultWording } from '../consent.js';
 import { checkoutQuestions, tipPercents, payTrustLine, preorderActive, preorderSlots } from '../bot/ordering.js';
 import { getDb } from '../db.js';
 import { groupsFor, extrasTotal, extrasLabel } from '../bot/addons.js';
+import { readChatLink } from '../identity.js';
 
 // the usual time slots, or the seasonal pre-order days (each until it's full)
 const webSlots = (t) => {
@@ -114,6 +115,18 @@ export function webRouter() {
       const { order } = await placeOrder({ tenant: t, store, conv, customer, fulfilment, paymentMethod, address: fulfilment === 'delivery' ? String(b.address) : '', send });
       conv.cart = savedCart.filter((i) => !items.some((x) => x.productId === i.productId && x.variantId === i.variantId));
       saveConversation(conv);
+
+      // came from the website chat ("Checkout ↗"): the order belongs to that chat too – "order status", cancel, returns
+      const chatWa = b.from ? readChatLink(t.id, b.from) : null;
+      if (chatWa) {
+        try {
+          const cc = getConversation(t.id, chatWa);
+          cc.data.webOrders = [...new Set([...(cc.data.webOrders || []), order.id])].slice(-10);
+          cc.cart = [];
+          saveConversation(cc);
+          await createSender(t)(chatWa, { type: 'text', text: `✅ Order *${order.store_order_name}* placed – total ${money(order.subtotal, S.business.currencySymbol || '£')}. Type *order status* here any time to check on it.` });
+        } catch (e) { console.warn('[web order chat link]', e.message); }
+      }
 
       // WhatsApp confirmation (template – the customer hasn't messaged us yet, so no free-form text)
       const tpl = S.notifications?.storeTemplates?.orderConfirmation;
