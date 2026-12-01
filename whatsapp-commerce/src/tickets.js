@@ -1,6 +1,6 @@
 import { getDb, json } from './db.js';
 import { emailShop, sendEmail } from './email.js';
-import { createSender, notify } from './whatsapp/cloudApi.js';
+import { createSender, notify, waLabel } from './whatsapp/cloudApi.js';
 import { sendHook } from './hooks.js';
 import { pushTeam } from './push.js';
 
@@ -48,7 +48,7 @@ export function createTicket(tenant, { waId = null, name, email, phone, subject,
   const id = Number(getDb().prepare(`INSERT INTO tickets (tenant_id, number, wa_id, name, email, phone, subject, description, priority, channel, summary, due_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))`).run(tenant.id, number, waId, name || null, email || null, phone || null, subj, desc, PRIORITIES.includes(priority) ? priority : 'normal', channel, summary, `+${hours} hours`).lastInsertRowid);
   addEvent(id, 'created', desc, name || 'Customer', true);
-  const who = [name, email, phone].filter(Boolean).join(' · ') || (String(waId || '').startsWith('web:') ? 'website visitor' : waId ? `+${waId}` : '');
+  const who = [name, email, phone].filter(Boolean).join(' · ') || (waId ? waLabel(waId, { web: 'website visitor' }) : '');
   const text = `🎫 New ticket #${number}: ${subj}\n${who}\n\n${desc}`;
   emailShop(tenant, `New ticket #${number}: ${subj}`, `${text}\n\nOpen the Tickets tab to reply.`, { button: 'Open Tickets' }).catch(() => {});
   for (const s of tenant.settings.notifications?.staffWaIds || []) notify(tenant, String(s).replace(/\D/g, ''), { type: 'text', text }, null).catch(() => {});

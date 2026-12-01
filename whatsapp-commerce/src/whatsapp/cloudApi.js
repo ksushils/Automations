@@ -17,8 +17,20 @@ const clip = (s, n) => {
  *  { type:'cta', text, buttonText, url }
  *  { type:'template', name, language, components }
  */
+/*
+ * WhatsApp usernames (2026): a customer who uses a username may reach us with no phone number – only a
+ * business-scoped user ID (BSUID, e.g. "GB.13491208655302741918") in messages[].from_user_id / contacts[].user_id.
+ * Such a customer's waId IS that BSUID; replies go to it in the `recipient` field instead of `to`.
+ */
+export const isPhoneId = (id) => /^\d{6,16}$/.test(String(id || ''));
+export const isBsuid = (id) => !!id && !String(id).startsWith('web:') && !isPhoneId(id) && /^[A-Za-z]{2}\.[A-Za-z0-9]+$/.test(String(id));
+/** How to name a chat in alerts: "+447700900123", "a website visitor", or "a WhatsApp user (username, no number shared)". */
+export const waLabel = (id, { web = 'a website visitor' } = {}) => (String(id || '').startsWith('web:') ? web : isPhoneId(id) ? `+${id}` : 'a WhatsApp user (username, no number shared)');
+/** The customer's phone number when we have one (never a BSUID or a website session). */
+export const waPhone = (id) => (isPhoneId(id) ? `+${id}` : null);
+
 export function toGraphPayload(to, msg) {
-  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to };
+  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...(isBsuid(to) ? { recipient: to } : { to }) };
   switch (msg.type) {
     case 'text':
       return { ...base, type: 'text', text: { preview_url: true, body: clip(msg.text, 4096) } };
@@ -208,7 +220,7 @@ export async function fetchMedia(tenant, mediaId) {
 
 /** Convert a Cloud API inbound message into a normalised event the engine understands. */
 export function parseInbound(m) {
-  const base = { waId: m.from, messageId: m.id, timestamp: Number(m.timestamp) };
+  const base = { waId: m.from || m.from_user_id, ...(m.from_user_id ? { userId: m.from_user_id } : {}), messageId: m.id, timestamp: Number(m.timestamp) };
   // Click-to-WhatsApp ads / post links attach a referral object to the first message
   if (m.referral) base.referral = { source_id: m.referral.source_id, source_type: m.referral.source_type, source_url: m.referral.source_url, headline: m.referral.headline, ctwa_clid: m.referral.ctwa_clid };
   switch (m.type) {

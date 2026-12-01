@@ -5,7 +5,7 @@ import { alert } from '../ops.js';
 import { config } from '../config.js';
 import { getDb, json } from '../db.js';
 import { verifyMetaSignature, safeEqual } from '../crypto.js';
-import { createSender, parseInbound, logMessage, markRead } from './cloudApi.js';
+import { createSender, parseInbound, logMessage, markRead, isPhoneId } from './cloudApi.js';
 import { handleInbound } from '../bot/engine.js';
 import { PLANS } from '../tenants.js';
 import { recordStatus, recordReply } from '../campaigns.js';
@@ -124,6 +124,25 @@ function syncContacts(tenant, value) {
  * Coexistence message history (up to 180 days) – stored for the inbox and AI context, never answered by the bot.
  * Marked source='history'; keyed on Meta's message id, so a re-sent chunk adds nothing. Returns how many were added.
  */
+/**
+ * Which chat a WhatsApp customer belongs to. Their phone number when Meta sends one (as always before usernames);
+ * otherwise their business-scoped user ID – but if we've seen that ID with a phone number before, the phone number,
+ * so a customer who switches to a username keeps their chat, basket and orders.
+ */
+export function customerKey(tenantId, from, userId) {
+  const phone = String(from || '').replace(/\D/g, '');
+  const kv = (k) => getDb().prepare('SELECT value FROM kv WHERE key = ?').get(k)?.value || null;
+  if (phone && userId) {
+    const k = `bsuid:${tenantId}:${userId}`;
+    if (kv(k) !== phone) getDb().prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, phone);
+    return phone;
+  }
+  if (phone) return phone;
+  if (!userId) return null;
+  const known = kv(`bsuid:${tenantId}:${userId}`);
+  return isPhoneId(known) ? known : String(userId).slice(0, 64);
+}
+
 export function importHistory(tenant, value) {
   let added = 0;
   for (const h of value.history || []) {
@@ -177,10 +196,11 @@ export function processWebhookBody(body, { tenantOverride, strict = false } = {}
       if (change.field === 'smb_app_state_sync') { syncContacts(tenant, value); continue; }
       if (change.field === 'history') { importHistory(tenant, value); continue; }
       const send = createSender(tenant);
-      const names = Object.fromEntries((value.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
+      const names = Object.fromEntries((value.contacts || []).flatMap((c) => [[c.wa_id, c.profile?.name], [c.user_id, c.profile?.name]]).filter(([k]) => k));
       for (const m of value.messages || []) {
         let ev = parseInbound(m);
-        ev.profileName = names[m.from];
+        ev.profileName = names[m.from] || names[m.from_user_id];
+        ev.waId = customerKey(tenant.id, m.from, m.from_user_id) || ev.waId;
         // The platform's demo number: "DEMO ABC123" links this phone to that instant demo (src/demoHost.js)
         let target = tenant;
         const demo = routeDemo(tenant, ev);
@@ -202,7 +222,7 @@ export function processWebhookBody(body, { tenantOverride, strict = false } = {}
       // Coexistence: messages the owner sent from the WhatsApp Business app on their phone
       // Stored as source='phone_app' (free at Meta), and the AI pauses in that chat so the owner and bot don't talk over each other.
       for (const e of value.message_echoes || []) {
-        const to = String(e.to || '').replace(/\D/g, '');
+        const to = e.to ? String(e.to).replace(/\D/g, '') : customerKey(tenant.id, null, e.to_user_id);
         if (!to) continue;
         if (!logMessage(tenant.id, to, 'out', { type: 'text', text: e.text?.body || `[${e.type} sent from the WhatsApp Business app]`, via: 'phone_app' }, e.id ? String(e.id) : null, { source: 'phone_app' })) continue; // Meta retry
         noteAppActivity(tenant);
@@ -211,7 +231,7 @@ export function processWebhookBody(body, { tenantOverride, strict = false } = {}
       // value.statuses (sent/delivered/read/failed) – log failures for debugging
       for (const s of value.statuses || []) {
         recordStatus(tenant.id, s);
-        if (s.status === 'failed') console.warn(`[wa status] tenant=${tenant.id} to=${s.recipient_id}`, JSON.stringify(s.errors || []));
+        if (s.status === 'failed') console.warn(`[wa status] tenant=${tenant.id} to=${s.recipient_id || s.recipient_user_id}`, JSON.stringify(s.errors || []));
       }
     }
   }

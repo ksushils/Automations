@@ -9,6 +9,7 @@ const { deliverVoucher, listVouchers, findVoucher, voucherSettings } = await imp
 const { wantsVoucher } = await import('../src/bot/giftVoucher.js');
 const { validatePromo } = await import('../src/bot/pricing.js');
 const { buildPrompt } = await import('../src/dify/provision.js');
+const { renderVoucher } = await import('../src/routes/public.js');
 
 const textOf = (msgs) => msgs.map((m) => m.text || '').join('\n');
 const EXP = [{ name: 'Half-day test day', price: 450, description: 'Up to 4 hours on track' }, { name: 'Passenger ride', price: 99 }];
@@ -41,7 +42,8 @@ test('amount voucher on WhatsApp, typed amount, bank transfer; Mark paid sends t
   const sent = [];
   await deliverVoucher(tenants.getTenant(t.id), v.id, async (to, m) => sent.push({ to, m }));
   const toBuyer = sent.find((x) => x.to === wa);
-  assert.match(toBuyer.m.text, new RegExp(`£75\\.00 gift voucher for .*, for Sam:\\n\\n\\*${v.code}\\*`));
+  assert.match(toBuyer.m.text, new RegExp(`£75 gift voucher for .*, for Sam:\\n\\n\\*${v.code}\\*`));
+  assert.match(toBuyer.m.text, /Use the code at checkout/, 'this shop has an online checkout');
   const url = toBuyer.m.text.match(/https?:\/\/\S+\/v\/\S+/)[0];
   assert.equal(listVouchers(t.id)[0].status, 'paid');
   await deliverVoucher(tenants.getTenant(t.id), v.id, async (to, m) => sent.push({ to, m }));
@@ -54,7 +56,7 @@ test('amount voucher on WhatsApp, typed amount, bank transfer; Mark paid sends t
     const path = new URL(url).pathname + new URL(url).search;
     const base = `http://127.0.0.1:${server.address().port}`;
     const html = await fetch(base + path).then((x) => x.text());
-    assert.match(html, /£75\.00/); assert.match(html, /For:<\/b> Sam/); assert.match(html, /Happy birthday Sam!/); assert.match(html, new RegExp(v.code));
+    assert.match(html, /£75</); assert.match(html, /enter it at checkout/); assert.match(html, /For:<\/b> Sam/); assert.match(html, /Happy birthday Sam!/); assert.match(html, new RegExp(v.code));
     assert.equal((await fetch(base + new URL(url).pathname + '?k=wrong')).status, 404);
   } finally { server.close(); }
   // used at checkout like before
@@ -122,4 +124,9 @@ test('expired vouchers are refused; the AI is told vouchers are sold in the chat
   const p = buildPrompt(tenants.getTenant(t.id));
   assert.match(p, /Gift vouchers are sold right here in the chat – any amount from £20 to £300, or as an experience: Half-day test day \(£450\), Passenger ride \(£99\)/);
   assert.equal(voucherSettings({ vouchers: { enabled: true, min: 20, max: 300 } }).amounts.join(), '25,50,100');
+  // a shop with no online checkout (bookings and enquiries): the code is quoted when booking, never "at checkout"
+  const b = makeTenant({ store: { type: 'none' }, vouchers: { enabled: true, max: 2000 } });
+  const html = renderVoucher(tenants.getTenant(b.id), { code: 'GIFT-BBBBBB', value: 1000, kind: 'amount', expires_at: '2027-12-01' });
+  assert.match(html, /£1,000/); assert.ok(!/checkout/.test(html));
+  assert.match(buildPrompt(tenants.getTenant(b.id)), /any amount from £10 to £2,000/);
 });

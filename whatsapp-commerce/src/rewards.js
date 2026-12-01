@@ -35,6 +35,10 @@ export function voucherTable(db = getDb()) {
   return db;
 }
 
+/** £1,000 / £549 / £12.50 – thousands separated, pence only when there are some (or always, with pence: true). */
+export const voucherMoney = (sym, n, { pence = false } = {}) => `${sym}${Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: pence || Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+/** Can the code be typed at an online checkout here, or only quoted when booking? */
+export const onlineCheckout = (S) => !!S.store?.type && S.store.type !== 'none';
 const nums = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map(Number).filter((n) => Number.isFinite(n) && n > 0);
 /** The shop's voucher options, cleaned. null when vouchers are off. */
 export function voucherSettings(S) {
@@ -76,7 +80,7 @@ export const getVoucher = (tenantId, id) => voucherTable().prepare('SELECT * FRO
 export const voucherUrl = (tenantId, v) => `${appConfig.publicUrl}/v/${encodeURIComponent(tenantId)}/${v.code}?k=${v.view_key}`;
 export function voucherLabel(S, v) {
   const sym = S.business?.currencySymbol || '£';
-  return v.kind === 'experience' && v.title ? `${v.title} (${sym}${Number(v.value).toFixed(2)})` : `${sym}${Number(v.value).toFixed(2)} gift voucher`;
+  return v.kind === 'experience' && v.title ? `${v.title} (${voucherMoney(sym, v.value)})` : `${voucherMoney(sym, v.value)} gift voucher`;
 }
 
 /** Paid (Stripe, or the owner's "Mark paid"): send the code and the voucher page to the buyer, once, and tell the team. */
@@ -90,7 +94,7 @@ export async function deliverVoucher(tenant, id, send = createSender(tenant)) {
   const shop = S.business?.name || 'us';
   const url = v.view_key ? voucherUrl(tenant.id, v) : '';
   const until = v.expires_at ? ` Valid until ${new Date(v.expires_at + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.` : '';
-  const use = v.kind === 'experience' ? 'Quote this code when booking.' : `Use the code at checkout or quote it when booking (up to ${sym}${Number(v.value).toFixed(2)}).`;
+  const use = v.kind === 'experience' || !onlineCheckout(S) ? 'Quote this code when booking.' : `Use the code at checkout or quote it when booking (up to ${voucherMoney(sym, v.value)}).`;
   const text = `🎁 Thank you! Here's your ${voucherLabel(S, v)} for ${shop}${v.recipient ? `, for ${v.recipient}` : ''}:\n\n*${v.code}*\n\n${use}${until}${url ? `\n\nPrint or forward the voucher: ${url}` : '\n\nForward this message to the lucky person.'}`;
   await notify(tenant, v.buyer_wa_id, { type: 'text', text }, null, send).catch((e) => console.warn('[voucher]', e.message));
   if (v.email) {

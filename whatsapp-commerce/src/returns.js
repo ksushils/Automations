@@ -8,7 +8,7 @@
 import { getDb } from './db.js';
 import { getOrder, ordersFor, ownsOrder, sameOrderRef } from './bot/orders.js';
 import { tellTeam } from './extras.js';
-import { notify } from './whatsapp/cloudApi.js';
+import { notify, waLabel } from './whatsapp/cloudApi.js';
 
 export const REASONS = [
   ['damaged', '💔 Damaged or faulty'],
@@ -171,7 +171,7 @@ function finishReturn(ctx, note) {
   delete ctx.conv.data.ret;
   ctx.conv.state = 'idle';
   const days = Number(ctx.S.returns?.days || 0);
-  const who = ctx.customer?.name || (String(ctx.conv.waId).startsWith('web:') ? 'Website visitor' : `+${ctx.conv.waId}`);
+  const who = ctx.customer?.name || waLabel(ctx.conv.waId, { web: 'Website visitor' });
   const what = (R.items || []).map((i) => `${i.title} × ${i.quantity}`).join(', ') || 'the order';
   tellTeam(ctx.tenant, `↩️ Return request ${ref}`, `${who} · order ${order?.store_order_name || R.orderRef || '?'}\n${what}\nReason: ${(REASONS.find((x) => x[0] === R.reason) || [, R.reason])[1]}${note ? `\n"${String(note).slice(0, 300)}"` : ''}${outside ? `\n⚠️ Outside your ${days}-day window` : ''}\nDecide on the Orders page.`, ctx.rawSend);
   return ctx.reply({ type: 'buttons', text: `✅ Return request *${ref}* sent to the team.${outside ? `\nThis order is older than our ${days}-day returns window, so the team will check what we can do.` : ''}\nThey'll reply here with what happens next – usually within a working day.`, buttons: [{ id: 'menu', title: '🏠 Menu' }] });
