@@ -187,6 +187,29 @@ export function renderReceipt(tenant, o, { justPaid } = {}) {
   </div>`);
 }
 
+/** The printable gift voucher: the shop's name and colour, what it's for, to/from, the message, code and expiry. */
+export function renderVoucher(tenant, v) {
+  const S = tenant.settings;
+  const sym = S.business?.currencySymbol || '£';
+  const color = /^#[0-9a-f]{3,8}$/i.test(S.storefront?.brandColor || S.webchat?.color || '') ? (S.storefront?.brandColor || S.webchat.color) : '#1a7f4b';
+  const what = v.kind === 'experience' && v.title ? esc(v.title) : `${esc(sym)}${Number(v.value).toFixed(2)}`;
+  const until = v.expires_at ? new Date(v.expires_at + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const site = /^https?:\/\//.test(S.business?.website || '') ? S.business.website : '';
+  const terms = String(S.vouchers?.terms || '').slice(0, 400);
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Gift voucher · ${esc(S.business.name)}</title>
+<style>body{margin:0;background:#f2f2f2;font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#1b1b1b}.v{max-width:640px;margin:32px auto;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 6px 28px rgba(0,0,0,.12)}
+.top{background:${color};color:#fff;padding:28px 28px 22px}.top small{letter-spacing:.18em;text-transform:uppercase;opacity:.85}.top h1{margin:6px 0 0;font-size:28px;line-height:1.2}
+.mid{padding:24px 28px}.what{font-size:34px;font-weight:700;margin:0 0 12px}.row{color:#555;margin:2px 0}.msg{margin:16px 0;padding:14px 16px;background:#f7f7f7;border-left:4px solid ${color};border-radius:8px;font-style:italic;white-space:pre-wrap}
+.code{margin-top:18px;display:inline-block;border:2px dashed ${color};border-radius:10px;padding:10px 18px;font:700 24px/1 ui-monospace,Consolas,monospace;letter-spacing:.08em}
+.foot{padding:16px 28px 24px;color:#666;font-size:13px;border-top:1px solid #eee}button{margin:0 auto 32px;display:block;background:${color};color:#fff;border:0;border-radius:10px;padding:12px 22px;font:inherit;cursor:pointer}
+@media print{body{background:#fff}.v{box-shadow:none;margin:0 auto}button{display:none}}</style>
+<div class="v"><div class="top"><small>Gift voucher</small><h1>${esc(S.business.name)}</h1></div><div class="mid">
+<p class="what">${what}</p>${v.recipient ? `<p class="row"><b>For:</b> ${esc(v.recipient)}</p>` : ''}${v.sender ? `<p class="row"><b>From:</b> ${esc(v.sender)}</p>` : ''}
+${v.message ? `<div class="msg">${esc(v.message)}</div>` : ''}<div class="code">${esc(v.code)}</div></div>
+<div class="foot">${until ? `Valid until ${esc(until)}. ` : ''}${v.kind === 'experience' ? 'Quote the code when booking.' : `Worth ${esc(sym)}${Number(v.value).toFixed(2)} – quote the code when booking or enter it at checkout.`}${site ? ` <a href="${esc(site)}">${esc(site.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : ''}${terms ? `<br>${esc(terms)}` : ''}</div></div>
+<button onclick="print()">🖨️ Print or save as PDF</button></html>`;
+}
+
 export function publicRouter() {
   const r = express.Router();
 
@@ -224,6 +247,15 @@ export function publicRouter() {
     const t = o && getTenant(o.tenant_id);
     if (!o || !t) return res.status(404).send(page('Not found', '<div class="card">Receipt not found.</div>'));
     res.set('Cache-Control', 'no-store').send(renderReceipt(t, o, { justPaid: req.query.paid === '1' }));
+  });
+
+  // A paid gift voucher, ready to print or forward (the link the buyer gets; the random key keeps it private)
+  r.get('/v/:tenantId/:code', rateLimit({ max: 60 }), async (req, res) => {
+    const t = getTenant(req.params.tenantId);
+    const { voucherTable } = await import('../rewards.js');
+    const v = t && voucherTable().prepare("SELECT * FROM gift_vouchers WHERE tenant_id = ? AND code = ? AND status = 'paid'").get(t.id, String(req.params.code).toUpperCase());
+    if (!v || !v.view_key || String(req.query.k || '') !== v.view_key) return res.status(404).send(page('Not found', '<div class="card">Voucher not found.</div>'));
+    res.set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex').type('html').send(renderVoucher(t, v));
   });
 
   // Print & share kit: posters, table cards, website button, share links (public info only)
