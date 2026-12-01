@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { emailShop } from '../email.js';
 import { randomToken } from '../crypto.js';
 import { createCheckoutSession } from '../payments/stripe.js';
-import { toPlainText, notify } from '../whatsapp/cloudApi.js';
+import { toPlainText, notify, isPhoneId } from '../whatsapp/cloudApi.js';
 import { sendHook } from '../hooks.js';
 import { orderingState, readyText, answersText, payTrustLine } from './ordering.js';
 import { loyaltyCard, afterOrderChange } from '../loyalty.js';
@@ -79,7 +79,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
 
   const result = await store.createOrder({
     items,
-    customer: { name: customer.name || 'WhatsApp customer', phone: conv.waId, email: customer.email || '', address: address || '' },
+    customer: { name: customer.name || 'WhatsApp customer', phone: isPhoneId(conv.waId) ? conv.waId : '', email: customer.email || '', address: address || '' },
     paymentMethod,
     fulfilment,
     note: fullNote,

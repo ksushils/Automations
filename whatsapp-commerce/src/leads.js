@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { getDb, json } from './db.js';
 import { config } from './config.js';
 import { emailShop, sendEmail } from './email.js';
-import { notify } from './whatsapp/cloudApi.js';
+import { notify, waPhone } from './whatsapp/cloudApi.js';
 import { sendHook } from './hooks.js';
 import { pushTeam } from './push.js';
 import { qualifyFor, answersText, labelFor } from './qualify.js';
@@ -128,7 +128,7 @@ export function startLead(ctx, kind, topic) {
   const lead = { kind: kind === 'call' ? 'call' : 'email', topic: String(topic || 'general').slice(0, 80), done: [], startedAt: new Date().toISOString() };
   const qs = qualifyFor(ctx.S);
   if (qs) { lead.qs = qs; lead.qi = 0; lead.answers = []; }
-  if (!isWeb(ctx)) lead.phone = '+' + String(ctx.conv.waId).replace(/\D/g, ''); // on WhatsApp we already have their number
+  if (!isWeb(ctx) && waPhone(ctx.conv.waId)) lead.phone = waPhone(ctx.conv.waId); // on WhatsApp we usually have their number (not when they use a username)
   if (ctx.customer?.email && isEmail(ctx.customer.email)) lead.email = ctx.customer.email;
   const known = cleanPhone(json(ctx.customer?.attributes, {})?.phone); // from the form before the chat
   if (!lead.phone && known) lead.phone = known;
@@ -242,7 +242,7 @@ export function leadSummary(tenant, lead, { page } = {}) {
 export function captureLead(ctx, { kind = 'call', topic = 'general', name = '', phone = '', email = '', message = '' } = {}) {
   const lead = { kind: kind === 'email' ? 'email' : 'call', topic: String(topic || 'general').slice(0, 80), done: ['name', 'phone', 'email', 'msg', 'when', 'q'], startedAt: new Date().toISOString() };
   if (name) lead.name = String(name).slice(0, 60);
-  lead.phone = cleanPhone(phone) || (!isWeb(ctx) ? '+' + String(ctx.conv.waId).replace(/\D/g, '') : null);
+  lead.phone = cleanPhone(phone) || waPhone(ctx.conv.waId);
   if (email && isEmail(email)) lead.email = String(email).toLowerCase();
   if (message) lead.message = String(message).slice(0, 1000);
   ctx.conv.data.lead = lead;

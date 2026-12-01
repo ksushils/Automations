@@ -72,7 +72,7 @@ code{background:var(--bg);padding:2px 6px;border-radius:6px;word-break:break-all
 .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--mute);margin-top:4px}
 </style>
 <script src="flow-builder.js"></script>
-<link rel="manifest" href="/admin/manifest.json"><meta name="theme-color" content="#128c4a"><link rel="apple-touch-icon" href="/admin/icon.svg"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="/admin/icon.svg" type="image/svg+xml"><link rel="manifest" href="/admin/manifest.json"><meta name="theme-color" content="#128c4a"><link rel="apple-touch-icon" href="/admin/icon.svg"><meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
 <header>
@@ -724,8 +724,17 @@ async function ai() {
 
 // ---------- simulator ----------
 const pausedNow = (c) => !!(c?.ai_paused_until && Date.parse(c.ai_paused_until) > Date.now());
+// A tapped button or list choice, shown as what the customer saw ("👆 Gift vouchers") instead of its id ("[wm:2]")
+function tapText(b) {
+  if (!b || (b.type !== 'action' && !/^\[[\w:|.-]+\]$/.test(b.text || ''))) return '';
+  const i = b.message?.interactive;
+  const title = b.label || i?.button_reply?.title || i?.list_reply?.title || b.message?.button?.text;
+  if (title) return '👆 ' + title;
+  const id = String(b.text || '').replace(/^\[|\]$/g, '');
+  return id === 'open' ? '💬 opened the chat' : id ? '👆 tapped a button (' + id + ')' : '';
+}
 function bubble(m, dir) {
-  if (dir === 'in') return `<div class="b in">${esc(m)}</div>`;
+  if (dir === 'in') return `<div class="b in">${esc(m).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_/g, '$1<i>$2</i>')}</div>`;
   let h = '', acts = [];
   if (m.type === 'image') h = `<img src="${esc(m.url)}" alt="">${esc(m.caption)}`;
   else if (m.type === 'cta') { h = esc(m.text); acts.push(`<a class="btn" style="text-decoration:none;font-size:13px;padding:4px 8px" href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.buttonText)}</a>`); }
@@ -770,7 +779,7 @@ async function inbox(sel, filter = store.get('wc_inbox') || 'all') {
     <p style="margin:0 0 6px"><button class="btn ghost" id="ipush" style="padding:4px 10px;font-size:13px" title="Get a buzz on your phone or computer for new leads, tickets, bookings and customers asking for a person">📱 Phone notifications</button></p>
     <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:6px"><input type="checkbox" id="isnd" style="width:auto" ${store.get('wc_sound') === '0' ? '' : 'checked'}> 🔔 Sound for new messages</label>
     <select id="ifil" style="margin-bottom:8px">${[['all', 'All chats'], ['human', 'Needs a human'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned']].map(([k, l]) => `<option value="${k}" ${filter === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    ${conversations.map((c) => `<div class="list-item ${sel === c.wa_id ? 'on' : ''}" data-w="${esc(c.wa_id)}"><b>${esc(c.name || '+' + c.wa_id)}</b> ${c.unhappy_at && Date.now() - Date.parse(c.unhappy_at) < 86400000 ? '<span title="Seems unhappy – step in?">😠</span> ' : ''}${rt?.byChat?.[c.wa_id] ? `<span title="${esc(rt.byChat[c.wa_id].comment || 'Customer rating')}">${face(rt.byChat[c.wa_id].score)}</span> ` : ''}${pausedNow(c) ? '<span class="pill warn">⏸ Paused – owner replying</span>' : ''}${c.human_handover ? '<span class="pill warn">needs human</span>' : ''}${c.assigned_to ? ` <span class="pill">👤 ${esc(c.assigned_to)}</span>` : ''}<div class="mute">${preview(c)}</div></div>`).join('') || '<p class="mute">No conversations yet.</p>'}
+    ${conversations.map((c) => `<div class="list-item ${sel === c.wa_id ? 'on' : ''}" data-w="${esc(c.wa_id)}"><b>${esc(c.name || (String(c.wa_id).startsWith('web:') ? '🌐 Website visitor ' + String(c.wa_id).slice(4, 8) : '+' + c.wa_id))}</b> ${c.unhappy_at && Date.now() - Date.parse(c.unhappy_at) < 86400000 ? '<span title="Seems unhappy – step in?">😠</span> ' : ''}${rt?.byChat?.[c.wa_id] ? `<span title="${esc(rt.byChat[c.wa_id].comment || 'Customer rating')}">${face(rt.byChat[c.wa_id].score)}</span> ` : ''}${pausedNow(c) ? '<span class="pill warn">⏸ Paused – owner replying</span>' : ''}${c.human_handover ? '<span class="pill warn">needs human</span>' : ''}${c.assigned_to ? ` <span class="pill">👤 ${esc(c.assigned_to)}</span>` : ''}<div class="mute">${preview(c)}</div></div>`).join('') || '<p class="mute">No conversations yet.</p>'}
     </div><div class="card" id="thread"><p class="mute">Select a chat</p></div></div>`;
   $('#app').querySelectorAll('[data-w]').forEach((el) => (el.onclick = () => inbox(el.dataset.w, filter)));
   $('#ifil').onchange = () => { store.set('wc_inbox', $('#ifil').value); inbox(sel, $('#ifil').value); };
@@ -780,7 +789,7 @@ async function inbox(sel, filter = store.get('wc_inbox') || 'all') {
   $('#thread').innerHTML = `<h2>${esc(c?.name || '')} +${esc(sel)} <button class="btn ghost" id="ho">${c?.human_handover ? '🤖 Give back to bot' : '🙋 Take over'}</button> <button class="btn ghost" id="isumb" title="A two-line summary of this chat">📝 Summary</button>${pausedNow(c) ? ` <span class="pill warn" title="You replied from the WhatsApp Business app, so the AI is quiet in this chat">⏸ Paused – owner replying until ${esc(new Date(c.ai_paused_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</span> <button class="btn ghost" id="rsm">▶ Resume AI now</button>` : ''}
     <select id="asg" style="width:auto"><option value="">Unassigned</option>${agents.map((a) => `<option ${c?.assigned_to === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></h2>
     ${c?.cart?.length ? `<p class="mute">Cart: ${c.cart.map((i) => esc(i.title) + ' ×' + i.quantity).join(', ')}</p>` : ''}
-    <div class="chat" id="tchat">${messages.map((m) => (m.direction === 'in' ? m.body.fileUrl ? `<div class="b in">${/^image\//.test(m.body.mime || '') ? `<a href="${esc(m.body.fileUrl)}" target="_blank" rel="noopener"><img src="${esc(m.body.fileUrl)}" alt="photo" style="max-width:220px"></a>` : `<a href="${esc(m.body.fileUrl)}" target="_blank" rel="noopener">📎 ${esc(m.body.fileName || 'file')} – open</a>`}</div>` : (m.body.mediaId ? `<div class="b in">${/^image\//.test(m.body.mime || '') ? `<img data-media="${esc(m.body.mediaId)}" alt="image">` : `<a href="#" data-mediadl="${esc(m.body.mediaId)}">📎 ${esc(m.body.raw || 'file')} – open</a>`}${m.body.text && !/^\[/.test(m.body.text) ? '<br>' + esc(m.body.text) : ''}</div>` : bubble(m.body.text || `[${m.body.raw || m.type}]`, 'in')) : bubble(m.body, 'out'))).join('')}</div>
+    <div class="chat" id="tchat">${messages.map((m) => (m.direction === 'in' ? m.body.fileUrl ? `<div class="b in">${/^image\//.test(m.body.mime || '') ? `<a href="${esc(m.body.fileUrl)}" target="_blank" rel="noopener"><img src="${esc(m.body.fileUrl)}" alt="photo" style="max-width:220px"></a>` : `<a href="${esc(m.body.fileUrl)}" target="_blank" rel="noopener">📎 ${esc(m.body.fileName || 'file')} – open</a>`}</div>` : (m.body.mediaId ? `<div class="b in">${/^image\//.test(m.body.mime || '') ? `<img data-media="${esc(m.body.mediaId)}" alt="image">` : `<a href="#" data-mediadl="${esc(m.body.mediaId)}">📎 ${esc(m.body.raw || 'file')} – open</a>`}${m.body.text && !/^\[/.test(m.body.text) ? '<br>' + esc(m.body.text) : ''}</div>` : bubble(tapText(m.body) || m.body.text || `[${m.body.raw || m.type}]`, 'in')) : bubble(m.body, 'out'))).join('')}</div>
     <details id="iprof" style="margin:6px 0"><summary style="font-size:13px"><b>👤 Customer</b> <span id="iprofsum" class="mute"></span></summary><div id="iprofbody" style="font-size:13px;margin-top:6px"></div></details>
     <div id="isum" class="mute" style="font-size:13px"></div>
     <div id="ityping" class="mute" style="font-size:13px;min-height:18px"></div>

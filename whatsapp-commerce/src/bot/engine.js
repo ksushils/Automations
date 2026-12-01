@@ -31,7 +31,7 @@ import { dietAsked, suitable, dietLine, ALLERGY_NOTE } from '../diet.js';
 
 const isWebChat = (ctx) => String(ctx.conv.waId).startsWith('web:');
 import { findTriggeredFlow, startFlow, handleFlowButton, handleFlowAnswer, handleFlowForm, runFlow, getFlow, schedule } from './flows.js';
-import { notify, fetchMedia } from '../whatsapp/cloudApi.js';
+import { notify, fetchMedia, waLabel, waPhone } from '../whatsapp/cloudApi.js';
 import { getDb, json } from '../db.js';
 import { config as appConfig } from '../config.js';
 import { alert } from '../ops.js';
@@ -624,7 +624,7 @@ async function makeQuote(ctx) {
   const Qd = ctx.conv.data.quote || {};
   ctx.conv.state = 'idle';
   ctx.conv.data.quote = null;
-  const phone = Qd.phone || json(ctx.customer?.attributes, {})?.phone || (String(ctx.conv.waId).startsWith('web:') ? null : `+${ctx.conv.waId}`);
+  const phone = Qd.phone || json(ctx.customer?.attributes, {})?.phone || waPhone(ctx.conv.waId);
   const { quote, auto, message } = await createQuote(ctx.tenant, { waId: ctx.conv.waId, name: ctx.customer?.name, email: Qd.email || ctx.customer?.email, phone, request: Qd.request }, { fromChat: true });
   if (auto) return ctx.reply({ type: 'text', text: message }); // fully priced and the shop allows it: the quote now
   const hours = Math.max(1, Number(ctx.S.quotes?.replyHours) || 24);
@@ -642,7 +642,7 @@ function openTicket(ctx) {
   const T = ctx.conv.data.ticket || {};
   ctx.conv.state = 'idle';
   ctx.conv.data.ticket = null;
-  const phone = T.phone || json(ctx.customer?.attributes, {})?.phone || (String(ctx.conv.waId).startsWith('web:') ? null : `+${ctx.conv.waId}`);
+  const phone = T.phone || json(ctx.customer?.attributes, {})?.phone || waPhone(ctx.conv.waId);
   const tk = createTicket(ctx.tenant, { waId: ctx.conv.waId, name: ctx.customer?.name, email: T.email || ctx.customer?.email, phone, description: T.description, channel: String(ctx.conv.waId).startsWith('web:') ? 'website' : 'whatsapp' });
   import('../ai/direct.js').then(({ summarizeChat }) => summarizeChat(ctx.tenant, ctx.conv.waId)).then((s) => s && getDb().prepare('UPDATE tickets SET summary = ? WHERE id = ?').run(s, tk.id)).catch(() => {});
   const team = teamStatus(ctx.S);
@@ -925,8 +925,8 @@ function handover(ctx, text) {
   ctx.reply({ type: 'text', text: text || `🙋 A member of our team will reply here shortly${ctx.S.business.supportHours ? ` (${ctx.S.business.supportHours})` : ''}.${(ctx.conv.cart || []).length ? ' Your cart is saved.' : ''}\n\nWant an answer now? Type *menu* to go back to the assistant.` });
   if (String(ctx.conv.waId).startsWith('qa:')) return; // automatic answer check: nobody to alert
   const staff = ctx.S.notifications?.staffWaIds || [];
-  for (const s of staff) staffAlert(ctx.tenant, String(s).replace(/\D/g, ''), `🙋 Customer +${ctx.conv.waId} (${ctx.customer.name || 'unknown'}) asked to talk to a person. Reply from the dashboard.`, ctx.rawSend);
-  const who = String(ctx.conv.waId).startsWith('web:') ? 'A website visitor' : `Customer +${ctx.conv.waId}`;
+  for (const s of staff) staffAlert(ctx.tenant, String(s).replace(/\D/g, ''), `🙋 Customer ${waLabel(ctx.conv.waId)} (${ctx.customer.name || 'unknown'}) asked to talk to a person. Reply from the dashboard.`, ctx.rawSend);
+  const who = String(ctx.conv.waId).startsWith('web:') ? 'A website visitor' : `Customer ${waLabel(ctx.conv.waId)}`;
   pushTeam(ctx.tenant, { title: '🙋 A customer wants a person', body: `${ctx.customer.name || who} is waiting in the chat`, url: '/admin/#inbox', tag: `human-${ctx.conv.waId}` }).catch(() => {});
   emailShop(ctx.tenant, 'A customer wants to talk to a person', `🙋 ${who} (${ctx.customer.name || 'name unknown'}) asked to talk to a person.\nReply from the Inbox in your dashboard.`, { button: 'Open the Inbox' }).catch(() => {});
 }
@@ -1491,8 +1491,8 @@ export async function handleInbound(tenant, event, send) {
       const unpaid = getDb().prepare("SELECT id, store_order_name FROM orders WHERE tenant_id = ? AND wa_id = ? AND payment_status = 'unpaid' AND payment_method = 'bank_transfer' AND status != 'cancelled' ORDER BY id DESC LIMIT 1").get(tenant.id, conv.waId);
       if (unpaid) getDb().prepare("UPDATE orders SET notes = TRIM(COALESCE(notes, '') || ' [payment proof received ' || datetime('now') || ']'), updated_at = datetime('now') WHERE id = ?").run(unpaid.id);
       ctx.reply({ type: 'text', text: unpaid ? `Thanks! 🙏 We've received your payment proof for order *${unpaid.store_order_name}* and will confirm shortly.` : 'Thanks! 🙏 A member of our team will check this shortly.' });
-      for (const s of tenant.settings.notifications?.staffWaIds || []) staffAlert(tenant, String(s).replace(/\D/g, ''), `📎 Customer +${conv.waId} sent a ${event.type}${unpaid ? ` – payment proof for ${unpaid.store_order_name}` : ''}. View it in the dashboard inbox.`, send);
-      if (unpaid) emailShop(tenant, `Payment proof for order ${unpaid.store_order_name}`, `📎 Customer +${conv.waId} sent a ${event.type} as payment proof for order ${unpaid.store_order_name}.\nCheck it in the Inbox, then mark the order paid.`, { button: 'Open the Inbox' }).catch(() => {});
+      for (const s of tenant.settings.notifications?.staffWaIds || []) staffAlert(tenant, String(s).replace(/\D/g, ''), `📎 Customer ${waLabel(conv.waId)} sent a ${event.type}${unpaid ? ` – payment proof for ${unpaid.store_order_name}` : ''}. View it in the dashboard inbox.`, send);
+      if (unpaid) emailShop(tenant, `Payment proof for order ${unpaid.store_order_name}`, `📎 Customer ${waLabel(conv.waId)} sent a ${event.type} as payment proof for order ${unpaid.store_order_name}.\nCheck it in the Inbox, then mark the order paid.`, { button: 'Open the Inbox' }).catch(() => {});
     } else if (event.kind === 'text' && event.text) {
       await handleText(ctx, event.text);
     } else {

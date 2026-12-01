@@ -11,7 +11,8 @@ import { config as appConfig } from '../config.js';
 import { getDb } from '../db.js';
 import { createCheckoutSession } from '../payments/stripe.js';
 import { tellTeam } from '../extras.js';
-import { voucherSettings, voucherPayWay, voucherPayLink, createVoucher, voucherLabel } from '../rewards.js';
+import { waLabel } from '../whatsapp/cloudApi.js';
+import { voucherSettings, voucherPayWay, voucherPayLink, createVoucher, voucherLabel, voucherMoney } from '../rewards.js';
 
 export const VOUCHER_STATES = ['gv_amount', 'gv_to', 'gv_msg', 'gv_from', 'gv_email'];
 // "I'd like to buy a gift voucher", "do you do gift cards?", "voucher for my dad's birthday" – not "I have a voucher code"
@@ -22,7 +23,7 @@ const REDEEM = /\b(have|got|use|using|redeem|apply|enter|my) (a |an |the |my )?(
 export const wantsVoucher = (S, text) => !!voucherSettings(S) && (VOUCHER_WORDS.test(String(text).trim()) || (VOUCHER_INTENT.test(text) && !REDEEM.test(text)));
 
 const sym = (ctx) => ctx.S.business?.currencySymbol || '£';
-const amt = (ctx, n) => `${sym(ctx)}${Number(n).toFixed(Number(n) % 1 ? 2 : 0)}`;
+const amt = (ctx, n) => voucherMoney(sym(ctx), n);
 const isWeb = (ctx) => String(ctx.conv.waId).startsWith('web:');
 const skip = [{ id: 'gv:skip', title: '➡️ Skip' }];
 const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -123,7 +124,7 @@ async function pay(ctx) {
   delete ctx.conv.data.gv;
   ctx.conv.state = 'idle';
   const label = voucherLabel(ctx.S, { ...v, kind: G.kind, title: G.title });
-  const who = G.sender || (isWeb(ctx) ? 'Website visitor' : `+${ctx.conv.waId}`);
+  const who = G.sender || waLabel(ctx.conv.waId, { web: 'Website visitor' });
   const details = `${label}${G.recipient ? ` for ${G.recipient}` : ''} · ordered by ${who}${G.email ? ` (${G.email})` : ''}`;
   if (way === 'stripe') {
     try {

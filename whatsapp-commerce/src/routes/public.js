@@ -13,6 +13,7 @@ import { handlePlatformStripeEvent } from '../platform.js';
 import { renderLegal } from '../legal.js';
 import { createSender, notify } from '../whatsapp/cloudApi.js';
 import { getDb } from '../db.js';
+import * as voucherHelpers from '../rewards.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -192,7 +193,8 @@ export function renderVoucher(tenant, v) {
   const S = tenant.settings;
   const sym = S.business?.currencySymbol || '£';
   const color = /^#[0-9a-f]{3,8}$/i.test(S.storefront?.brandColor || S.webchat?.color || '') ? (S.storefront?.brandColor || S.webchat.color) : '#1a7f4b';
-  const what = v.kind === 'experience' && v.title ? esc(v.title) : `${esc(sym)}${Number(v.value).toFixed(2)}`;
+  const { voucherMoney, onlineCheckout } = voucherHelpers;
+  const what = v.kind === 'experience' && v.title ? esc(v.title) : esc(voucherMoney(sym, v.value));
   const until = v.expires_at ? new Date(v.expires_at + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
   const site = /^https?:\/\//.test(S.business?.website || '') ? S.business.website : '';
   const terms = String(S.vouchers?.terms || '').slice(0, 400);
@@ -206,7 +208,7 @@ export function renderVoucher(tenant, v) {
 <div class="v"><div class="top"><small>Gift voucher</small><h1>${esc(S.business.name)}</h1></div><div class="mid">
 <p class="what">${what}</p>${v.recipient ? `<p class="row"><b>For:</b> ${esc(v.recipient)}</p>` : ''}${v.sender ? `<p class="row"><b>From:</b> ${esc(v.sender)}</p>` : ''}
 ${v.message ? `<div class="msg">${esc(v.message)}</div>` : ''}<div class="code">${esc(v.code)}</div></div>
-<div class="foot">${until ? `Valid until ${esc(until)}. ` : ''}${v.kind === 'experience' ? 'Quote the code when booking.' : `Worth ${esc(sym)}${Number(v.value).toFixed(2)} – quote the code when booking or enter it at checkout.`}${site ? ` <a href="${esc(site)}">${esc(site.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : ''}${terms ? `<br>${esc(terms)}` : ''}</div></div>
+<div class="foot">${until ? `Valid until ${esc(until)}. ` : ''}${v.kind === 'experience' ? 'Quote the code when booking.' : `Worth ${esc(voucherMoney(sym, v.value))} – quote the code when booking${onlineCheckout(S) ? ' or enter it at checkout' : ''}.`}${site ? ` <a href="${esc(site)}">${esc(site.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : ''}${terms ? `<br>${esc(terms)}` : ''}</div></div>
 <button onclick="print()">🖨️ Print or save as PDF</button></html>`;
 }
 

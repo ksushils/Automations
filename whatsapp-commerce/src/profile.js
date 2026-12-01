@@ -21,7 +21,7 @@ export function customerProfile(tenantId, waId) {
     channel: String(waId).startsWith('web:') ? 'website' : 'whatsapp',
     name: c?.name || null,
     email: c?.email || null,
-    phone: attrs.phone || (String(waId).startsWith('web:') ? null : `+${waId}`),
+    phone: attrs.phone || (/^\d{6,16}$/.test(String(waId)) ? `+${waId}` : null), // not a website chat or a username-only WhatsApp user
     tags: json(c?.tags, []) || [],
     notes: String(attrs.notes || ''),
     marketing: !!c?.opted_in_marketing,
