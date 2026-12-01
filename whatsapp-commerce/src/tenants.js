@@ -89,7 +89,7 @@ export function defaultSettings(name) {
       questions: '', // one per line, * at the end = required (e.g. "Any allergies?")
     },
     missedCall: { enabled: false, key: '', message: '', template: '', language: 'en_GB' }, // src/missedCall.js
-    vouchers: { enabled: false, amounts: [10, 25, 50] }, // gift vouchers sold in the chat (needs Stripe) – src/rewards.js
+    vouchers: { enabled: false, amounts: [25, 50, 100], ownAmount: true, min: 10, max: 500, experiences: [], validityMonths: 12, terms: '' }, // gift vouchers sold in the chat – src/bot/giftVoucher.js
     referral: { enabled: false, value: 5 }, // "give £5, get £5" friend codes – src/rewards.js
     loyalty: { enabled: false, stamps: 10, rewardValue: 5, minSpend: 0, label: '' }, // stamp card (src/loyalty.js)
     results: { marketplaceRate: 14 }, // "commission kept" compares with a delivery app taking this % (src/wins.js)

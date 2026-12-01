@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import { getDb } from './db.js';
 import { getTenant } from './tenants.js';
+import { config as appConfig } from './config.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
 
 const code = (prefix) => `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -20,36 +21,111 @@ const kvSet = (k, v) => getDb().prepare('INSERT INTO kv (key, value) VALUES (?, 
 const usedOnOrder = (tenantId, c) => !!getDb().prepare("SELECT 1 FROM orders WHERE tenant_id = ? AND UPPER(promo_code) = UPPER(?) AND status != 'cancelled' LIMIT 1").get(tenantId, c);
 
 // ---------- gift vouchers ----------
-export function voucherAmounts(S) {
-  if (!S?.vouchers?.enabled || !S.payments?.stripe?.secretKey) return [];
-  const a = (Array.isArray(S.vouchers.amounts) ? S.vouchers.amounts : String(S.vouchers.amounts || '').split(',')).map(Number).filter((n) => n >= 5 && n <= 500);
-  return (a.length ? a : [10, 25, 50]).slice(0, 3);
+// settings.vouchers = { enabled, amounts: [25, 50, 100], ownAmount: true, min: 10, max: 500,
+//   experiences: [{ name, price, description }], validityMonths: 12, terms: '' }
+// Sold in the chat (src/bot/giftVoucher.js). Paid by the shop's Stripe when it has a key; otherwise by its payment
+// link or bank transfer, or the team sends a payment link – then the owner taps "Mark paid" and the code goes out.
+const VOUCHER_COLS = { kind: "TEXT DEFAULT 'amount'", title: 'TEXT', recipient: 'TEXT', sender: 'TEXT', message: 'TEXT', email: 'TEXT', expires_at: 'TEXT', pay_method: 'TEXT', view_key: 'TEXT' };
+const readyDbs = new WeakSet();
+export function voucherTable(db = getDb()) {
+  if (readyDbs.has(db)) return db;
+  const have = new Set(db.prepare('PRAGMA table_info(gift_vouchers)').all().map((c) => c.name));
+  for (const [col, def] of Object.entries(VOUCHER_COLS)) if (!have.has(col)) db.exec(`ALTER TABLE gift_vouchers ADD COLUMN ${col} ${def}`);
+  readyDbs.add(db);
+  return db;
 }
 
-/** A voucher waiting for payment. → { id, code, value } */
-export function createVoucher(tenantId, buyerWaId, value) {
+const nums = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+/** The shop's voucher options, cleaned. null when vouchers are off. */
+export function voucherSettings(S) {
+  const V = S?.vouchers;
+  if (!V?.enabled) return null;
+  const min = Math.max(1, Number(V.min) || 10);
+  const max = Math.max(min, Math.min(Number(V.max) || 500, 5000));
+  const amounts = nums(V.amounts).filter((n) => n >= min && n <= max).slice(0, 3);
+  const experiences = (Array.isArray(V.experiences) ? V.experiences : []).filter((e) => e && String(e.name || '').trim() && Number(e.price) > 0)
+    .slice(0, 9).map((e) => ({ name: String(e.name).trim().slice(0, 80), price: Math.round(Number(e.price) * 100) / 100, description: String(e.description || '').trim().slice(0, 200) }));
+  return { amounts: amounts.length || V.ownAmount === false ? amounts : [25, 50, 100].filter((n) => n >= min && n <= max), own: V.ownAmount !== false, min, max, experiences,
+    months: Math.max(1, Math.min(Number(V.validityMonths) || 12, 60)), terms: String(V.terms || '').trim().slice(0, 400) };
+}
+/** Kept for older callers: the preset amounts when vouchers are on. */
+export function voucherAmounts(S) { return voucherSettings(S)?.amounts || []; }
+
+/** How a voucher is paid for at this shop: stripe | link | bank | team. */
+export function voucherPayWay(S) {
+  if (S.payments?.stripe?.secretKey) return 'stripe';
+  if ((S.ordering?.paymentMethods || []).includes('payment_link') && /^https:\/\//.test(S.ordering?.paymentLinkUrl || '')) return 'link';
+  if (String(S.ordering?.bankDetails || '').trim()) return 'bank';
+  return 'team';
+}
+export const voucherPayLink = (S, v) => String(S.ordering.paymentLinkUrl).replace(/\{total\}/g, Number(v.value).toFixed(2)).replace(/\{order\}/g, encodeURIComponent(v.code));
+
+/** A voucher waiting for payment. → { id, code, value, ... } */
+export function createVoucher(tenantId, buyerWaId, value, d = {}) {
+  voucherTable();
   const c = code('GIFT');
-  const id = Number(getDb().prepare("INSERT INTO gift_vouchers (tenant_id, code, value, buyer_wa_id, status) VALUES (?, ?, ?, ?, 'unpaid')").run(tenantId, c, value, buyerWaId).lastInsertRowid);
-  return { id, code: c, value };
+  const months = Number(d.months) || 12;
+  const expires = new Date(); expires.setMonth(expires.getMonth() + months);
+  const key = crypto.randomBytes(9).toString('base64url');
+  const id = Number(getDb().prepare("INSERT INTO gift_vouchers (tenant_id, code, value, buyer_wa_id, status, kind, title, recipient, sender, message, email, expires_at, pay_method, view_key) VALUES (?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(tenantId, c, value, buyerWaId, d.kind || 'amount', d.title || null, d.recipient || null, d.sender || null, d.message || null, d.email || null, expires.toISOString().slice(0, 10), d.payMethod || null, key).lastInsertRowid);
+  return { id, code: c, value, view_key: key, expires_at: expires.toISOString().slice(0, 10) };
 }
 
-/** Stripe says it's paid: mark it and send the code to the buyer (once). Returns true when it was a voucher. */
+export const getVoucher = (tenantId, id) => voucherTable().prepare('SELECT * FROM gift_vouchers WHERE id = ? AND tenant_id = ?').get(id, tenantId) || null;
+export const voucherUrl = (tenantId, v) => `${appConfig.publicUrl}/v/${encodeURIComponent(tenantId)}/${v.code}?k=${v.view_key}`;
+export function voucherLabel(S, v) {
+  const sym = S.business?.currencySymbol || '£';
+  return v.kind === 'experience' && v.title ? `${v.title} (${sym}${Number(v.value).toFixed(2)})` : `${sym}${Number(v.value).toFixed(2)} gift voucher`;
+}
+
+/** Paid (Stripe, or the owner's "Mark paid"): send the code and the voucher page to the buyer, once, and tell the team. */
+export async function deliverVoucher(tenant, id, send = createSender(tenant)) {
+  const v = getVoucher(tenant.id, id);
+  if (!v) return false;
+  if (v.status === 'paid') return true;
+  getDb().prepare("UPDATE gift_vouchers SET status = 'paid', paid_at = datetime('now') WHERE id = ?").run(id);
+  const S = tenant.settings;
+  const sym = S.business?.currencySymbol || '£';
+  const shop = S.business?.name || 'us';
+  const url = v.view_key ? voucherUrl(tenant.id, v) : '';
+  const until = v.expires_at ? ` Valid until ${new Date(v.expires_at + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.` : '';
+  const use = v.kind === 'experience' ? 'Quote this code when booking.' : `Use the code at checkout or quote it when booking (up to ${sym}${Number(v.value).toFixed(2)}).`;
+  const text = `🎁 Thank you! Here's your ${voucherLabel(S, v)} for ${shop}${v.recipient ? `, for ${v.recipient}` : ''}:\n\n*${v.code}*\n\n${use}${until}${url ? `\n\nPrint or forward the voucher: ${url}` : '\n\nForward this message to the lucky person.'}`;
+  await notify(tenant, v.buyer_wa_id, { type: 'text', text }, null, send).catch((e) => console.warn('[voucher]', e.message));
+  if (v.email) {
+    const { sendEmail, emailConfigured } = await import('./email.js');
+    if (emailConfigured()) await sendEmail({ to: v.email, subject: `Your gift voucher for ${shop} – ${v.code}`, text, tenantId: tenant.id, topic: 'gift-voucher' }).catch((e) => console.warn('[voucher email]', e.message));
+  }
+  const { tellTeam } = await import('./extras.js');
+  tellTeam(tenant, `🎁 Gift voucher paid – ${v.code}`, `${voucherLabel(S, v)}${v.recipient ? ` for ${v.recipient}` : ''}${v.sender ? ` from ${v.sender}` : ''}${v.message ? `\n"${String(v.message).slice(0, 200)}"` : ''}\nPaid by ${v.pay_method === 'stripe' || !v.pay_method ? 'card (Stripe)' : 'you marked it paid'}.`, send);
+  return true;
+}
+
+/** Stripe says it's paid. Returns true when it was a voucher. */
 export async function voucherPaid(tenant, session, send = createSender(tenant)) {
   const id = Number(session?.metadata?.voucher_id);
   if (!id) return false;
-  const v = getDb().prepare('SELECT * FROM gift_vouchers WHERE id = ? AND tenant_id = ?').get(id, tenant.id);
-  if (!v || v.status === 'paid') return true;
-  getDb().prepare("UPDATE gift_vouchers SET status = 'paid', paid_at = datetime('now') WHERE id = ?").run(id);
-  const sym = tenant.settings.business?.currencySymbol || '£';
-  const shop = tenant.settings.business?.name || 'us';
-  await notify(tenant, v.buyer_wa_id, { type: 'text', text: `🎁 Thank you! Here's your ${sym}${Number(v.value).toFixed(2)} gift voucher for ${shop}:\n\n*${v.code}*\n\nForward this message to the lucky person. They type the code at checkout (one order, up to ${sym}${Number(v.value).toFixed(2)}).` }, null, send).catch((e) => console.warn('[voucher]', e.message));
+  await deliverVoucher(tenant, id, send);
   return true;
+}
+
+export function listVouchers(tenantId, { limit = 100 } = {}) {
+  return voucherTable().prepare('SELECT id, code, value, status, kind, title, recipient, sender, message, email, expires_at, pay_method, buyer_wa_id, paid_at, created_at FROM gift_vouchers WHERE tenant_id = ? ORDER BY id DESC LIMIT ?').all(tenantId, limit)
+    .map((v) => ({ ...v, used: v.status === 'paid' && usedOnOrder(tenantId, v.code) }));
+}
+
+/** The owner cancels an unpaid voucher. */
+export function cancelVoucher(tenantId, id) {
+  return getDb().prepare("UPDATE gift_vouchers SET status = 'cancelled' WHERE id = ? AND tenant_id = ? AND status = 'unpaid'").run(id, tenantId).changes > 0;
 }
 
 export function findVoucher(tenantId, c) {
   if (!/^GIFT-[0-9A-F]{6}$/i.test(String(c || '').trim())) return null;
-  const v = getDb().prepare("SELECT * FROM gift_vouchers WHERE tenant_id = ? AND UPPER(code) = UPPER(?) AND status = 'paid'").get(tenantId, String(c).trim());
-  return v ? { code: v.code, value: v.value, used: usedOnOrder(tenantId, v.code) } : null;
+  const v = voucherTable().prepare("SELECT * FROM gift_vouchers WHERE tenant_id = ? AND UPPER(code) = UPPER(?) AND status = 'paid'").get(tenantId, String(c).trim());
+  if (!v) return null;
+  const expired = !!v.expires_at && v.expires_at < new Date().toISOString().slice(0, 10);
+  return { code: v.code, value: v.value, used: usedOnOrder(tenantId, v.code), expired, expires_at: v.expires_at, kind: v.kind, title: v.title };
 }
 
 // ---------- referrals ----------

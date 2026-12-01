@@ -1,3 +1,4 @@
+import { voucherSettings } from '../rewards.js';
 import { config } from '../config.js';
 import { areaPrompt } from '../serviceArea.js';
 import { DifyConsole, consoleConfigured } from './console.js';
@@ -27,9 +28,9 @@ export function buildPrompt(tenant) {
   const bookable = (S.bookings?.services || []).map((x) => x?.name).filter(Boolean);
   const bookFact = inChatBookings ? `${bookable.length ? `These can be booked right here in the chat: ${bookable.join(', ')}.` : 'Bookings can be made right here in the chat.'} When someone wants one of those, tell them to type *book* (or tap "${S.business.bookingButton || '📅 Book now'}") and they'll pick a day and a time. Never confirm a booking or a time yourself – only the booking steps do that.` : null;
   const facts = bookings ? [
-    'This business takes bookings and enquiries on its website. Nothing is sold or ordered in this chat: never offer a basket, cart or checkout, and never take payment details.',
+    `This business takes bookings and enquiries on its website. Nothing ${S.vouchers?.enabled ? 'else ' : ''}is sold or ordered in this chat${S.vouchers?.enabled ? ' (gift vouchers are the one exception – see below)' : ''}: never offer a basket, cart or checkout, and never take payment details.`,
     bookFact,
-    (bookFact ? 'For anything else (other bookings, vouchers, quotes), ' : 'When someone wants to book, buy a voucher or get a quote, ') + 'give them the right page link from the shop\'s information' + (S.business.bookingUrl ? ` (bookings: ${S.business.bookingUrl})` : '') + ', or offer a person from the team.',
+    (S.vouchers?.enabled ? (bookFact ? 'For anything else (other bookings, quotes), ' : 'When someone wants to book or get a quote, ') : (bookFact ? 'For anything else (other bookings, vouchers, quotes), ' : 'When someone wants to book, buy a voucher or get a quote, ')) + 'give them the right page link from the shop\'s information' + (S.business.bookingUrl ? ` (bookings: ${S.business.bookingUrl})` : '') + ', or offer a person from the team.',
     'Prices, dates and availability: only quote what the shop\'s information says, and say dates and availability are confirmed when booking.',
     S.business.supportHours && `Team support hours (when a person replies in this chat, NOT the business's opening hours; for opening hours use only the shop's information, and if it doesn't say, offer to check): ${S.business.supportHours}.`,
   ].filter(Boolean) : ownCheckout ? [
@@ -46,6 +47,8 @@ export function buildPrompt(tenant) {
 
   // what the owner set elsewhere in Settings is shop information too (the 30-test Grok run: "I can't see any offers")
   if (S.store?.type !== 'none' && S.returns?.enabled !== false) facts.push(`Returns and refunds: ${S.returns?.policy ? `${String(S.returns.policy).slice(0, 400)} ` : ''}Customers can start a return or refund request right here in the chat by typing *return*; the team then decides.`);
+  const gv = voucherSettings(S);
+  if (gv) facts.push(`Gift vouchers are sold right here in the chat${gv.amounts.length || gv.own ? ` – any amount from ${sym}${gv.min} to ${sym}${gv.max}` : ''}${gv.experiences.length ? `${gv.amounts.length || gv.own ? ', or' : ' –'} as an experience: ${gv.experiences.map((e) => `${e.name} (${sym}${e.price})`).join(', ')}` : ''}, valid ${gv.months} months, personalised with the person's name and a message. When someone wants one, tell them to type *gift voucher* (or tap 🎁 Gift voucher) and you'll set it up and take payment here – don't send them to a web page for it.`);
   if (S.promote?.offer) facts.push(`Current offer (quote it word for word): ${String(S.promote.offer).slice(0, 200)}`);
   return `You are ${ai.assistantName || 'the shopping assistant'} for {{store_name}}, chatting with {{customer_name}} on WhatsApp. Prices are in {{currency}}.
 ${ai.about ? `\nAbout the shop: ${ai.about}\n` : ''}

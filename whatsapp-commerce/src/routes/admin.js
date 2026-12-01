@@ -778,6 +778,25 @@ export function adminRouter() {
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   }));
 
+  // Gift vouchers sold in the chat (src/rewards.js): list; Mark paid (sends the code) or cancel an unpaid one
+  r.get('/tenants/:tenantId/vouchers', requireTenant, wrap(async (req, res) => {
+    const { listVouchers } = await import('../rewards.js');
+    res.json({ vouchers: listVouchers(req.tenant.id, { limit: Math.min(Number(req.query.limit) || 100, 300) }) });
+  }));
+  r.post('/tenants/:tenantId/vouchers/:voucherId', requireTenant, wrap(async (req, res) => {
+    const { getVoucher, deliverVoucher, cancelVoucher } = await import('../rewards.js');
+    const id = Number(req.params.voucherId);
+    const v = getVoucher(req.tenant.id, id);
+    if (!v) return res.status(404).json({ error: 'not found' });
+    if (req.body?.action === 'paid') {
+      if (v.status !== 'unpaid') return res.status(400).json({ error: `This voucher is already ${v.status}.` });
+      await deliverVoucher(req.tenant, id);
+      return res.json({ ok: true });
+    }
+    if (req.body?.action === 'cancel') return cancelVoucher(req.tenant.id, id) ? res.json({ ok: true }) : res.status(400).json({ error: 'Only unpaid vouchers can be cancelled.' });
+    res.status(400).json({ error: 'action must be paid or cancel' });
+  }));
+
   // Conversations / inbox
   // light check every few seconds from the dashboard: the newest customer message and how many chats wait for a person
   r.get('/tenants/:tenantId/inbox/pulse', requireTenant, (req, res) => {

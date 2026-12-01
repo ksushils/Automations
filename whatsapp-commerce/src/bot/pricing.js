@@ -51,6 +51,7 @@ export function validatePromo(tenant, code, { sub, waId, now = new Date() }) {
   if (!promo) {
     // a gift voucher (anyone, once) or a friend's referral code (first order only)
     const g = findVoucher(tenant.id, code);
+    if (g?.expired && !g.used) return { ok: false, reason: `Gift voucher ${g.code} expired on ${g.expires_at}.` };
     if (g && !g.used) return { ok: true, promo: { code: g.code, type: 'fixed', value: g.value }, discount: Math.min(round(g.value), sub), freeDelivery: false };
     if (g?.used) return { ok: false, reason: `Gift voucher ${g.code} has already been used.` };
     const ref = checkReferral(tenant, code, waId);

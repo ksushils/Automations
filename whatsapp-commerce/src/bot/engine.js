@@ -23,7 +23,8 @@ import { promoteAfterAnswer } from '../promote.js';
 import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
 import { captureLead } from '../leads.js';
 import { readSourceTag } from '../printKit.js';
-import { voucherAmounts, createVoucher, referralValue, referralCode, findVoucher } from '../rewards.js';
+import { voucherSettings, referralValue, referralCode, findVoucher } from '../rewards.js';
+import { VOUCHER_STATES, wantsVoucher, startVoucher, voucherAction, voucherText } from './giftVoucher.js';
 import { createCheckoutSession } from '../payments/stripe.js';
 import { payTrustLine } from './ordering.js';
 import { dietAsked, suitable, dietLine, ALLERGY_NOTE } from '../diet.js';
@@ -105,7 +106,7 @@ export function openerFor(S, url) {
 }
 
 // ---------- the shop's own welcome menu (Settings → Welcome menu) ----------
-export const MENU_ACTIONS = ['answer', 'link', 'book', 'status', 'browse', 'ask', 'human', 'cart', 'callback', 'ticket', 'quiz', 'quote'];
+export const MENU_ACTIONS = ['answer', 'link', 'book', 'status', 'browse', 'ask', 'human', 'cart', 'callback', 'ticket', 'quiz', 'quote', 'voucher'];
 export function menuOptions(S) {
   const W = S.welcomeMenu;
   if (!W?.enabled) return [];
@@ -126,7 +127,10 @@ async function runMenuOption(ctx, i) {
   const v = String(o.value || '').trim();
   switch (o.action) {
     case 'answer': return ctx.reply({ type: 'text', text: v });
+    case 'voucher': return startVoucher(ctx) || handleText(ctx, 'gift vouchers');
     case 'link': {
+      // a "Gift vouchers" link while vouchers are sold in the chat: sell it here instead of sending them away
+      if (voucherSettings(ctx.S) && /gift|voucher/i.test(`${o.label} ${v}`) && startVoucher(ctx)) return;
       // answer in the chat first (from the shop's own pages), then the page, then "how can we help?"
       const label = String(o.label).replace(/^[^\p{L}\p{N}]+/u, '').trim();
       const summary = await topicSummary(ctx, o, { ai: (l, u) => summarizeTopic(ctx, l, u) }).catch(() => null);
@@ -1030,20 +1034,7 @@ async function handleAction(ctx, id) {
       co.tip = p > 0 && tipPercents(ctx.S.ordering).includes(p) ? { percent: p } : null;
       return nextCheckoutStep(ctx);
     }
-    case 'gv': { // buy a gift voucher of this amount
-      const value = Number(arg);
-      const stripe = ctx.S.payments?.stripe;
-      if (!voucherAmounts(ctx.S).includes(value) || !stripe?.secretKey) return ctx.reply(mainMenu(ctx));
-      const v = createVoucher(ctx.tenant.id, ctx.conv.waId, value);
-      try {
-        const s = await createCheckoutSession({ secretKey: stripe.secretKey, amount: value, currency: ctx.S.business.currency || 'GBP', orderRef: v.code, description: `Gift voucher – ${ctx.S.business.name}`, successUrl: `${appConfig.publicUrl}/s/${ctx.tenant.id}?voucher=paid`, cancelUrl: `${appConfig.publicUrl}/s/${ctx.tenant.id}`, metadata: { tenant_id: ctx.tenant.id, voucher_id: String(v.id) } });
-        getDb().prepare('UPDATE gift_vouchers SET stripe_session_id = ? WHERE id = ?').run(s.id, v.id);
-        return ctx.reply({ type: 'cta', text: `🎁 ${money(value, ctx.S.business.currencySymbol || '£')} gift voucher. Pay below – your code arrives here as soon as it's paid.\n${payTrustLine({ stripe: true })}`, buttonText: 'Pay now', url: s.url });
-      } catch (e) {
-        console.warn('[voucher]', e.message);
-        return ctx.reply({ type: 'buttons', text: 'Sorry, vouchers can\'t be paid for right now. Please try again later, or ask our team.', buttons: [{ id: 'human', title: '🙋 Ask the team' }] });
-      }
-    }
+    case 'gv': return voucherAction(ctx, arg); // selling a gift voucher (src/bot/giftVoucher.js)
     case 'qskip': return ctx.conv.data.checkout ? answerQuestion(ctx, null) : ctx.reply(mainMenu(ctx));
     case 'confirm': return confirmOrder(ctx);
     case 'cancel': ctx.conv.state = 'idle'; delete ctx.conv.data.checkout; return ctx.reply(mainMenu(ctx, 'Checkout cancelled — your cart is still saved.'));
@@ -1206,6 +1197,9 @@ async function handleText(ctx, raw) {
   if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) return extrasStep(ctx, null, text);
   // returns: the steps that need typing (order number, what's wrong), then "I want to return…" from anywhere
   if (['return_ref', 'return_note'].includes(ctx.conv.state) && !COMMANDS.has(t) && !['menu', 'cancel'].includes(t)) return returnText(ctx, text);
+  // gift vouchers: the typed steps (amount, names, message, email), then "I'd like to buy a gift voucher" from anywhere
+  if (VOUCHER_STATES.includes(ctx.conv.state) && !COMMANDS.has(t) && !['menu', 'cancel'].includes(t)) { const r = voucherText(ctx, text); if (r !== false) return r; }
+  if (wantsVoucher(ctx.S, text)) return startVoucher(ctx);
   if (returnsOn(ctx.S) && (RETURN_INTENT.test(text) || /^(return|returns|refund|start a return)$/.test(t))) return returnAction(ctx, 'ret');
   if (returnsOn(ctx.S) && /\b(arrived|came|is|was|it's|its)\s+(damaged|broken|faulty|smashed|cracked|wrong)\b|\bwrong (item|size|colou?r|order|product)\b/i.test(text) && ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length) {
     return ctx.reply({ type: 'buttons', text: "I'm really sorry about that. 😔 I can start a return or refund request for you now, or get someone from the team.", buttons: [{ id: 'ret', title: '↩️ Start a return' }, { id: 'human', title: '🙋 Talk to a person' }] });
@@ -1321,10 +1315,6 @@ async function handleText(ctx, raw) {
   }
 
   // Gift vouchers and friend codes (src/rewards.js)
-  if (/^(gift ?(voucher|card)s?|buy a (gift )?(voucher|gift card)|vouchers?)$/.test(t) && voucherAmounts(ctx.S).length) {
-    const sym = ctx.S.business.currencySymbol || '£';
-    return ctx.reply({ type: 'buttons', text: `🎁 A gift voucher for ${ctx.S.business.name}. Pick an amount – you pay securely by card and get a code to forward.`, buttons: voucherAmounts(ctx.S).map((a) => ({ id: `gv:${a}`, title: `${sym}${a}` })) });
-  }
   if (/^(refer|refer a friend|my (friend|referral) code|invite a friend)$/.test(t) && referralValue(ctx.S) && !isWebChat(ctx)) {
     const sym = ctx.S.business.currencySymbol || '£';
     const v = money(referralValue(ctx.S), sym);
@@ -1473,7 +1463,7 @@ export async function handleInbound(tenant, event, send) {
   }
 
   try {
-    const busy = ['awaiting_address', 'awaiting_qty', 'choosing_extras', 'return_note', 'order_verify_local', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
+    const busy = [...VOUCHER_STATES, 'awaiting_address', 'awaiting_qty', 'choosing_extras', 'return_note', 'order_verify_local', 'checkout_confirm', 'checkout_slot', 'checkout_tip', 'checkout_question', 'checkout_flow'].includes(conv.state);
     let flow = null;
     if (event.kind === 'action' && event.id.startsWith('flow:')) {
       if (!(await handleFlowButton(ctx, event.id))) ctx.reply(mainMenu(ctx));

@@ -27,7 +27,7 @@ test('gift vouchers: paid → code sent; used once, by anyone', async () => {
   getDb().prepare("INSERT INTO orders (tenant_id, wa_id, status, payment_status, payment_method, fulfilment, items, subtotal, currency, promo_code) VALUES (?, 'y', 'new', 'unpaid', 'cod', 'pickup', '[]', 0, 'GBP', ?)").run(t.id, v.code);
   assert.match(validatePromo(tt, v.code, { sub: 40, waId: 'z' }).reason, /already been used/);
   const r = await say(t, '447700905002', 'gift voucher');
-  assert.deepEqual(ids(r), ['gv:10', 'gv:25']);
+  assert.deepEqual(ids(r), ['gv:amt:10', 'gv:amt:25']);
 });
 
 test('friend codes: a new customer gets £5 off; the friend gets a thank-you code when the order is paid', async () => {
