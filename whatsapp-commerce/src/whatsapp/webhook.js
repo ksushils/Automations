@@ -10,6 +10,7 @@ import { PLANS } from '../tenants.js';
 import { recordStatus, recordReply } from '../campaigns.js';
 import { noteAppActivity, pauseAi } from '../coexistence.js';
 import { routeDemo } from '../demoHost.js';
+import { routeShared } from '../sharedNumber.js';
 
 // Serialise processing per customer so rapid taps don't race each other.
 const queues = new Map();
@@ -190,6 +191,14 @@ export function processWebhookBody(body, { tenantOverride, strict = false } = {}
           continue;
         }
         if (demo?.tenant) { target = demo.tenant; ev = demo.event; }
+        // One number for several of the owner's shops (src/sharedNumber.js): which shop is this chat with?
+        let notice = null;
+        const shared = demo ? null : routeShared(tenant, ev);
+        if (shared?.reply) {
+          if (logMessage(tenant.id, ev.waId, 'in', { type: ev.kind, text: ev.text, id: ev.id, message: m, profileName: ev.profileName || null }, m.id)) jobs.push(send(ev.waId, shared.reply).catch((e) => console.warn('[shared number]', e.message)));
+          continue;
+        }
+        if (shared?.tenant) { target = shared.tenant; ev = shared.event; notice = shared.notice; }
         // Persist first (processed = 0), then handle. logMessage returns false for duplicates (Meta retries).
         // If the server dies mid-reply, recoverUnprocessed() replays it – so a retry being de-duplicated never loses a message.
         const stored = { type: ev.kind, text: ev.text, id: ev.id, raw: m.type, ...(ev.mediaId ? { mediaId: ev.mediaId, mime: ev.mime } : {}), message: m, profileName: ev.profileName || null, ...(target !== tenant ? { viaHost: tenant.id } : {}) };
@@ -198,7 +207,10 @@ export function processWebhookBody(body, { tenantOverride, strict = false } = {}
         recordReply(target.id, ev.waId, { isButton: m.type === 'button' });
         if (ev.kind === 'ignore') continue; // reactions, stickers – nothing to answer
         const out = target === tenant ? send : createSender(tenant, { logAs: target });
-        jobs.push(enqueue(`${target.id}:${ev.waId}`, () => processStored(target, ev, m.id, out, tenant)));
+        jobs.push(enqueue(`${target.id}:${ev.waId}`, async () => {
+          if (notice) await out(ev.waId, { type: 'text', text: notice }).catch((e) => console.warn('[shared number]', e.message));
+          return processStored(target, ev, m.id, out, tenant);
+        }));
       }
       // Coexistence: messages the owner sent from the WhatsApp Business app on their phone
       // Stored as source='phone_app' (free at Meta), and the AI pauses in that chat so the owner and bot don't talk over each other.

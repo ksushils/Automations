@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { config } from '../config.js';
 import { getTenant, bumpUsage, withinLimit, PLANS } from '../tenants.js';
 import { getDb, json } from '../db.js';
+import { helloText, publicNumber } from '../sharedNumber.js';
 import { createSender, logMessage } from '../whatsapp/cloudApi.js';
 import { handleInbound, menuOptions, openerFor, PAGE_OPENERS, DEFAULT_OPENER, shortLabel } from '../bot/engine.js';
 import { enqueue } from '../whatsapp/webhook.js';
@@ -215,12 +216,12 @@ export function webchatRouter() {
   // "Continue on WhatsApp": a one-use code that carries this chat (basket, page, what was said) across
   r.post('/chat/:tenantId/handoff', limiter, (req, res) => {
     const t = getTenant(req.params.tenantId);
-    const num = String(t?.settings?.business?.whatsappNumber || '').replace(/\D/g, '');
+    const num = t ? publicNumber(t) : '';
     const sessionId = String(req.body?.sessionId || '');
     if (!t?.active || !num) return res.status(404).json({ error: 'WhatsApp is not connected for this shop' });
     if (!SESSION.test(sessionId)) return res.status(400).json({ error: 'invalid session' });
     const code = createHandoff(t.id, visitorId(sessionId));
-    const text = `Hi! I'd like to continue my chat from your website (ref ${code})`;
+    const text = `${helloText(t, 'Hi!')} I'd like to continue my chat from your website (ref ${code})`;
     res.json({ code, url: `https://wa.me/${num}?text=${encodeURIComponent(text)}` });
   });
 
@@ -421,7 +422,7 @@ export function webchatRouter() {
       greeting: W.greeting || 'Hi',
       launcher: String(W.launcherText ?? DEFAULT_LAUNCHER).slice(0, 120), // static speech bubble beside the button when the pop-up greeting is off; '' hides it
       opener: openerConfig(t),
-      whatsapp: t.settings.business.whatsappNumber ? String(t.settings.business.whatsappNumber).replace(/\D/g, '') : null,
+      whatsapp: publicNumber(t) || null,
       upload: W.uploads !== false && !isDemo(t),
       sound: W.sound !== false, // a soft ping when a reply arrives (the visitor can mute it)
       preChat: preChatConfig(t),

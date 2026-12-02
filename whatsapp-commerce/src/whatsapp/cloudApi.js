@@ -2,6 +2,7 @@ import { config } from '../config.js';
 import { getDb } from '../db.js';
 import { bumpUsage } from '../tenants.js';
 import { trackMessage } from '../tracking.js';
+import { sendingTenant } from '../sharedNumber.js';
 
 const clip = (s, n) => {
   s = String(s ?? '');
@@ -164,14 +165,15 @@ export function createSender(tenant, { sink, logAs } = {}) {
       return { simulated: true };
     }
     if (String(to).startsWith('web:')) return { web: true }; // website chat visitor: delivered by the widget's polling
-    const { phoneNumberId, accessToken } = tenant.settings.whatsapp;
+    const wire = sendingTenant(tenant); // a shop on a shared number sends from its host's number (src/sharedNumber.js)
+    const { phoneNumberId, accessToken } = wire.settings.whatsapp;
     if (!phoneNumberId || !accessToken) throw new Error('WhatsApp is not configured for this tenant');
     try {
-      return await graphPost(tenant, `${senderId(tenant.settings.whatsapp)}/messages`, toGraphPayload(to, msg));
+      return await graphPost(wire, `${senderId(wire.settings.whatsapp)}/messages`, toGraphPayload(to, msg));
     } catch (e) {
       // Some accounts don't support cta_url / images from certain hosts – fall back to plain text.
       if (msg.type !== 'text' && msg.type !== 'template' && e.status === 400) {
-        return graphPost(tenant, `${senderId(tenant.settings.whatsapp)}/messages`, toGraphPayload(to, { type: 'text', text: toPlainText(msg) }));
+        return graphPost(wire, `${senderId(wire.settings.whatsapp)}/messages`, toGraphPayload(to, { type: 'text', text: toPlainText(msg) }));
       }
       throw e;
     }
@@ -180,6 +182,7 @@ export function createSender(tenant, { sink, logAs } = {}) {
 
 /** Mark as read and show "typing…" until our reply arrives (Cloud API typing indicator). */
 export async function markRead(tenant, messageId, { typing = true } = {}) {
+  tenant = sendingTenant(tenant);
   const { phoneNumberId, accessToken } = tenant.settings.whatsapp;
   if (!phoneNumberId || !accessToken || !messageId) return;
   await graphPost(tenant, `${senderId(tenant.settings.whatsapp)}/messages`, { messaging_product: 'whatsapp', status: 'read', message_id: messageId, ...(typing ? { typing_indicator: { type: 'text' } } : {}) }).catch(() => {});

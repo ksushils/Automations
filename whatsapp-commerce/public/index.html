@@ -1271,9 +1271,10 @@ async function catalogue() {
 // ---------- settings ----------
 // Yes/no settings the server treats as ON when they've never been set: the form must show them as Yes, or pressing
 // Save would quietly switch them off (keep in step with the "!== false" defaults in src/).
-const BOOL_DEFAULT_ON = ['vouchers.ownAmount', 'report.weeklyDigest', 'report.monthlyEmail', 'report.unansweredEmail', 'leads.enabled', 'followUps.enabled', 'ordering.askNote', 'notifications.storeTemplates.abandonedCheckout.requireMarketingConsent', 'bookings.chooseStaff', 'ordering.quickOrder', 'notifications.askOwner', 'promote.enabled', 'returns.enabled'];
+const BOOL_DEFAULT_ON = ['shared.hostIsShop', 'vouchers.ownAmount', 'report.weeklyDigest', 'report.monthlyEmail', 'report.unansweredEmail', 'leads.enabled', 'followUps.enabled', 'ordering.askNote', 'notifications.storeTemplates.abandonedCheckout.requireMarketingConsent', 'bookings.chooseStaff', 'ordering.quickOrder', 'notifications.askOwner', 'promote.enabled', 'returns.enabled'];
 const FIELDS = [
   ['Business', [['business.name', 'Business name'], ['business.currency', 'Currency code (GBP)'], ['business.currencySymbol', 'Currency symbol'], ['business.welcomeMessage', 'Welcome message ({{name}} = first name)', 'textarea'], ['business.supportHours', 'Support hours'], ['business.exampleQuery', 'Example search shown to customers'], ['business.whatsappNumber', 'Public WhatsApp number (for storefront buttons, e.g. 447700900123)'], ['business.timezone', 'Timezone (e.g. Europe/London)'], ['business.tagline', 'Storefront tagline'], ['business.logoUrl', 'Logo image URL'], ['business.customDomain', 'Custom storefront domain (CNAME to this server)'], ['business.bookingUrl', 'Booking page (for "enquiries and bookings" shops)'], ['business.bookingButton', 'Menu button text (bookings shops), e.g. 🛒 How to buy'], ['business.bookingLinkText', 'Link button text (bookings shops), e.g. Shop now']]],
+  ['One WhatsApp number for several of your shops', [['shared.enabled', 'This shop’s WhatsApp number also answers for my other shops (customers pick the shop, or it’s picked from the link they used)', 'bool'], ['shared.shops', 'Business IDs of the other shops on this number (comma). Each of those shops must also choose this number below, in its own Settings', 'csv'], ['shared.intro', 'First message when we need to ask which shop (optional, e.g. 👋 Hi! Which of our shops can I help with?)'], ['shared.hostIsShop', 'This shop is one of the choices too', 'bool'], ['whatsapp.sharedVia', 'Or: use another of my shops’ WhatsApp number – that shop’s business ID (leave empty if this shop has its own number)']]],
   ['WhatsApp Cloud API (Meta)', [['whatsapp.phoneNumberId', 'Phone number ID'], ['whatsapp.wabaId', 'WhatsApp Business Account ID'], ['whatsapp.accessToken', 'Permanent access token (System User)', 'secret'], ['whatsapp.appSecret', 'App secret (verifies webhook signatures)', 'secret'], ['whatsapp.verifyToken', 'Webhook verify token']]],
   ['Store connection', [['store.type', 'Store type (shopify_public = just your Shopify website address)', 'select', ['manual', 'shopify_public', 'shopify', 'woocommerce', 'custom', 'none']], ['store.shopify.domain', 'Shopify domain (yourshop.co.uk or yourshop.myshopify.com)'], ['store.shopify.adminToken', 'Shopify Admin API access token (shpat_…)', 'secret'], ['store.woocommerce.url', 'WooCommerce site URL (https://…)'], ['store.woocommerce.consumerKey', 'WooCommerce consumer key (ck_…)', 'secret'], ['store.woocommerce.consumerSecret', 'WooCommerce consumer secret (cs_…)', 'secret'], ['store.custom.baseUrl', 'Custom VPS store API base URL'], ['store.custom.apiKey', 'Custom store API key', 'secret']]],
   ['AI (Dify)', [['dify.enabled', 'Enable AI replies', 'bool'], ['dify.baseUrl', 'Dify API base URL'], ['dify.apiKey', 'Dify app API key (app-…)', 'secret'], ['dify.mode', 'Mode', 'select', ['assist', 'agent']]]],
@@ -1302,7 +1303,7 @@ const getP = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
 function setP(o, p, v) { const ks = p.split('.'); let c = o; ks.slice(0, -1).forEach((k) => (c = c[k] ||= {})); c[ks.at(-1)] = v; }
 async function settings() {
   const s = S.tenant.settings;
-  $('#app').innerHTML = '<div id="wmcard"></div>' + FIELDS.map(([title, fields]) => `<div class="card"><h2>${title}</h2><div class="row">${fields.map(([p, l, type, opts]) => {
+  $('#app').innerHTML = '<div id="shcard"></div><div id="wmcard"></div>' + FIELDS.map(([title, fields]) => `<div class="card"><h2>${title}</h2><div class="row">${fields.map(([p, l, type, opts]) => {
     const v = getP(s, p);
     let input;
     if (type === 'textarea') input = `<textarea data-f="${p}">${esc(v)}</textarea>`;
@@ -1314,6 +1315,16 @@ async function settings() {
     return `<div><label>${l}</label>${input}</div>`;
   }).join('')}</div></div>`).join('') + '<p><button class="btn" id="saveset">Save settings</button></p>';
   welcomeMenuEditor();
+  // shared WhatsApp number: who shares with whom, and the WhatsApp link to put on each shop's website
+  api(T('/shared')).then((x) => {
+    if (!x.shops.length && !x.usesHost && !x.waitingFor && !x.listed.length) return;
+    const rows = x.shops.map((s) => `<tr><td>${esc(s.name)}<div class="mute">${esc(s.id)}</div></td><td>${s.link ? `<code style="word-break:break-all">${esc(s.link)}</code>` : '<span class="mute">add the public WhatsApp number in Business settings</span>'}</td></tr>`).join('');
+    $('#shcard').innerHTML = `<div class="card"><h2>📱 Shared WhatsApp number</h2><p class="mute">Your business ID: <code>${esc(x.id)}</code></p>`
+      + (x.shops.length ? `<p>This number answers for ${x.shops.length} shops. Customers are asked which shop, unless the link they used says (put each shop's link on its website).</p><div class="tablewrap"><table><tr><th>Shop</th><th>WhatsApp link for its website</th></tr>${rows}</table></div>` : '')
+      + (x.listed.length && !x.shops.length ? `<p class="mute">Listed: ${x.listed.map(esc).join(', ')} – each of those shops still has to choose this number in its own Settings (and this shop needs its WhatsApp connected).</p>` : '')
+      + (x.usesHost ? `<p>✅ This shop uses the WhatsApp number of <b>${esc(x.usesHost.name)}</b>. Its link: <code style="word-break:break-all">${esc(x.link || '')}</code></p>` : '')
+      + (x.waitingFor ? `<p class="mute">⏳ Waiting: the shop <code>${esc(x.waitingFor)}</code> has to add this shop's business ID to its list (and switch sharing on).</p>` : '') + '</div>';
+  }).catch(() => {});
   if ($('#qualifyta')) api(T('/qualify')).then((q) => { if (!q.own && q.text) $('#qualifyta').placeholder = 'Ready-made for your trade:\n' + q.text; }).catch(() => {});
   $('#saveset').onclick = async () => {
     const patch = {};

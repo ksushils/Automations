@@ -7,11 +7,13 @@
  * and a table number is put on the order. Without a WhatsApp number the codes open the shop's order page instead.
  * QR codes are drawn in the browser (qrcode-generator from cdnjs). Nothing here costs anything to run.
  */
+import { helloText, publicNumber } from './sharedNumber.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** The link a code opens: WhatsApp with a tagged first message, or the order page with ?src=. */
 export function kitLink(tenant, { src, text = 'Hi!', publicUrl = '' } = {}) {
-  const number = String(tenant.settings.business?.whatsappNumber || '').replace(/\D/g, '');
+  text = helloText(tenant, text); // "Hi RC Shopper!" on a shared number
+  const number = publicNumber(tenant);
   const tag = src ? ` [src:${src}]` : '';
   if (number.length > 6) return `https://wa.me/${number}?text=${encodeURIComponent(`${text}${tag}`)}`;
   return `${publicUrl}/s/${encodeURIComponent(tenant.id)}${src ? `?src=${encodeURIComponent(src)}` : ''}`;
@@ -30,7 +32,7 @@ export function renderKit(tenant, products = [], { publicUrl = '', tables = 6 } 
   const S = tenant.settings;
   const name = S.business?.name || tenant.name;
   const sym = S.business?.currencySymbol || '£';
-  const wa = String(S.business?.whatsappNumber || '').replace(/\D/g, '').length > 6;
+  const wa = publicNumber(tenant).length > 6;
   const verb = S.store?.type === 'none' ? 'Message us' : 'Order';
   const logo = S.business?.logoUrl ? `<img src="${esc(S.business.logoUrl)}" alt="" style="max-height:70px;max-width:60%">` : '';
   const qr = (link, size) => `<div class="qr" data-qr="${esc(link)}" data-size="${size}"></div>`;

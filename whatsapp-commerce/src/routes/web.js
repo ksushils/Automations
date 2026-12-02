@@ -1,6 +1,7 @@
 import express from 'express';
 import { config } from '../config.js';
 import { getTenant } from '../tenants.js';
+import { sendingTenant, helloText, publicNumber } from '../sharedNumber.js';
 import { getStore } from '../stores/index.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from '../bot/state.js';
 import { placeOrder, receiptUrl, paymentLabel } from '../bot/orders.js';
@@ -39,7 +40,7 @@ export function rateLimit({ windowMs = 60000, max = 30, key = (req) => req.ip } 
   };
 }
 
-export const whatsappReady = (t) => !!(t.settings.whatsapp?.phoneNumberId && t.settings.whatsapp?.accessToken);
+export const whatsappReady = (t) => { const w = sendingTenant(t).settings.whatsapp; return !!(w?.phoneNumberId && w?.accessToken); }; // its own number, or a shared one
 
 /** Re-price client items from the store (never trust browser prices). */
 async function priceItems(store, items, S = null) {
@@ -142,7 +143,7 @@ export function webRouter() {
         receiptUrl: receiptUrl(order),
         payUrl: paymentMethod === 'payment_link' ? order.checkout_url : null,
         payNote: paymentMethod === 'payment_link' && order.checkout_url ? payTrustLine({ stripe: !!order.stripe_session_id, store: store.type }) : null,
-        whatsappUrl: S.business.whatsappNumber ? `https://wa.me/${String(S.business.whatsappNumber).replace(/\D/g, '')}?text=${encodeURIComponent(summary)}` : null,
+        whatsappUrl: publicNumber(t) ? `https://wa.me/${publicNumber(t)}?text=${encodeURIComponent(helloText(t, summary))}` : null,
       });
     } catch (e) {
       console.warn('[web order]', e.message);
@@ -155,14 +156,14 @@ export function webRouter() {
   r.get('/widget/:tenantId.js', (req, res) => {
     const t = getTenant(req.params.tenantId);
     res.type('application/javascript').set('Cache-Control', 'public, max-age=300');
-    if (!t?.active || !t.settings.business.whatsappNumber) return res.send('/* WhatsApp widget: set the public WhatsApp number in Settings */');
+    if (!t?.active || !publicNumber(t)) return res.send('/* WhatsApp widget: set the public WhatsApp number in Settings */');
     const W = t.settings.widget || {};
     const cfg = {
-      number: String(t.settings.business.whatsappNumber).replace(/\D/g, ''),
+      number: publicNumber(t),
       color: /^#[0-9a-f]{3,8}$/i.test(W.color || '') ? W.color : '#25d366',
       position: W.position === 'left' ? 'left' : 'right',
       greeting: W.greeting || `Hi 👋 Need help or want to order? Chat with ${t.settings.business.name} on WhatsApp.`,
-      prefill: W.prefill || 'Hi!',
+      prefill: helloText(t, W.prefill || 'Hi!'), // "Hi RC Shopper!" when the shop shares a WhatsApp number, so it's routed
       label: W.label || 'Chat with us',
       shop: t.settings.business.name,
     };

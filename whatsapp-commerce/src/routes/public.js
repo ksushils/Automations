@@ -14,6 +14,7 @@ import { renderLegal } from '../legal.js';
 import { createSender, notify } from '../whatsapp/cloudApi.js';
 import { getDb } from '../db.js';
 import * as voucherHelpers from '../rewards.js';
+import { sendingTenant, publicNumber } from '../sharedNumber.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -56,14 +57,15 @@ async function cached(key, ms, fn) {
 export const storefrontMode = (t) => {
   const m = t.settings.storefront?.mode;
   if (m === 'chat' || m === 'cart') return m;
-  return t.settings.whatsapp?.phoneNumberId && t.settings.whatsapp?.accessToken ? 'chat' : 'cart';
+  const w = sendingTenant(t).settings.whatsapp;
+  return w?.phoneNumberId && w?.accessToken ? 'chat' : 'cart';
 };
 
 export async function renderStorefront(tenant, { category, q } = {}) {
   const S = tenant.settings;
   const sym = S.business.currencySymbol || '£';
   const store = getStore(tenant);
-  const number = S.business.whatsappNumber;
+  const number = publicNumber(tenant);
   const mode = storefrontMode(tenant);
   const [cats, products] = await Promise.all([
     cached(`${tenant.id}:cats`, 300000, () => store.listCategories().catch(() => [])),
