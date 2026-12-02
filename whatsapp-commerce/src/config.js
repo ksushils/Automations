@@ -69,6 +69,7 @@ Object.assign(config, {
   resendApiKey: env.RESEND_API_KEY || '', // order alert emails via resend.com
   googleClientId: env.GOOGLE_CLIENT_ID || '', // Google Calendar for bookings (OAuth client, Web application)
   googleClientSecret: env.GOOGLE_CLIENT_SECRET || '',
+  googlePlacesKey: env.GOOGLE_PLACES_KEY || '', // Google stars in the chat (src/socialProof.js)
   emailFrom: env.EMAIL_FROM || '', // e.g. "RC Shopper <orders@yourdomain.com>" – the domain must be verified in Resend
 });
 

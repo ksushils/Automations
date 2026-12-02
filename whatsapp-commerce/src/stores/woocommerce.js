@@ -98,7 +98,7 @@ export function wooStore(settings) {
           line_items: items.map((i) => ({
             ...(i.variantId && i.variantId !== i.productId ? { product_id: Number(i.productId), variation_id: Number(i.variantId) } : { product_id: Number(i.productId) }),
             quantity: i.quantity,
-            ...(i.extras?.length ? { meta_data: [{ key: 'Extras', value: i.extras.map((e) => e.name).join(', ') }] } : {}),
+            ...(i.extras?.length || i.note ? { meta_data: [i.extras?.length && { key: 'Extras', value: i.extras.map((e) => e.name).join(', ') }, i.note && { key: 'Note', value: String(i.note) }].filter(Boolean) } : {}),
           })),
           // the shop's own WooCommerce coupon: WooCommerce works out the discount
           ...(storeCode ? { coupon_lines: [{ code: String(storeCode).toLowerCase() }] } : {}),

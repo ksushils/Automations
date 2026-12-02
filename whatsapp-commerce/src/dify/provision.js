@@ -1,4 +1,5 @@
 import { voucherSettings, voucherMoney } from '../rewards.js';
+import { reviewsFact } from '../socialProof.js';
 import { config } from '../config.js';
 import { areaPrompt } from '../serviceArea.js';
 import { DifyConsole, consoleConfigured } from './console.js';
@@ -47,6 +48,8 @@ export function buildPrompt(tenant) {
 
   // what the owner set elsewhere in Settings is shop information too (the 30-test Grok run: "I can't see any offers")
   if (S.store?.type !== 'none' && S.returns?.enabled !== false) facts.push(`Returns and refunds: ${S.returns?.policy ? `${String(S.returns.policy).slice(0, 400)} ` : ''}Customers can start a return or refund request right here in the chat by typing *return*; the team then decides.`);
+  const stars = reviewsFact(S);
+  if (stars) facts.push(stars);
   const gv = voucherSettings(S);
   if (gv) facts.push(`Gift vouchers are sold right here in the chat${gv.amounts.length || gv.own ? ` – any amount from ${voucherMoney(sym, gv.min)} to ${voucherMoney(sym, gv.max)}` : ''}${gv.experiences.length ? `${gv.amounts.length || gv.own ? ', or' : ' –'} as an experience: ${gv.experiences.map((e) => `${e.name} (${voucherMoney(sym, e.price)})`).join(', ')}` : ''}, valid ${gv.months} months, personalised with the person's name and a message. When someone wants one, tell them to type *gift voucher* (or tap 🎁 Gift voucher) and you'll set it up and take payment here – don't send them to a web page for it.`);
   if (S.promote?.offer) facts.push(`Current offer (quote it word for word): ${String(S.promote.offer).slice(0, 200)}`);

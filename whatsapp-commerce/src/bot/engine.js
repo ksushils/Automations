@@ -9,7 +9,8 @@ import { difyChat } from '../dify/client.js';
 import { createSessionToken } from '../session.js';
 import { withinLimit, bumpUsage, aiBudgetUsed } from '../tenants.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from './state.js';
-import { addToCart, removeFromCart, subtotal, money, formatCart } from './cart.js';
+import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote } from './cart.js';
+import { starsLine, asksAboutReviews, reviewsReply } from '../socialProof.js';
 import { placeOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots } from './ordering.js';
@@ -150,14 +151,14 @@ function mainMenu(ctx, intro) {
   if (bookingsOnly(ctx)) {
     return {
       type: 'buttons',
-      text: intro || `What would you like to do? You can also just type your question (e.g. "${ctx.S.business.exampleQuery || 'how much is a test day?'}").`,
+      text: intro || `${starsLine(ctx.S) ? `${starsLine(ctx.S)}\n\n` : ''}What would you like to do? You can also just type your question (e.g. "${ctx.S.business.exampleQuery || 'how much is a test day?'}").`,
       buttons: [{ id: 'book', title: String(ctx.S.business.bookingButton || (bookingsEnabled(ctx.S) ? '📅 Book now' : '📅 How to book')).slice(0, 20) }, { id: 'ask', title: '❓ Ask a question' }, { id: 'human', title: '🙋 Talk to a person' }],
     };
   }
   const n = ctx.conv.cart.reduce((s, i) => s + i.quantity, 0);
   return {
     type: 'buttons',
-    text: intro || `What would you like to do? You can also just type what you're looking for (e.g. "${ctx.S.business.exampleQuery || 'gift ideas under £20'}").`,
+    text: intro || `${starsLine(ctx.S) ? `${starsLine(ctx.S)}\n\n` : ''}What would you like to do? You can also just type what you're looking for (e.g. "${ctx.S.business.exampleQuery || 'gift ideas under £20'}").`,
     buttons: [
       { id: 'browse', title: '🛍️ Browse' },
       { id: 'cart', title: n ? `🛒 Cart (${n})` : '🛒 Cart' },
@@ -359,17 +360,38 @@ async function addPending(ctx, qty) {
   const addOnId = ctx.S.ordering?.addOns === false ? null : boughtTogether(getDb(), ctx.tenant.id, ctx.conv.cart.map((i) => i.productId));
   const addOn = addOnId ? await ctx.store.getProduct(addOnId).catch(() => null) : null;
   const offer = addOn && addOn.available !== false ? addOn : null;
+  // "no onions?" – told once per chat, the first time something goes in the basket
+  const noteHint = itemNotesOn(ctx.S) && !ctx.conv.data.noteHint ? '\n_📝 Any changes, like *no onions*? Just type *note* and your request._' : '';
+  if (noteHint) ctx.conv.data.noteHint = true;
   ctx.reply({
     type: 'buttons',
-    text: `Added ${qty} × ${pending.title} to your cart ✅\nCart subtotal: *${money(subtotal(ctx.conv.cart), sym)}*${offer ? `\n\n💡 Customers often add *${offer.title}* (${money(offer.price, sym)}).` : ''}`,
+    text: `Added ${qty} × ${pending.title} to your cart ✅\nCart subtotal: *${money(subtotal(ctx.conv.cart), sym)}*${noteHint}${offer ? `\n\n💡 Customers often add *${offer.title}* (${money(offer.price, sym)}).` : ''}`,
     buttons: [{ id: 'checkout', title: '✅ Checkout' }, offer ? { id: `p:${offer.id}`, title: shortLabel(`➕ ${offer.title}`) } : { id: 'browse', title: '🛍️ Keep shopping' }, { id: 'cart', title: '🛒 View cart' }],
   });
+}
+
+/** Requests on single items ("no onions"). On unless the owner switches it off (ordering.itemNotes = false). */
+export const itemNotesOn = (S) => S.ordering?.itemNotes !== false;
+
+/** "note no onions" (the last item added), "note 2 well done", "note 2 none" (clears it). → a reply, or false. */
+function itemNote(ctx, text) {
+  if (!ctx.conv.cart.length || !itemNotesOn(ctx.S)) return false;
+  const m = String(text).trim().match(/^(?:add (?:a )?)?notes?(?:\s+(?:for|on|to)(?:\s+item)?)?\s*#?(\d{1,2})?\s*[:\-–]?\s*([\s\S]*)$/i);
+  // at the order summary, "note: leave it in the porch" is for the whole order unless an item number is given
+  if (!m || (ctx.conv.state === 'checkout_confirm' && !m[1])) return false;
+  const sym = ctx.S.business.currencySymbol || '£';
+  const n = m[1] ? Number(m[1]) : ctx.conv.cart.length;
+  if (!m[2].trim()) return ctx.reply({ type: 'text', text: `📝 What would you like? For example: *note ${ctx.conv.cart.length > 1 ? `${n} ` : ''}no onions*` });
+  const line = setItemNote(ctx.conv.cart, n - 1, m[2]);
+  if (!line) return ctx.reply({ type: 'text', text: `There's no item ${n} in your cart. Type *cart* to see the numbers.` });
+  if (ctx.conv.state === 'checkout_confirm') return showSummary(ctx, line.note ? `📝 Noted for ${line.baseTitle}.` : '📝 Note removed.');
+  return ctx.reply({ type: 'buttons', text: `${line.note ? `📝 Got it – *${line.baseTitle}*: ${line.note}` : `📝 Note removed from *${line.title}*.`}\n\n${formatCart(ctx.conv.cart, sym)}`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'cart', title: '🛒 View cart' }] });
 }
 
 function showCart(ctx) {
   const sym = ctx.S.business.currencySymbol || '£';
   if (!ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, 'Your cart is empty. Let\'s find something you\'ll love!'));
-  ctx.reply({ type: 'buttons', text: `🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}\n\n_Type "remove 2" to remove item 2._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
+  ctx.reply({ type: 'buttons', text: `🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}\n\n_Type "remove 2" to remove item 2${itemNotesOn(ctx.S) ? ', or "note 2 no onions" to add a request' : ''}._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
 }
 
 // ---------- checkout ----------
@@ -379,7 +401,7 @@ function startCheckout(ctx) {
   // Website chat visitors have no WhatsApp number: hand the basket to the storefront checkout
   // (Shopify URL-only shops go straight to Shopify's checkout through the normal flow).
   if (String(ctx.conv.waId).startsWith('web:') && ctx.store.type !== 'shopify_public') {
-    const cart = Buffer.from(JSON.stringify(ctx.conv.cart.map(({ productId, variantId, quantity, title, price, extras }) => ({ productId, variantId, quantity, title, price, ...(extras?.length ? { extras } : {}) })))).toString('base64url');
+    const cart = Buffer.from(JSON.stringify(ctx.conv.cart.map(({ productId, variantId, quantity, title, price, extras, note }) => ({ productId, variantId, quantity, title, price, ...(extras?.length ? { extras } : {}), ...(note ? { note } : {}) })))).toString('base64url');
     return ctx.reply({ type: 'cta', text: `🛒 ${formatCart(ctx.conv.cart, sym)}\n\nTap below to choose delivery or collection and pay securely.`, buttonText: 'Checkout', url: `${appConfig.publicUrl}/s/${ctx.tenant.id}?cart=${cart}&from=${chatLinkToken(ctx.tenant.id, ctx.conv.waId)}#checkout` });
   }
   // paused, or closed with no time slots to pre-order: say so before asking anything
@@ -1192,6 +1214,7 @@ async function handleText(ctx, raw) {
   }
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'order_verify_local' && ctx.conv.data.orderVerifyLocal && !GREETING.test(t) && !COMMANDS.has(t) && t !== 'menu') return verifyLocalOrder(ctx, text);
+  if (/^(add (a )?)?notes?\b/.test(t) && !['return_note', ...VOUCHER_STATES].includes(ctx.conv.state)) { const r = itemNote(ctx, text); if (r !== false) return r; }
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
   if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) return extrasStep(ctx, null, text);
@@ -1268,6 +1291,7 @@ async function handleText(ctx, raw) {
     ctx.conv.state = 'idle';
     let welcome = (ctx.S.business.welcomeMessage || 'Welcome!').replace('{{name}}', ctx.customer.name ? ` ${ctx.customer.name.split(' ')[0]}` : '');
     if (bookingsOnly(ctx)) welcome = welcome.replace('Browse our products, ask me anything', 'Ask me anything'); // no shop in the chat
+    if (starsLine(ctx.S)) welcome = `${welcome}\n${starsLine(ctx.S)}`; // real Google stars (src/socialProof.js)
     ctx.reply(mainMenu(ctx, first ? welcome : undefined));
     const again = reorderOffer(ctx); // returning customer: one tap to repeat the last order
     if (again) ctx.reply(again);
@@ -1284,6 +1308,8 @@ async function handleText(ctx, raw) {
   if (['subscribe', 'start offers', 'offers'].includes(t)) return handleAction(ctx, 'subscribe');
   if (t === 'cancel') return handleAction(ctx, 'cancel');
   if (['yes', 'confirm', 'place order'].includes(t) && ctx.conv.state === 'checkout_confirm') return handleAction(ctx, 'confirm');
+  // "are you any good?" / "what are your reviews like?": the real Google rating and one real review (nothing made up)
+  if (asksAboutReviews(text) && !/^(add|note|remove)\b/.test(t)) { const rv = reviewsReply(ctx.S); if (rv) return ctx.reply(rv); }
   const ord = t.match(/^(?:please\s+)?add\s+(?:the\s+)?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|[1-9])(?:\s+one)?(?:\s+(?:to|in)(?:\s+my)?\s+(?:cart|basket))?$/);
   if (ord && ctx.conv.data.lastList?.length) {
     const idx = { first: 0, second: 1, third: 2, fourth: 3, fifth: 4, '1st': 0, '2nd': 1, '3rd': 2, '4th': 3, '5th': 4 }[ord[1]] ?? Number(ord[1]) - 1;

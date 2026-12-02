@@ -55,7 +55,10 @@ async function priceItems(store, items, S = null) {
     const groups = S && Array.isArray(i.extras) && i.extras.length ? groupsFor(S, p) : [];
     const extras = (i.extras || []).slice(0, 20).map((e) => { const g = groups.find((x) => x.name === e?.group); const o = g?.options.find((x) => x.name === e?.name); return o ? { group: g.name, name: o.name, price: o.price } : null; }).filter(Boolean);
     const base = v.title === p.title ? p.title : `${p.title} (${v.title})`;
-    out.push({ productId: p.id, variantId: v.id, title: extras.length ? `${base} + ${extrasLabel(extras)}` : base, price: Math.round((Number(v.price) + extrasTotal(extras)) * 100) / 100, quantity: qty, ...(extras.length ? { extras } : {}) });
+    // a request typed in the chat ("no onions"): text only, never a price
+    const note = String(i.note || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const named = extras.length ? `${base} + ${extrasLabel(extras)}` : base;
+    out.push({ productId: p.id, variantId: v.id, title: note ? `${named} (📝 ${note})` : named, price: Math.round((Number(v.price) + extrasTotal(extras)) * 100) / 100, quantity: qty, ...(extras.length ? { extras } : {}), ...(note ? { note } : {}) });
   }
   if (!out.length) throw Object.assign(new Error('Your cart is empty'), { status: 400 });
   return out;

@@ -1,5 +1,6 @@
 import express from 'express';
 import { config } from '../config.js';
+import { accountForKey, accountCanOpen, accountOfShop, createAccount, addShop, removeShop, rotateAccountKey, accountOverview } from '../accounts.js';
 import { getDb, redactSettings, json } from '../db.js';
 import { safeEqual, sha256 } from '../crypto.js';
 import { onboardingStatus, connectShopStripe } from '../onboarding.js';
@@ -90,6 +91,7 @@ function requireTenant(req, res, next) {
   const id = req.params.tenantId;
   req.isSuper = isSuper(req);
   if (req.isSuper || authenticateAdminKey(id, bearer(req))) req.role = 'owner';
+  else if (accountCanOpen(id, bearer(req))) { req.role = 'owner'; req.viaAccount = true; } // one login for all the owner's shops
   else {
     const staff = authenticateStaff(id, bearer(req));
     if (!staff) return res.status(401).json({ error: 'invalid key for this tenant' });
@@ -192,6 +194,8 @@ export function adminRouter() {
     if (isSuper(req)) return res.json({ super: true, tenantId: null });
     const key = bearer(req);
     if (!key) return res.json({ super: false, tenantId: null });
+    const acct = accountForKey(key);
+    if (acct) return res.json({ super: false, tenantId: null, account: { shops: accountOverview(acct.id) } });
     const d = getDb();
     const tenantId = d.prepare('SELECT id FROM tenants WHERE admin_key_hash = ?').get(sha256(key))?.id
       || (key.startsWith('stf_') ? d.prepare('SELECT tenant_id FROM staff WHERE key_hash = ?').get(sha256(key))?.tenant_id : null) || null;
@@ -685,6 +689,34 @@ export function adminRouter() {
     const shops = sharedShops(req.tenant);
     const link = (t) => (publicNumber(t) ? `https://wa.me/${publicNumber(t)}?text=${encodeURIComponent(helloText(t, 'Hi!'))}` : null);
     res.json({ ...sharedStatus(req.tenant), id: req.tenant.id, link: link(req.tenant), shops: shops.map((t) => ({ id: t.id, name: t.settings.business?.name || t.id, link: link(t) })) });
+  }));
+  // ----- one login for all your shops (src/accounts.js) -----
+  const needAccount = (req, res, next) => { req.account = accountForKey(bearer(req)); return req.account ? next() : res.status(401).json({ error: 'sign in with your login for all your shops (acc_…)' }); };
+  r.get('/account', needAccount, (req, res) => res.json({ shops: accountOverview(req.account.id) }));
+  r.post('/account/shops', needAccount, (req, res) => { const o = addShop(req.account.id, req.body?.tenantId, req.body?.key); res.status(o.ok ? 200 : 400).json(o.ok ? { ...o, shops: accountOverview(req.account.id) } : { error: o.reason }); });
+  r.delete('/account/shops/:tenantId', needAccount, (req, res) => { const o = removeShop(req.account.id, req.params.tenantId); res.status(o.ok ? 200 : 400).json(o.ok ? o : { error: o.reason }); });
+  r.post('/account/rotate', needAccount, (req, res) => res.json(rotateAccountKey(req.account.id)));
+  r.get('/tenants/:tenantId/account', requireTenant, requireOwner, (req, res) => res.json({ onLogin: !!accountOfShop(req.tenant.id), viaAccount: !!req.viaAccount }));
+  r.post('/tenants/:tenantId/account', requireTenant, requireOwner, (req, res) => { const o = createAccount(req.tenant.id); res.status(o.ok ? 201 : 400).json(o.ok ? { key: o.key } : { error: o.reason }); });
+  // Google stars: what customers see, and "check Google now"
+  r.get('/tenants/:tenantId/reviews', requireTenant, wrap(async (req, res) => {
+    const { starsLine } = await import('../socialProof.js');
+    const R = req.tenant.settings.reviews || {};
+    res.json({ shown: starsLine(req.tenant.settings) || null, google: !!config.googlePlacesKey, source: R.source || null, fetchedAt: R.fetchedAt || null, lastError: R.lastError || null });
+  }));
+  r.post('/tenants/:tenantId/reviews/refresh', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { refreshReviews, starsLine } = await import('../socialProof.js');
+    const out = await refreshReviews(req.tenant.id);
+    res.json({ ...out, shown: starsLine(getTenant(req.tenant.id).settings) || null });
+  }));
+  // Kitchen screen (src/kitchen.js): the secret link for the tablet, and a new one (the old link stops working)
+  r.get('/tenants/:tenantId/kitchen-link', requireTenant, wrap(async (req, res) => {
+    const { ensureKitchenKey, kitchenUrl } = await import('../kitchen.js');
+    res.json({ url: kitchenUrl(req.tenant.id, ensureKitchenKey(req.tenant)), notify: req.tenant.settings.kitchen?.notify !== false });
+  }));
+  r.post('/tenants/:tenantId/kitchen-link', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { ensureKitchenKey, kitchenUrl } = await import('../kitchen.js');
+    res.json({ url: kitchenUrl(req.tenant.id, ensureKitchenKey(req.tenant, { fresh: true })) });
   }));
   // The secret link the shop's phone provider calls on a missed call (made on first view)
   r.get('/tenants/:tenantId/missed-call-link', requireTenant, requireOwner, wrap(async (req, res) => {

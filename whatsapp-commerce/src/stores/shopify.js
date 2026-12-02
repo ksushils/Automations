@@ -84,7 +84,10 @@ export function shopifyStore(settings) {
       const code = extras.length || paid.length ? await currency() : null;
       const input = {
         lineItems: [
-          ...items.map((i) => ({ variantId: i.variantId, quantity: i.quantity, ...(i.extras?.length ? { customAttributes: [{ key: 'Extras', value: i.extras.map((e) => e.name).join(', ').slice(0, 255) }] } : {}) })),
+          ...items.map((i) => {
+            const attrs = [i.extras?.length && { key: 'Extras', value: i.extras.map((e) => e.name).join(', ').slice(0, 255) }, i.note && { key: 'Note', value: String(i.note).slice(0, 255) }].filter(Boolean);
+            return { variantId: i.variantId, quantity: i.quantity, ...(attrs.length ? { customAttributes: attrs } : {}) };
+          }),
           ...paid.map((p) => ({ title: p.title, quantity: p.quantity, originalUnitPriceWithCurrency: { amount: p.price, currencyCode: code }, requiresShipping: false })),
           // service charge / tip as custom lines: no shipping, no tax
           ...extras.map((f) => ({ title: f.name, quantity: 1, originalUnitPriceWithCurrency: { amount: f.amount, currencyCode: code }, requiresShipping: false, taxable: false })),

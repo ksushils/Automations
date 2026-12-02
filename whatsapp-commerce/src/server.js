@@ -13,6 +13,7 @@ import { publicRouter, customDomainMiddleware } from './routes/public.js';
 import { webRouter, rateLimit } from './routes/web.js';
 import { webchatRouter } from './routes/webchat.js';
 import { internalRouter } from './routes/internal.js';
+import { kitchenRouter } from './kitchen.js';
 import { securityHeaders, installCrashAlerts, alert, backup, jobHealth, recordCspReport } from './ops.js';
 import { getDb } from './db.js';
 import { loadPlatformSetup } from './platformSetup.js';
@@ -49,6 +50,7 @@ export function createApp(opts = {}) {
   app.use(publicRouter());
   app.use(webRouter());
   app.use(webchatRouter());
+  app.use(kitchenRouter()); // /kitchen/<shop>?k=… – the kitchen screen / order tickets (secret link)
   app.use('/webhooks/whatsapp', whatsappRouter());
   app.use('/webhooks/store', storeWebhookRouter());
   app.use('/tools', toolsRouter());

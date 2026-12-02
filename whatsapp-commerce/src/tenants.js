@@ -72,6 +72,7 @@ export function defaultSettings(name) {
       // [{ code: 'WELCOME10', type: 'percent'|'fixed'|'free_delivery', value: 10, minSpend: 0, expires: '2026-12-31', maxUses: 0, oncePerCustomer: false }]
       promoCodes: [],
       slots: { enabled: false, days: 3, times: ['10:00-12:00', '14:00-16:00', '18:00-20:00'], leadHours: 2, closedDays: [] },
+      itemNotes: true, // "note 2 no onions": a request on one item, shown on every ticket and receipt
       askNote: true, // customers can add a note (gift message, cutlery…) on the summary
       paymentReminderMinutes: 60, // remind unpaid online / bank-transfer orders (0 = off)
       lowStockAlert: 3, // built-in catalogue: alert staff when stock falls to this level
@@ -91,6 +92,8 @@ export function defaultSettings(name) {
     missedCall: { enabled: false, key: '', message: '', template: '', language: 'en_GB' }, // src/missedCall.js
     vouchers: { enabled: false, amounts: [25, 50, 100], ownAmount: true, min: 10, max: 500, experiences: [], validityMonths: 12, terms: '' }, // gift vouchers sold in the chat – src/bot/giftVoucher.js
     referral: { enabled: false, value: 5 }, // "give £5, get £5" friend codes – src/rewards.js
+    kitchen: { notify: true }, // kitchen screen: tapping Start / Ready tells the customer – src/kitchen.js
+    reviews: { enabled: true, placeId: '', rating: null, count: null, url: '', quote: '', quoteBy: '' }, // real Google stars in the chat – src/socialProof.js
     loyalty: { enabled: false, stamps: 10, rewardValue: 5, minSpend: 0, label: '' }, // stamp card (src/loyalty.js)
     results: { marketplaceRate: 14 }, // "commission kept" compares with a delivery app taking this % (src/wins.js)
     ads: { spend: {} }, // { adId: £ spent } for the ad results table
@@ -211,7 +214,7 @@ export function deleteTenant(id, { force = false } = {}) {
   if (t && !force && !t.settings?.demo) throw Object.assign(new Error(`${id} is a live shop, not a demo – it can only be deleted from the super admin dashboard`), { status: 409 });
   const d = getDb();
   d.prepare('DELETE FROM knowledge_fts WHERE tenant_id = ?').run(id);
-  for (const table of ['messages', 'orders', 'conversations', 'customers', 'usage', 'knowledge_chunks', 'knowledge_docs', 'bookings', 'unanswered', 'consents', 'store_events', 'flows', 'scheduled', 'campaigns', 'message_status', 'staff', 'link_clicks', 'chat_leads', 'stock_alerts', 'quality_runs', 'chat_ratings', 'help_articles', 'tickets', 'push_subs', 'quotes', 'email_log', 'answer_evidence', 'automation_log', 'opportunity_state', 'lead_events', 'outcome_events', 'reporting_keys']) d.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(id);
+  for (const table of ['messages', 'orders', 'conversations', 'customers', 'usage', 'knowledge_chunks', 'knowledge_docs', 'bookings', 'unanswered', 'consents', 'store_events', 'flows', 'scheduled', 'campaigns', 'message_status', 'staff', 'link_clicks', 'chat_leads', 'stock_alerts', 'quality_runs', 'chat_ratings', 'help_articles', 'tickets', 'push_subs', 'quotes', 'email_log', 'answer_evidence', 'automation_log', 'opportunity_state', 'lead_events', 'outcome_events', 'reporting_keys', 'account_shops']) d.prepare(`DELETE FROM ${table} WHERE tenant_id = ?`).run(id);
   d.prepare('DELETE FROM tenants WHERE id = ?').run(id);
 }
 

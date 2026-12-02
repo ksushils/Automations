@@ -144,15 +144,65 @@ function loginView() {
 async function boot() {
   const who = await api('/whoami');
   S.super = who.super;
-  if (!S.super) S.tenantId = who.tenantId || null;
-  if (!S.tenantId && !S.super) throw new Error("That key wasn't recognised. Check you copied all of it.");
+  S.account = who.account || null; // one login for all the owner's shops
+  if (S.account) { const ids = S.account.shops.map((x) => x.id); if (!ids.includes(S.tenantId)) S.tenantId = ids.length === 1 ? ids[0] : null; }
+  else if (!S.super) S.tenantId = who.tenantId || null;
+  if (!S.tenantId && !S.super && !S.account) throw new Error("That key wasn't recognised. Check you copied all of it.");
   if (S.super) { try { S.setup = await api('/system/setup'); } catch { S.setup = null; } }
   if (S.tenantId) { const r = await api(T('')); S.tenant = r.tenant; S.role = r.role; S.banner = r.banner; }
   $('#logout').style.display = '';
   $('#helpbtn').style.display = '';
   render();
 }
-$('#logout').onclick = () => { store.set('wc_key', null); store.set('wc_tenant', null); store.set('wc_tab', null); S.key = null; S.tenant = null; S.tenantId = null; S.setup = null; loginView(); };
+$('#logout').onclick = () => { store.set('wc_key', null); store.set('wc_tenant', null); store.set('wc_tab', null); S.key = null; S.tenant = null; S.tenantId = null; S.setup = null; S.account = null; loginView(); };
+
+// ---------- one login for all your shops ----------
+async function openShop(id) {
+  S.tenantId = id || null; store.set('wc_tenant', S.tenantId); S.tenant = null; S.banner = null;
+  if (id) { const r = await api(T('')); S.tenant = r.tenant; S.role = r.role; S.banner = r.banner; }
+  render();
+}
+const copyKey = (key) => navigator.clipboard?.writeText(key).then(() => toast('Copied'), () => toast('Select the text and copy it'));
+async function accountHome() {
+  $('#nav').innerHTML = ''; $('#banner').innerHTML = ''; $('#who').textContent = '· your shops';
+  const a = (S.account = await api('/account'));
+  const cards = a.shops.map((x) => `<div class="card" style="margin:0"><h2 style="margin-bottom:4px">${esc(x.name)}</h2><p class="mute" style="margin-top:0">${esc(x.id)}${x.active ? '' : ' · paused'}</p><p>🛒 <b>${x.ordersToday}</b> order${x.ordersToday === 1 ? '' : 's'} today${x.ordersToday ? ` · ${esc(x.currency)}${x.salesToday.toFixed(2)}` : ''}<br>💬 <b>${x.chats24h}</b> customer${x.chats24h === 1 ? '' : 's'} chatted in the last 24 hours</p><p><button class="btn" data-shop="${esc(x.id)}">Open</button>${a.shops.length > 1 ? ` <button class="btn ghost" data-unlink="${esc(x.id)}">Remove from this login</button>` : ''}</p></div>`).join('');
+  $('#app').innerHTML = `<div class="card"><h2>🏪 Your shops</h2><p class="mute">One login for all your businesses. Open a shop to see its orders, chats and settings – switch any time from the menu at the top.</p></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">${cards}</div>
+    <div class="card"><h2>➕ Add another shop</h2><p class="mute">You need that shop’s business ID and its owner key (starts with <code>adm_</code>) – that’s how we know it’s yours. The shop’s own key keeps working.</p>
+    <div class="row"><div><label>Business ID</label><input id="acid" autocomplete="off"></div><div><label>That shop’s owner key</label><input id="ackey" type="password" autocomplete="off"></div></div>
+    <p><button class="btn" id="acadd">Add shop</button> <span id="acres" class="mute"></span></p></div>
+    <div class="card"><h2>🔑 Your login key</h2><p class="mute">Lost it, or someone else has seen it? Make a new one – the old key stops working straight away.</p><p><button class="btn ghost" id="acrot">Make a new login key</button></p><div id="acnew"></div></div>`;
+  $('#app').querySelectorAll('[data-shop]').forEach((b) => (b.onclick = () => openShop(b.dataset.shop)));
+  $('#app').querySelectorAll('[data-unlink]').forEach((b) => (b.onclick = async () => { if (!confirm('Take this shop off your login? Its own owner key still works.')) return; try { await api('/account/shops/' + encodeURIComponent(b.dataset.unlink), { method: 'DELETE' }); accountHome(); } catch (e) { toast(e.message); } }));
+  $('#acadd').onclick = async () => { $('#acres').textContent = 'Checking…'; try { await api('/account/shops', { method: 'POST', body: { tenantId: $('#acid').value.trim(), key: $('#ackey').value.trim() } }); toast('Shop added'); accountHome(); } catch (e) { $('#acres').textContent = '⚠️ ' + e.message; } };
+  $('#acrot').onclick = async () => {
+    if (!confirm('Make a new login key? The old one stops working straight away, on every device.')) return;
+    const o = await api('/account/rotate', { method: 'POST' });
+    S.key = o.key; store.set('wc_key', S.key);
+    $('#acnew').innerHTML = `<p><b>Your new login key – save it now, it won’t be shown again:</b></p><div style="display:flex;gap:6px"><input readonly value="${esc(o.key)}"><button class="btn ghost" id="acnc">Copy</button></div>`;
+    $('#acnc').onclick = () => copyKey(o.key);
+  };
+}
+async function accountCard() {
+  if (!$('#accard') || S.role !== 'owner') return;
+  const x = await api(T('/account')).catch(() => null);
+  if (!x || !$('#accard')) return;
+  const box = $('#accard');
+  const head = '<div class="card"><h2>🔑 One login for all your shops</h2>';
+  if (x.viaAccount) { box.innerHTML = head + '<p>You’re signed in with your login for all your shops. Add or remove shops on the <a href="#" id="acgo">Your shops</a> page.</p></div>'; $('#acgo').onclick = (e) => { e.preventDefault(); openShop(null); }; return; }
+  if (x.onLogin) { box.innerHTML = head + '<p class="mute">This shop is on a login for several shops. Sign in with that login key (<code>acc_…</code>) to switch between them.</p></div>'; return; }
+  box.innerHTML = head + '<p class="mute">Run more than one business here? Make one login key that opens all of them, then add your other shops with their owner keys. This shop’s own key keeps working.</p><p><button class="btn ghost" id="acmake">Make a login for all my shops</button></p><div id="acout"></div></div>';
+  $('#acmake').onclick = async () => {
+    try {
+      const o = await api(T('/account'), { method: 'POST' });
+      $('#acout').innerHTML = `<p><b>Your login key for all your shops – save it now (in your password manager), it won’t be shown again:</b></p><div style="display:flex;gap:6px"><input readonly value="${esc(o.key)}"><button class="btn ghost" id="acc2">Copy</button></div><p><button class="btn" id="acsw">Sign in with it now</button> then add your other shops.</p>`;
+      $('#acc2').onclick = () => copyKey(o.key);
+      $('#acsw').onclick = async () => { S.key = o.key; store.set('wc_key', S.key); await boot(); };
+      $('#acmake').remove();
+    } catch (e) { $('#acout').textContent = '⚠️ ' + e.message; }
+  };
+}
 
 const TABS = [['overview', 'Overview'], ['opportunities', 'Opportunities'], ['analytics', 'Analytics'], ['inbox', 'Inbox'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['tickets', 'Tickets'], ['orders', 'Orders'], ['bookings', 'Bookings'], ['contacts', 'Contacts'], ['automations', 'Automations'], ['campaigns', 'Campaigns'], ['templates', 'Templates'], ['grow', 'Grow'], ['knowledge', 'Knowledge base'], ['help', 'Help centre'], ['ai', 'AI assistant'], ['simulator', 'Test bot'], ['catalogue', 'Catalogue'], ['settings', 'Settings'], ['team', 'Team'], ['billing', 'Billing']];
 const STAFF_TABS = new Set(['overview', 'opportunities', 'analytics', 'simulator', 'inbox', 'leads', 'quotes', 'tickets', 'orders', 'bookings', 'contacts']);
@@ -241,6 +291,7 @@ function startAlerts() {
 }
 
 function render() {
+  if (S.account && !S.tenantId) { accountHome().catch((e) => toast(e.message)); return; }
   startAlerts();
   const shopTabs = S.tenant ? TABS.filter(([k]) => S.role === 'owner' || STAFF_TABS.has(k)) : [];
   const setupLabel = S.setup ? `Setup ${S.setup.done === S.setup.total ? '✅' : `(${S.setup.done}/${S.setup.total})`}` : 'Setup';
@@ -262,6 +313,10 @@ function render() {
   if ($('#backguide')) $('#backguide').onclick = (e) => { e.preventDefault(); S.fromGuide = false; S.tab = 'overview'; store.set('wc_tab', 'overview'); render(); };
   if ($('#bgo')) $('#bgo').onclick = (e) => { e.preventDefault(); S.tab = 'billing'; render(); };
   $('#who').textContent = S.tenant ? '· ' + S.tenant.name : S.super ? '· super admin' : '';
+  if (S.account && S.tenant) { // one login for all your shops: switch here
+    $('#who').innerHTML = `· <select id="shopsw" style="width:auto;display:inline-block;padding:2px 6px;font-size:14px">${S.account.shops.map((x) => `<option value="${esc(x.id)}" ${x.id === S.tenantId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="">🏪 All my shops</option></select>`;
+    $('#shopsw').onchange = () => openShop($('#shopsw').value);
+  }
   if (simple) {
     $('#nav').innerHTML = (S.super ? superTabs.map(([k, l]) => `<button data-t="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('') : '')
       + groups.map((g) => `<button data-g="${g.key}" class="${group === g ? 'on' : ''}">${esc(g.label)}</button>`).join('');
@@ -354,6 +409,7 @@ async function setup() {
     ${stepNo(3, `Go to ${ext('https://resend.com/api-keys', 'API keys')} → <b>Create API key</b> (Sending access) and paste it here:${field('resendApiKey', 'Resend API key (starts with re_)', v.resendApiKey, { secret: true })}`)}
     ${stepNo(4, `Choose the sender. It must use the domain you verified:${field('emailFrom', 'Send emails from', v.emailFrom, { placeholder: `${v.productName || 'Orders'} <orders@${u.domain.split('.').slice(-2).join('.')}>` })}`)}
     <details style="margin-top:12px"><summary><b>Optional: Google Calendar for bookings</b></summary><p class="mute">Lets shops connect their Google Calendar so busy times are kept free and bookings appear in it. In ${ext('https://console.cloud.google.com/apis/credentials', 'Google Cloud → Credentials')}: enable the Google Calendar API, create an <b>OAuth client ID</b> (Web application) and add this redirect URI: <code>${esc(u.publicUrl)}/oauth/google/callback</code>. Until Google verifies the app, up to 100 shops can connect and they see an "unverified app" warning.</p>${field('googleClientId', 'Client ID', v.googleClientId)}${field('googleClientSecret', 'Client secret', v.googleClientSecret, { secret: true })}</details>
+    <details style="margin-top:12px"><summary><b>Optional: Google stars in the chat</b></summary><p class="mute">Shows each shop’s real Google rating (“⭐ 4.7 on Google (312 reviews)”) in the chat and quotes one real review when a customer asks if the shop is any good. Shops are found by name and address and re-read weekly. In ${ext('https://console.cloud.google.com/apis/credentials', 'Google Cloud → Credentials')}: enable the <b>Places API (New)</b>, create an <b>API key</b> and restrict it to that API. Google charges per look-up (a few pence per shop per month). Without a key, shops can type their rating in themselves.</p>${field('googlePlacesKey', 'Places API key', v.googlePlacesKey, { secret: true })}</details>
     <p><button class="btn" id="ssave">Save and send me a test</button></p><div id="sres"></div>${nav()}</div>`;
   if (i >= SETUP_STEPS.length) body = `<div class="card"><h2>🎉 ${st.done === st.total ? "You're all set" : 'Nearly there'}</h2>
     ${SETUP_STEPS.map(([k, , label], n) => `<div style="padding:6px 0">${st.steps[k] ? '✅' : '⬜'} ${label} ${st.steps[k] ? '' : `<a href="#" data-step="${n}">finish this</a>`}</div>`).join('')}
@@ -1147,6 +1203,14 @@ async function orders() {
       }));
     }
   } catch {}
+  // Kitchen screen: the tablet link, and printing tickets on a receipt printer
+  if (S.tenant.settings.store?.type !== 'none') api(T('/kitchen-link')).then((k) => {
+    $('#ostat').insertAdjacentHTML('afterend', `<div class="card" id="kcard"><h2>🍳 Kitchen screen and tickets</h2><p class="mute">Open this link on a tablet or computer by the counter: new orders pop up as big tickets with a beep. Tap <b>Start</b>, then <b>Ready</b> (or <b>Out for delivery</b>) – the customer is told on WhatsApp each time. Every ticket prints on an 80mm receipt printer (tick “Auto-print new orders” on the screen). Keep the link private: anyone with it can see and move orders.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><input readonly value="${esc(k.url)}" style="flex:1;min-width:220px"><button class="btn ghost" id="kcopy">Copy</button><a class="btn" href="${esc(k.url)}" target="_blank" rel="noopener">Open kitchen screen</a>${S.role === 'owner' ? '<button class="btn ghost" id="knew">New link</button>' : ''}</div>
+      <details style="margin-top:8px"><summary>Printing without a pop-up every time</summary><p class="mute">Any USB or Bluetooth receipt printer works (about £30–60). Set it as the computer’s default printer and paper size 80mm. For silent printing, start Chrome with <code>--kiosk-printing</code> (add it to the end of the Chrome shortcut’s Target), then open the kitchen screen and tick Auto-print.</p></details></div>`);
+    $('#kcopy').onclick = () => navigator.clipboard?.writeText(k.url).then(() => toast('Copied'), () => toast('Select the text and copy it'));
+    if ($('#knew')) $('#knew').onclick = async () => { if (!confirm('Make a new kitchen link? The old one stops working – open the new one on your tablet.')) return; await api(T('/kitchen-link'), { method: 'POST' }); orders(); };
+  }).catch(() => {});
   // Gift vouchers sold in the chat: paid by card arrive by themselves; others wait for "Mark paid" (sends the code)
   try {
     const { vouchers } = await api(T('/vouchers?limit=40'));
@@ -1271,14 +1335,15 @@ async function catalogue() {
 // ---------- settings ----------
 // Yes/no settings the server treats as ON when they've never been set: the form must show them as Yes, or pressing
 // Save would quietly switch them off (keep in step with the "!== false" defaults in src/).
-const BOOL_DEFAULT_ON = ['shared.hostIsShop', 'vouchers.ownAmount', 'report.weeklyDigest', 'report.monthlyEmail', 'report.unansweredEmail', 'leads.enabled', 'followUps.enabled', 'ordering.askNote', 'notifications.storeTemplates.abandonedCheckout.requireMarketingConsent', 'bookings.chooseStaff', 'ordering.quickOrder', 'notifications.askOwner', 'promote.enabled', 'returns.enabled'];
+const BOOL_DEFAULT_ON = ['reviews.enabled', 'shared.hostIsShop', 'vouchers.ownAmount', 'report.weeklyDigest', 'report.monthlyEmail', 'report.unansweredEmail', 'leads.enabled', 'followUps.enabled', 'ordering.askNote', 'ordering.itemNotes', 'kitchen.notify', 'notifications.storeTemplates.abandonedCheckout.requireMarketingConsent', 'bookings.chooseStaff', 'ordering.quickOrder', 'notifications.askOwner', 'promote.enabled', 'returns.enabled'];
 const FIELDS = [
   ['Business', [['business.name', 'Business name'], ['business.currency', 'Currency code (GBP)'], ['business.currencySymbol', 'Currency symbol'], ['business.welcomeMessage', 'Welcome message ({{name}} = first name)', 'textarea'], ['business.supportHours', 'Support hours'], ['business.exampleQuery', 'Example search shown to customers'], ['business.whatsappNumber', 'Public WhatsApp number (for storefront buttons, e.g. 447700900123)'], ['business.timezone', 'Timezone (e.g. Europe/London)'], ['business.tagline', 'Storefront tagline'], ['business.logoUrl', 'Logo image URL'], ['business.customDomain', 'Custom storefront domain (CNAME to this server)'], ['business.bookingUrl', 'Booking page (for "enquiries and bookings" shops)'], ['business.bookingButton', 'Menu button text (bookings shops), e.g. 🛒 How to buy'], ['business.bookingLinkText', 'Link button text (bookings shops), e.g. Shop now']]],
   ['One WhatsApp number for several of your shops', [['shared.enabled', 'This shop’s WhatsApp number also answers for my other shops (customers pick the shop, or it’s picked from the link they used)', 'bool'], ['shared.shops', 'Business IDs of the other shops on this number (comma). Each of those shops must also choose this number below, in its own Settings', 'csv'], ['shared.intro', 'First message when we need to ask which shop (optional, e.g. 👋 Hi! Which of our shops can I help with?)'], ['shared.hostIsShop', 'This shop is one of the choices too', 'bool'], ['whatsapp.sharedVia', 'Or: use another of my shops’ WhatsApp number – that shop’s business ID (leave empty if this shop has its own number)']]],
+  ['Google stars in the chat', [['reviews.enabled', 'Show our Google rating in the chat (only when it’s 4.0★ or better with 5+ reviews)', 'bool'], ['reviews.placeId', 'Google Place ID (optional – we look you up by name and address)'], ['reviews.rating', 'Google rating, e.g. 4.7 (filled in for you when Google look-ups are on)', 'number'], ['reviews.count', 'Number of Google reviews', 'number'], ['reviews.url', 'Link to your Google reviews'], ['reviews.quote', 'One real review to quote (optional – copy it word for word)', 'textarea'], ['reviews.quoteBy', 'That reviewer’s first name']]],
   ['WhatsApp Cloud API (Meta)', [['whatsapp.phoneNumberId', 'Phone number ID'], ['whatsapp.wabaId', 'WhatsApp Business Account ID'], ['whatsapp.accessToken', 'Permanent access token (System User)', 'secret'], ['whatsapp.appSecret', 'App secret (verifies webhook signatures)', 'secret'], ['whatsapp.verifyToken', 'Webhook verify token']]],
   ['Store connection', [['store.type', 'Store type (shopify_public = just your Shopify website address)', 'select', ['manual', 'shopify_public', 'shopify', 'woocommerce', 'custom', 'none']], ['store.shopify.domain', 'Shopify domain (yourshop.co.uk or yourshop.myshopify.com)'], ['store.shopify.adminToken', 'Shopify Admin API access token (shpat_…)', 'secret'], ['store.woocommerce.url', 'WooCommerce site URL (https://…)'], ['store.woocommerce.consumerKey', 'WooCommerce consumer key (ck_…)', 'secret'], ['store.woocommerce.consumerSecret', 'WooCommerce consumer secret (cs_…)', 'secret'], ['store.custom.baseUrl', 'Custom VPS store API base URL'], ['store.custom.apiKey', 'Custom store API key', 'secret']]],
   ['AI (Dify)', [['dify.enabled', 'Enable AI replies', 'bool'], ['dify.baseUrl', 'Dify API base URL'], ['dify.apiKey', 'Dify app API key (app-…)', 'secret'], ['dify.mode', 'Mode', 'select', ['assist', 'agent']]]],
-  ['Ordering & payment', [['ordering.paymentMethods', 'Payment methods (comma: payment_link,cod,bank_transfer)', 'csv'], ['ordering.paymentLinkUrl', 'Payment link for built-in catalogue (e.g. Stripe link; {total} {order})'], ['ordering.bankDetails', 'Bank transfer details', 'textarea'], ['ordering.fulfilment', 'Fulfilment (comma: delivery,pickup)', 'csv'], ['ordering.deliveryFee', 'Delivery fee', 'number'], ['ordering.freeDeliveryOver', 'Free delivery over (0 = never)', 'number'], ['ordering.minOrder', 'Minimum order (0 = none)', 'number'], ['ordering.pickupAddress', 'Collection address'], ['ordering.paymentReminderMinutes', 'Remind unpaid orders after minutes (0 = off)', 'number'], ['ordering.askNote', 'Let customers add an order note', 'bool'], ['ordering.lowStockAlert', 'Low-stock alert at (built-in catalogue)', 'number']]],
+  ['Ordering & payment', [['ordering.paymentMethods', 'Payment methods (comma: payment_link,cod,bank_transfer)', 'csv'], ['ordering.paymentLinkUrl', 'Payment link for built-in catalogue (e.g. Stripe link; {total} {order})'], ['ordering.bankDetails', 'Bank transfer details', 'textarea'], ['ordering.fulfilment', 'Fulfilment (comma: delivery,pickup)', 'csv'], ['ordering.deliveryFee', 'Delivery fee', 'number'], ['ordering.freeDeliveryOver', 'Free delivery over (0 = never)', 'number'], ['ordering.minOrder', 'Minimum order (0 = none)', 'number'], ['ordering.pickupAddress', 'Collection address'], ['ordering.paymentReminderMinutes', 'Remind unpaid orders after minutes (0 = off)', 'number'], ['ordering.askNote', 'Let customers add an order note', 'bool'], ['ordering.itemNotes', 'Let customers add a request to each item (e.g. “no onions”)', 'bool'], ['kitchen.notify', 'Kitchen screen: tell the customer on WhatsApp when you tap Start / Ready', 'bool'], ['ordering.lowStockAlert', 'Low-stock alert at (built-in catalogue)', 'number']]],
   ['Promo codes & delivery zones', [['ordering.promoCodes', 'Promo codes (JSON) – [{"code":"WELCOME10","type":"percent|fixed|free_delivery","value":10,"minSpend":0,"expires":"2026-12-31","maxUses":0,"oncePerCustomer":true}]', 'json'], ['ordering.deliveryZones', 'Delivery zones (JSON, empty = deliver anywhere) – [{"name":"Central London","postcodes":["SW1","W1","EC"],"fee":3.5,"minOrder":15,"freeOver":50}]', 'json']]],
   ['Taking orders: hours, waits, tips and questions', [['ordering.status', 'Orders are (open / busy / paused – also on the Orders page)', 'select', ['open', 'busy', 'paused']], ['ordering.pausedMessage', 'Message while paused (optional)'], ['ordering.prepMinutes', 'Usual wait to tell customers, in minutes (0 = don\'t say)', 'number'], ['ordering.busyMinutes', 'Wait while busy, in minutes (0 = usual wait + 20)', 'number'], ['ordering.preorder.enabled', 'Seasonal pre-orders on (customers pick one of the days below)', 'bool'], ['ordering.preorder.name', 'Pre-order name (e.g. Christmas, Eid, Diwali)'], ['ordering.preorder.until', 'Last day to order (YYYY-MM-DD)'], ['ordering.preorder.days', 'Collection / delivery days (comma, YYYY-MM-DD)', 'csv'], ['ordering.preorder.perDay', 'Most orders per day (0 = no limit)', 'number'], ['ordering.bankHolidays', 'Closed on bank holidays (England & Wales)', 'bool'], ['ordering.closures', 'Days off (JSON) – [{"from":"2026-12-24","to":"2026-12-27","note":"Christmas"}] – or text "closed monday" / "closed 24/12-27/12" from a staff phone', 'json'], ['ordering.hours.enabled', 'Only take orders in these hours (outside them, time slots allow pre-orders)', 'bool'], ...['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => [`ordering.hours.${d}`, `${d[0].toUpperCase() + d.slice(1)} hours (e.g. 11:30-14:00, 17:00-23:00; empty = closed)`]), ['ordering.tips.enabled', 'Ask customers if they want to add a tip', 'bool'], ['ordering.tips.percents', 'Tip options in % (comma, up to 2, e.g. 10,15)', 'csvnum'], ['ordering.serviceCharge.percent', 'Service charge % (0 = none)', 'number'], ['ordering.serviceCharge.fixed', 'Fixed service / packaging charge per order (0 = none)', 'number'], ['ordering.serviceCharge.label', 'Name shown for that charge (default "Service charge")'], ['ordering.questions', 'Checkout questions, one per line; add * at the end if an answer is needed (e.g. "Any allergies?")', 'textarea'], ['ordering.flowCheckout.enabled', 'One-screen checkout form in WhatsApp (set it up on the Orders page first)', 'bool'], ['vouchers.enabled', 'Sell gift vouchers in the chat (amount or experience, who it is for, a message, then payment)', 'bool'], ['vouchers.amounts', 'Quick-pick amounts (comma, up to 3, e.g. 25,50,100)', 'csvnum'], ['vouchers.ownAmount', 'Customers can type their own amount', 'bool'], ['vouchers.min', 'Lowest amount', 'number'], ['vouchers.max', 'Highest amount', 'number'], ['vouchers.experiences', 'Experience vouchers (JSON) – [{"name":"Half-day test day","price":450,"description":"Up to 4 hours on track"}]', 'json'], ['vouchers.validityMonths', 'Valid for (months)', 'number'], ['vouchers.terms', 'Small print on the voucher (optional)'], ['referral.enabled', 'Friend codes: "give £5, get £5" (customers type "refer")', 'bool'], ['referral.value', 'Friend code value (both sides)', 'number'], ['loyalty.enabled', 'Stamp card: customers collect a stamp per paid or collected order', 'bool'], ['loyalty.stamps', 'Stamps for a full card (e.g. 10)', 'number'], ['loyalty.rewardValue', 'Reward for a full card: amount off the next order', 'number'], ['loyalty.minSpend', 'Minimum order for a stamp (0 = any)', 'number'], ['loyalty.label', 'Reward in your words (optional, e.g. "a free coffee")'], ['missedCall.enabled', 'Missed calls: WhatsApp the caller (if they have messaged you before) or add a call-back task – link on the Overview page', 'bool'], ['missedCall.message', 'Missed-call WhatsApp message (optional)', 'textarea'], ['missedCall.template', 'Missed-call template for opted-in customers outside 24 hours (optional)'], ['results.marketplaceRate', '"Commission kept" compares with a delivery app taking this % (default 14)', 'number'], ['ordering.quickOrder', 'Let customers order several items in one message ("2 lattes and a croissant")', 'bool'], ['notifications.askOwner', 'WhatsApp staff numbers when the assistant cannot answer (reply A12 … to teach it)', 'bool']]],
   ['Delivery / collection time slots', [['ordering.slots.enabled', 'Ask customers to pick a time slot', 'bool'], ['ordering.slots.times', 'Time windows (comma, e.g. 10:00-12:00,14:00-16:00)', 'csv'], ['ordering.slots.days', 'Days ahead to offer', 'number'], ['ordering.slots.leadHours', 'Minimum notice (hours)', 'number'], ['ordering.slots.closedDays', 'Closed days (comma, 0 = Sunday … 6 = Saturday)', 'csvnum']]],
@@ -1303,7 +1368,7 @@ const getP = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
 function setP(o, p, v) { const ks = p.split('.'); let c = o; ks.slice(0, -1).forEach((k) => (c = c[k] ||= {})); c[ks.at(-1)] = v; }
 async function settings() {
   const s = S.tenant.settings;
-  $('#app').innerHTML = '<div id="shcard"></div><div id="wmcard"></div>' + FIELDS.map(([title, fields]) => `<div class="card"><h2>${title}</h2><div class="row">${fields.map(([p, l, type, opts]) => {
+  $('#app').innerHTML = '<div id="accard"></div><div id="shcard"></div><div id="rvcard"></div><div id="wmcard"></div>' + FIELDS.map(([title, fields]) => `<div class="card"><h2>${title}</h2><div class="row">${fields.map(([p, l, type, opts]) => {
     const v = getP(s, p);
     let input;
     if (type === 'textarea') input = `<textarea data-f="${p}">${esc(v)}</textarea>`;
@@ -1325,6 +1390,12 @@ async function settings() {
       + (x.usesHost ? `<p>✅ This shop uses the WhatsApp number of <b>${esc(x.usesHost.name)}</b>. Its link: <code style="word-break:break-all">${esc(x.link || '')}</code></p>` : '')
       + (x.waitingFor ? `<p class="mute">⏳ Waiting: the shop <code>${esc(x.waitingFor)}</code> has to add this shop's business ID to its list (and switch sharing on).</p>` : '') + '</div>';
   }).catch(() => {});
+  // Google stars: what customers see now, and "check Google now"
+  const rvShow = (x) => { $('#rvcard').innerHTML = `<div class="card"><h2>⭐ Google stars</h2><p>${x.shown ? `Customers see: <b>${esc(x.shown)}</b>` : '<span class="mute">Nothing shown yet – it needs a Google rating of 4.0 or better from 5+ reviews (filled in below or read from Google).</span>'}</p>${x.lastError ? `<p class="mute">Last Google check: ${esc(x.lastError)}</p>` : x.fetchedAt && x.source === 'google' ? `<p class="mute">Read from Google ${esc(String(x.fetchedAt).slice(0, 10))} – re-checked every week.</p>` : ''}${x.google ? '<button class="btn ghost" id="rvgo">Check Google now</button> <span id="rvres" class="mute"></span>' : ''}</div>`;
+    if ($('#rvgo')) $('#rvgo').onclick = async () => { $('#rvres').textContent = 'Checking…'; try { const o = await api(T('/reviews/refresh'), { method: 'POST' }); if (o.ok) { toast('Google rating updated'); S.tenant = (await api(T(''))).tenant; settings(); } else $('#rvres').textContent = o.reason || 'Not found'; } catch (e) { $('#rvres').textContent = e.message; } };
+  };
+  api(T('/reviews')).then(rvShow).catch(() => {});
+  accountCard();
   if ($('#qualifyta')) api(T('/qualify')).then((q) => { if (!q.own && q.text) $('#qualifyta').placeholder = 'Ready-made for your trade:\n' + q.text; }).catch(() => {});
   $('#saveset').onclick = async () => {
     const patch = {};
