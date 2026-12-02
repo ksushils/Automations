@@ -1242,10 +1242,53 @@ async function orders() {
 }
 
 // ---------- catalogue (built-in store) ----------
+const readDataUrl = (f) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(f); });
+// Pictures in the chat (src/showcase.js): photo cards, the menu picture / PDF, and the shop's Meta (WhatsApp) catalogue
+function picturesCard() {
+  const s = S.tenant.settings, o = s.ordering || {}, C = s.catalogue || {}, mf = o.menuFile?.url ? o.menuFile : null;
+  const owner = S.role === 'owner';
+  $('#app').insertAdjacentHTML('afterbegin', `<div class="card" id="piccard"><h2>🖼️ Pictures in the chat</h2>
+    <p class="mute">When a customer taps <b>Browse</b>, they see your menu picture, then your favourites as photo cards with an <b>Add</b> button, then the full list. Works on WhatsApp and on your website chat.</p>
+    <label><input type="checkbox" id="pcon" style="width:auto" ${o.photoCards !== false ? 'checked' : ''} ${owner ? '' : 'disabled'}> Show photo cards for my favourites (up to 3 products that have a photo)</label>
+    <label>Favourites – product IDs, comma separated (leave empty to use the first products with a photo)</label><input id="pctop" value="${esc(o.topPicks || '')}" placeholder="burger, large-pizza, chips" ${owner ? '' : 'disabled'}>
+    <h3 style="margin-top:14px">📋 Menu picture or PDF</h3>
+    ${mf ? `<p>Now sent: <a href="${esc(mf.url)}" target="_blank" rel="noopener">${mf.kind === 'document' ? '📄' : '🖼️'} ${esc(mf.name || 'menu')}</a> ${owner ? '<button class="btn ghost" id="mfdel">Remove</button>' : ''}</p>` : '<p class="mute">None yet. Customers can also type “see the menu” to get it.</p>'}
+    ${owner ? '<input type="file" id="mff" accept="image/jpeg,image/png,image/webp,application/pdf"> <button class="btn" id="mfgo">Upload menu</button> <span class="mute">JPG, PNG, WEBP or PDF, up to 5 MB</span>' : ''}
+    <details style="margin-top:14px" ${C.enabled ? 'open' : ''}><summary><b>🛍️ WhatsApp catalogue (Meta) – a shop inside WhatsApp</b></summary>
+      <p class="mute">With a Meta catalogue linked to your WhatsApp number, Browse opens your shop inside WhatsApp (photos, prices, WhatsApp’s own cart), and product lists become WhatsApp product cards. Set up: Meta Commerce Manager → create a catalogue (Shopify and WooCommerce can sync theirs automatically) → WhatsApp Manager → Catalogue → connect it to your number. Then paste the catalogue ID here and press Check.</p>
+      <label><input type="checkbox" id="ctOn" style="width:auto" ${C.enabled ? 'checked' : ''} ${owner ? '' : 'disabled'}> Use my WhatsApp catalogue on WhatsApp</label>
+      <label>Catalogue ID</label><input id="ctId" value="${esc(C.catalogId || '')}" placeholder="e.g. 123456789012345" ${owner ? '' : 'disabled'}>
+      <p class="mute">${C.lastError ? `⚠️ ${esc(C.lastError)}` : C.syncedAt ? `✅ ${(C.retailerIds || []).length} products found in the catalogue (checked ${esc(new Date(C.syncedAt).toLocaleString())}). Rechecked every day.` : 'Not checked yet.'}</p>
+      ${owner ? '<button class="btn ghost" id="ctgo">Check catalogue</button>' : ''}</details>
+    ${owner ? '<p><button class="btn" id="picsave">Save</button></p>' : ''}</div>`);
+  if (!owner) return;
+  const reload = async () => { S.tenant = (await api(T(''))).tenant; catalogue(); };
+  $('#picsave').onclick = async () => {
+    try {
+      S.tenant = (await api(T('/settings'), { method: 'PATCH', body: { ordering: { photoCards: $('#pcon').checked, topPicks: $('#pctop').value.trim() }, catalogue: { enabled: $('#ctOn').checked, catalogId: $('#ctId').value.trim().replace(/\D/g, '') } } })).tenant;
+      toast('Saved'); catalogue();
+    } catch (e) { toast(e.message); }
+  };
+  $('#mfgo').onclick = async () => {
+    const f = $('#mff').files[0]; if (!f) return toast('Choose your menu photo or PDF first');
+    if (f.size > 5 * 1024 * 1024) return toast('That file is over 5 MB – please use a smaller one');
+    try { await api(T('/menu-file'), { method: 'POST', body: { data: await readDataUrl(f), mime: f.type, name: f.name } }); toast('Menu uploaded'); reload(); } catch (e) { toast(e.message); }
+  };
+  if ($('#mfdel')) $('#mfdel').onclick = async () => { if (!confirm('Stop sending the menu picture?')) return; await api(T('/menu-file'), { method: 'DELETE' }); reload(); };
+  $('#ctgo').onclick = async () => {
+    try {
+      await api(T('/settings'), { method: 'PATCH', body: { catalogue: { enabled: $('#ctOn').checked, catalogId: $('#ctId').value.trim().replace(/\D/g, '') } } });
+      const r = await api(T('/catalogue/sync'), { method: 'POST' });
+      toast(r.ok ? `Found ${r.count} products` : r.error); reload();
+    } catch (e) { toast(e.message); }
+  };
+}
+
 async function catalogue() {
   const s = S.tenant.settings;
   if (s.store.type !== 'manual') {
     $('#app').innerHTML = `<div class="card"><h2>Catalogue</h2><p>Products come live from your <b>${esc(s.store.type)}</b> store. Manage them there. Switch store type in Settings to use the built-in catalogue.</p></div>`;
+    if (s.store.type !== 'none') picturesCard();
     return;
   }
   const m = s.store.manual;
@@ -1255,7 +1298,7 @@ async function catalogue() {
     <input type="file" id="menuf" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment"> <button class="btn" id="menugo">Read my menu</button><div id="menures" style="margin-top:10px"></div></div>
     <div class="card"><h2>Your products (${prods.length})</h2>
     <div class="tablewrap"><table><tr><th>Product</th><th>Price</th><th>Category</th><th>Stock</th><th></th></tr>
-    ${prods.map((p, i) => `<tr><td>${p.image ? `<img src="${esc(p.image)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:6px">` : ''}<b>${esc(p.title)}</b><div class="mute">${esc((p.description || '').slice(0, 80))}</div></td><td>${sym}${Number(p.price || 0).toFixed(2)}</td><td>${esc(cats.find((c) => c.id === p.category)?.title || '')}</td><td>${p.stock == null || p.stock === '' ? '–' : esc(p.stock)}</td><td><button class="btn ghost" data-pdel="${i}">Remove</button></td></tr>`).join('') || '<tr><td colspan="5" class="mute">No products yet. Add your first one below.</td></tr>'}</table></div></div>
+    ${prods.map((p, i) => `<tr><td>${p.image ? `<img src="${esc(p.image)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:6px">` : ''}<b>${esc(p.title)}</b><div class="mute">${esc((p.description || '').slice(0, 80))}</div></td><td>${sym}${Number(p.price || 0).toFixed(2)}</td><td>${esc(cats.find((c) => c.id === p.category)?.title || '')}</td><td>${p.stock == null || p.stock === '' ? '–' : esc(p.stock)}</td><td style="white-space:nowrap"><label class="btn ghost" title="Add or change the photo shown in the chat">📷 ${p.image ? 'Change photo' : 'Add photo'}<input type="file" data-pphoto="${esc(p.id)}" accept="image/jpeg,image/png,image/webp" style="display:none"></label> <button class="btn ghost" data-pdel="${i}">Remove</button></td></tr>`).join('') || '<tr><td colspan="5" class="mute">No products yet. Add your first one below.</td></tr>'}</table></div></div>
     <div class="card"><h2>➕ Add a product</h2><div class="row">
       <div><label>Name</label><input id="pn" placeholder="Lavender candle"></div>
       <div><label>Price (${esc(sym)})</label><input id="pp" type="number" min="0" step="0.01" placeholder="12.50"></div>
@@ -1291,6 +1334,13 @@ async function catalogue() {
     try { await saveProducts([...prods, p], categories); toast('Added ' + title); } catch (e) { toast(e.message); }
   };
   $('#app').querySelectorAll('[data-pdel]').forEach((b) => (b.onclick = async () => { const p = prods[+b.dataset.pdel]; if (confirm(`Remove ${p.title}?`)) { try { await saveProducts(prods.filter((_, i) => i !== +b.dataset.pdel)); } catch (e) { toast(e.message); } } }));
+  $('#app').querySelectorAll('[data-pphoto]').forEach((inp) => (inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    if (f.size > 5 * 1024 * 1024) return toast('That photo is over 5 MB – please use a smaller one');
+    const data = await readDataUrl(f);
+    try { await api(T(`/products/${encodeURIComponent(inp.dataset.pphoto)}/photo`), { method: 'POST', body: { data, mime: f.type, name: f.name } }); S.tenant = (await api(T(''))).tenant || S.tenant; toast('Photo added'); catalogue(); } catch (e) { toast(e.message); }
+  }));
+  picturesCard();
   $('#menugo').onclick = async () => {
     const f = $('#menuf').files[0];
     if (!f) return toast('Choose a photo or PDF of your menu first');

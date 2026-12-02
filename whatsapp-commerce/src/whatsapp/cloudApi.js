@@ -37,13 +37,32 @@ export function toGraphPayload(to, msg) {
       return { ...base, type: 'text', text: { preview_url: true, body: clip(msg.text, 4096) } };
     case 'image':
       return { ...base, type: 'image', image: { link: msg.url, caption: clip(msg.caption, 1024) } };
+    case 'document':
+      return { ...base, type: 'document', document: { link: msg.url, filename: clip(msg.filename || 'menu.pdf', 120), ...(msg.caption ? { caption: clip(msg.caption, 1024) } : {}) } };
+    case 'catalog': // opens the shop's WhatsApp catalogue (Meta Commerce Manager, linked to this number)
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: { type: 'catalog_message', body: { text: clip(msg.text, 1024) }, action: { name: 'catalog_message', ...(msg.thumbnail ? { parameters: { thumbnail_product_retailer_id: msg.thumbnail } } : {}) } },
+      };
+    case 'product_list': // WhatsApp product cards from the catalogue (max 30 items, 10 sections)
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'product_list',
+          header: { type: 'text', text: clip(msg.header || 'Our products', 60) },
+          body: { text: clip(msg.text, 1024) },
+          action: { catalog_id: String(msg.catalogId), sections: msg.sections.slice(0, 10).map((s) => ({ title: clip(s.title || 'Products', 24), product_items: s.items.slice(0, 30).map((id) => ({ product_retailer_id: String(id) })) })) },
+        },
+      };
     case 'buttons':
       return {
         ...base,
         type: 'interactive',
         interactive: {
           type: 'button',
-          ...(msg.header ? { header: { type: 'text', text: clip(msg.header, 60) } } : {}),
+          ...(msg.headerImage ? { header: { type: 'image', image: { link: msg.headerImage } } } : msg.header ? { header: { type: 'text', text: clip(msg.header, 60) } } : {}),
           body: { text: clip(msg.text, 1024) },
           ...(msg.footer ? { footer: { text: clip(msg.footer, 60) } } : {}),
           action: { buttons: msg.buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: clip(b.id, 256), title: clip(b.title, 20) } })) },
@@ -105,6 +124,9 @@ export function toPlainText(msg) {
   switch (msg.type) {
     case 'text': return msg.text;
     case 'image': return `[image] ${msg.url}\n${msg.caption || ''}`.trim();
+    case 'document': return `[file] ${msg.filename || ''} ${msg.url}\n${msg.caption || ''}`.trim();
+    case 'catalog': return `${msg.text}\n[ View catalogue ]`;
+    case 'product_list': return `${msg.text}\n${msg.sections.flatMap((s) => s.items).map((id) => `• [product ${id}]`).join('\n')}`;
     case 'buttons': return `${msg.text}\n${msg.buttons.map((b) => `[ ${b.title} ]`).join(' ')}`;
     case 'list': return `${msg.text}\n${msg.sections.flatMap((s) => s.rows.map((r) => `• ${r.title}${r.description ? ' — ' + r.description : ''}`)).join('\n')}`;
     case 'cta': return `${msg.text}\n${msg.buttonText}: ${msg.url}`;

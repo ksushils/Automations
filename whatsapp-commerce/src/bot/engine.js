@@ -53,6 +53,7 @@ import { ownerCommand, isStaffNumber } from '../briefing.js';
 import { parseTeach, teachAnswer, alertUnanswered } from '../teachBack.js';
 import { visionConfigured, describeForSearch } from '../ai/vision.js';
 import { difyAllowed } from '../ai/gate.js';
+import { photoCardsOn, topPicks, photoCard, menuFileMessage, ASKS_FOR_MENU, catalogueFor, catalogueMessage, productCardsMessage } from '../showcase.js';
 
 const consentWording = (ctx) => ctx.S.notifications?.consentWording || defaultWording(ctx.S.business.name);
 
@@ -187,6 +188,11 @@ function moreMenu() {
 }
 
 function productList(ctx, products, text) {
+  // WhatsApp with a Meta catalogue: product cards with photos (only items Meta has; otherwise the normal list)
+  if (catalogueFor(ctx)) {
+    const cards = productCardsMessage(ctx.S, products, text);
+    if (cards) return cards;
+  }
   const sym = ctx.S.business.currencySymbol || '£';
   return {
     type: 'list',
@@ -205,7 +211,31 @@ function productList(ctx, products, text) {
   };
 }
 
-async function showCategories(ctx) {
+/**
+ * Browse: the shop's WhatsApp catalogue when it has one; otherwise the menu picture / PDF (if uploaded), the top
+ * picks as photo cards, then the categories. Each picture step only happens when the shop has it.
+ */
+async function browse(ctx) {
+  if (catalogueFor(ctx)) {
+    ctx.reply(catalogueMessage(ctx.S));
+    return ctx.reply({ type: 'buttons', text: 'Prefer to choose here? Pick a category, or type what you’re after.', buttons: [{ id: 'cats', title: '📂 Categories' }, { id: 'cart', title: '🛒 Cart' }, { id: 'human', title: '🙋 Ask us' }] });
+  }
+  return showCategories(ctx, { pictures: true });
+}
+
+async function showCategories(ctx, { pictures = false } = {}) {
+  if (pictures && !(Date.now() - (ctx.conv.data.picsShown || 0) < 12 * 3600e3)) {
+    const menu = menuFileMessage(ctx.S);
+    if (menu) ctx.reply(menu);
+    if (photoCardsOn(ctx.S)) {
+      const top = await topPicks(ctx.store, ctx.S, 3).catch(() => []);
+      if (top.length) {
+        ctx.reply({ type: 'text', text: '⭐ *Our favourites*' });
+        for (const p of top) ctx.reply(photoCard(p, ctx.S, { basket: !!siteCartFor(ctx) }));
+      }
+    }
+    if (menu || photoCardsOn(ctx.S)) ctx.conv.data.picsShown = Date.now(); // once per chat; "see menu" shows the picture again
+  }
   const cats = await ctx.store.listCategories();
   if (!cats.length) return showSearchResults(ctx, '', 'Here are our products:');
   if (cats.length === 1) return showCategory(ctx, cats[0].id, cats[0].title);
@@ -983,7 +1013,9 @@ async function handleAction(ctx, id) {
       return ctx.reply(m);
     }
     case 'more': return ctx.reply(moreMenu());
-    case 'browse': if (bookingsOnly(ctx)) return bookingsEnabled(ctx.S) ? bookingAction(ctx, 'bstart') : bookInfo(ctx); return showCategories(ctx);
+    case 'browse': if (bookingsOnly(ctx)) return bookingsEnabled(ctx.S) ? bookingAction(ctx, 'bstart') : bookInfo(ctx); return browse(ctx);
+    case 'cats': return showCategories(ctx);
+    case 'seemenu': { const m = menuFileMessage(ctx.S); if (m) ctx.reply(m); return showCategories(ctx); }
     case 'book': return bookingsEnabled(ctx.S) ? bookingAction(ctx, 'bstart') : bookInfo(ctx);
     case 'bstart': case 'bsvc': case 'bday': case 'btime': case 'bconfirm': case 'bcxl': case 'bdays': case 'bslot': case 'bmine': case 'bcal': case 'bresch': case 'bstaff': case 'bsoon':
       if (!bookingsEnabled(ctx.S) && !['bcxl', 'bmine', 'bcal'].includes(cmd)) return bookInfo(ctx);
@@ -1288,6 +1320,7 @@ async function handleText(ctx, raw) {
   if (ref) { ctx.conv.data.greeted = true; return showProduct(ctx, ref[1]); }
 
   // Keyword commands
+  if (ASKS_FOR_MENU.test(t) && menuFileMessage(ctx.S)) return handleAction(ctx, 'seemenu'); // "see the menu" → the menu picture / PDF
   if (GREETING.test(t) && t.split(/\s+/).length <= 4) {
     const first = !ctx.conv.data.greeted;
     ctx.conv.data.greeted = true;

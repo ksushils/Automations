@@ -94,6 +94,15 @@ CREATE TABLE IF NOT EXISTS account_shops (
   added_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (account_id, tenant_id)
 );
+-- pictures the shop uploads for the chat: menu photo / PDF, product photos (src/showcase.js)
+CREATE TABLE IF NOT EXISTS shop_files (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  name TEXT,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS flows (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,

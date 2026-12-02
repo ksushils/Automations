@@ -704,6 +704,41 @@ export function adminRouter() {
     const R = req.tenant.settings.reviews || {};
     res.json({ shown: starsLine(req.tenant.settings) || null, google: !!config.googlePlacesKey, source: R.source || null, fetchedAt: R.fetchedAt || null, lastError: R.lastError || null });
   }));
+  // Pictures in the chat (src/showcase.js): the menu picture / PDF, product photos, and the Meta catalogue check
+  r.post('/tenants/:tenantId/menu-file', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { saveShopFile, deleteShopFile } = await import('../showcase.js');
+    try {
+      const f = saveShopFile(req.tenant.id, { mime: req.body?.mime, name: req.body?.name, buffer: Buffer.from(String(req.body?.data || '').replace(/^data:[^,]*,/, ''), 'base64') });
+      deleteShopFile(req.tenant.id, req.tenant.settings.ordering?.menuFile?.url);
+      const t = updateTenantSettings(req.tenant.id, { ordering: { menuFile: { url: f.url, kind: f.kind, name: f.name } } });
+      res.json({ menuFile: t.settings.ordering.menuFile });
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Upload failed – please try again.' }); }
+  }));
+  r.delete('/tenants/:tenantId/menu-file', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { deleteShopFile } = await import('../showcase.js');
+    deleteShopFile(req.tenant.id, req.tenant.settings.ordering?.menuFile?.url);
+    updateTenantSettings(req.tenant.id, { ordering: { menuFile: { url: '', kind: '', name: '' } } });
+    res.json({ ok: true });
+  }));
+  r.post('/tenants/:tenantId/products/:productId/photo', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { saveShopFile, deleteShopFile } = await import('../showcase.js');
+    const m = req.tenant.settings.store?.manual || {};
+    const products = [...(m.products || [])];
+    const i = products.findIndex((p) => String(p.id) === String(req.params.productId));
+    if (i < 0) return res.status(404).json({ error: 'No such product in your built-in catalogue.' });
+    try {
+      const f = saveShopFile(req.tenant.id, { mime: req.body?.mime, name: req.body?.name, buffer: Buffer.from(String(req.body?.data || '').replace(/^data:[^,]*,/, ''), 'base64') });
+      if (f.kind !== 'image') { deleteShopFile(req.tenant.id, f.url); return res.status(400).json({ error: 'Please upload a photo (JPG, PNG or WEBP).' }); }
+      if (/\/f\//.test(products[i].image || '')) deleteShopFile(req.tenant.id, products[i].image);
+      products[i] = { ...products[i], image: f.url };
+      updateTenantSettings(req.tenant.id, { store: { manual: { products } } });
+      res.json({ image: f.url });
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Upload failed – please try again.' }); }
+  }));
+  r.post('/tenants/:tenantId/catalogue/sync', requireTenant, requireOwner, wrap(async (req, res) => {
+    const { syncCatalogue } = await import('../showcase.js');
+    res.json(await syncCatalogue(req.tenant.id));
+  }));
   r.post('/tenants/:tenantId/reviews/refresh', requireTenant, requireOwner, wrap(async (req, res) => {
     const { refreshReviews, starsLine } = await import('../socialProof.js');
     const out = await refreshReviews(req.tenant.id);
