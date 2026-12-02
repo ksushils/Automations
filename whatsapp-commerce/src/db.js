@@ -82,6 +82,18 @@ CREATE TABLE IF NOT EXISTS staff (
   key_hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- one login for several shops of the same owner (src/accounts.js)
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS account_shops (
+  account_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL UNIQUE,
+  added_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (account_id, tenant_id)
+);
 CREATE TABLE IF NOT EXISTS flows (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,
@@ -582,6 +594,7 @@ export const SECRET_FIELDS = [
   'payments.stripe.secretKey',
   'payments.stripe.webhookSecret',
   'bookings.google.refreshToken',
+  'kitchen.key',
 ];
 
 function walk(obj, pathStr, fn) {

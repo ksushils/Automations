@@ -14,6 +14,7 @@ import { rateLimit } from './web.js';
 import { isDemo, DEMO_MESSAGE_CAP } from '../instantDemo.js';
 import { createHandoff } from '../continuity.js';
 import { teamStatus } from '../hours.js';
+import { starsBadge } from '../socialProof.js';
 import { voiceConfigured, transcribe, audioFormat, MAX_VOICE_BYTES } from '../ai/voice.js';
 import { visionConfigured, describeForSearch } from '../ai/vision.js';
 
@@ -423,6 +424,7 @@ export function webchatRouter() {
       launcher: String(W.launcherText ?? DEFAULT_LAUNCHER).slice(0, 120), // static speech bubble beside the button when the pop-up greeting is off; '' hides it
       opener: openerConfig(t),
       whatsapp: publicNumber(t) || null,
+      stars: starsBadge(t.settings), // real Google rating, or null
       upload: W.uploads !== false && !isDemo(t),
       sound: W.sound !== false, // a soft ping when a reply arrives (the visitor can mute it)
       preChat: preChatConfig(t),
@@ -449,7 +451,7 @@ var WHO=null;function setWho(o){if(!o||typeof o!=='object')return;var w={};['nam
 try{var KI=window.KaratIT;if(KI&&KI.customer)setWho(KI.customer);if(!WHO&&CS&&(CS.getAttribute('data-name')||CS.getAttribute('data-email')))setWho({name:CS.getAttribute('data-name'),email:CS.getAttribute('data-email'),id:CS.getAttribute('data-id'),sig:CS.getAttribute('data-sig')})}catch(e){}
 window.KaratIT=Object.assign(window.KaratIT||{},{identify:function(o){setWho(o)},logout:function(){WHO=null}});
 if(!EMB&&C.hide){var pth=location.pathname.toLowerCase();if(C.hide.paths.some(function(p){p=p.toLowerCase();return p.slice(-1)==='*'?pth.indexOf(p.slice(0,-1))===0:pth===p||pth===p.replace(/\/$/,'')})||(C.hide.mobile&&window.matchMedia&&matchMedia('(max-width:640px)').matches))return}
-if(C.team)C.subtitle=C.team.open?'🟢 Our team is online – ask us anything':'🌙 Team back '+(C.team.next||'soon')+' – the assistant can help now';
+if(C.team)C.subtitle=C.team.open?'🟢 Our team is online – ask us anything':'🌙 Team back '+(C.team.next||'soon')+' – the assistant can help now';if(C.stars)C.subtitle=C.stars+' · '+C.subtitle;
 try{sid=localStorage.getItem(K)}catch(e){}
 if(!sid){sid=(crypto.randomUUID?crypto.randomUUID():String(Math.random()).slice(2)+Date.now()).replace(/[^A-Za-z0-9]/g,'').slice(0,32);try{localStorage.setItem(K,sid)}catch(e){}}
 var css='.wc{position:fixed;bottom:20px;'+C.position+':20px;z-index:2147483000;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111}'+

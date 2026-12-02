@@ -123,14 +123,14 @@ export async function renderStorefront(tenant, { category, q } = {}) {
     document.querySelectorAll('.add').forEach(function(b){b.onclick=function(){
       var sel=b.parentNode.querySelector('.var'), vid=sel?sel.value:b.dataset.vid, opt=sel?sel.selectedOptions[0]:null;
       var title=b.dataset.title+(sel&&sel.options.length>1?' ('+opt.textContent.split(' – ')[0]+')':''), price=Number(opt?opt.dataset.price:b.dataset.price);
-      var ex=cart.find(function(i){return i.productId===b.dataset.id&&i.variantId===vid&&!(i.extras&&i.extras.length)});
+      var ex=cart.find(function(i){return i.productId===b.dataset.id&&i.variantId===vid&&!(i.extras&&i.extras.length)&&!i.note});
       if(ex)ex.quantity++;else cart.push({productId:b.dataset.id,variantId:vid,title:title,price:price,quantity:1});
       save(); b.textContent='✓ Added'; setTimeout(function(){b.textContent='Add to basket'},1200);
     }});
     $('#lines').onclick=function(e){var k=e.target.dataset.k;if(k===undefined)return;cart[k].quantity+=Number(e.target.dataset.d);if(cart[k].quantity<1)cart.splice(k,1);save();requote()};
     $('#cartbar').onclick=function(){$('#co').hidden=false;$('#co').scrollIntoView({behavior:'smooth'});requote()};
     var f=$('#cof'), qt;
-    function body(){var d=Object.fromEntries(new FormData(f));d.optIn=!!f.optIn&&f.optIn.checked;try{d.from=sessionStorage.getItem(K+'-from')||undefined}catch(x){}d.items=cart.map(function(i){return{productId:i.productId,variantId:i.variantId,quantity:i.quantity,extras:i.extras}});return d}
+    function body(){var d=Object.fromEntries(new FormData(f));d.optIn=!!f.optIn&&f.optIn.checked;try{d.from=sessionStorage.getItem(K+'-from')||undefined}catch(x){}d.items=cart.map(function(i){return{productId:i.productId,variantId:i.variantId,quantity:i.quantity,extras:i.extras,note:i.note}});return d}
     function fx(){var fl=(f.querySelector('[name=fulfilment]:checked')||f.fulfilment).value;$('#addrw').hidden=fl!=='delivery'}
     function requote(){clearTimeout(qt);qt=setTimeout(function(){fx();if(!cart.length)return;
       fetch('/s/'+C.tenant+'/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())}).then(function(r){return r.json()}).then(function(q){

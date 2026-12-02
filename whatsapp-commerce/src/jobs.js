@@ -94,6 +94,7 @@ export function startJobs() {
     track('weekly-quality', H1, () => runWeeklyQuality().then((q) => { if (q) console.log('[quality]', q.score); return q?.score ?? 0; }));
     track('morning-briefings', H1, () => runMorningBriefings().then(log('briefing')));
     track('stock-alerts', H1, () => runStockAlerts().then(log('back in stock')));
+    track('google-stars', H1, () => import('./socialProof.js').then(({ runReviewRefresh }) => runReviewRefresh()).then(log('google stars')));
     track('app-reminders', H1, () => runAppReminders().then(log('keep your number')));
     track('demo-cleanup', H1, () => log('instant demo cleanup')(cleanupDemos()));
     track('monthly-reports', H1, () => runMonthlyReports().then(log('value report')));

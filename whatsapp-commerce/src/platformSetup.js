@@ -36,6 +36,7 @@ export const SETUP_FIELDS = {
   resendApiKey: { secret: true, apply: (v) => { config.resendApiKey = v; } },
   googleClientId: { apply: (v) => { config.googleClientId = v; } },
   googleClientSecret: { secret: true, apply: (v) => { config.googleClientSecret = v; } },
+  googlePlacesKey: { secret: true, apply: (v) => { config.googlePlacesKey = v; } },
   emailFrom: { apply: (v) => { config.emailFrom = v; } },
 };
 
@@ -50,7 +51,7 @@ const envValue = () => ({
   legalAddress: process.env.LEGAL_ADDRESS || '', legalContactEmail: process.env.LEGAL_CONTACT_EMAIL || '',
   alertWebhookUrl: config.alertWebhookUrl,
   resendApiKey: config.resendApiKey, emailFrom: config.emailFrom,
-  googleClientId: config.googleClientId, googleClientSecret: config.googleClientSecret,
+  googleClientId: config.googleClientId, googleClientSecret: config.googleClientSecret, googlePlacesKey: config.googlePlacesKey,
   contactPhone: config.contactPhone, demoUrl: config.demoUrl, siteChatTenant: config.siteChatTenant,
 });
 let fromEnv = null;
