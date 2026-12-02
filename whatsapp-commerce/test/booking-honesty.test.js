@@ -93,10 +93,44 @@ test('website booking: name and phone are taken apart, and a phone number is req
   r = await say(T, web, { action: slot });
   assert.match(JSON.stringify(r), /name and a phone number/);
   r = await say(T, web, 'Sam');
-  assert.match(JSON.stringify(r), /phone number, please/);
+  assert.match(JSON.stringify(r), /phone number, so the team/);
   r = await say(T, web, 'Sam 07700 900123');
   assert.match(r[0].text, /Name: Sam\n• Phone: 07700900123/);
   await say(T, web, { action: 'bconfirm' });
   const b = db().prepare('SELECT name, notes FROM bookings WHERE tenant_id = ? ORDER BY id DESC LIMIT 1').get(t.id);
   assert.deepEqual({ ...b }, { name: 'Sam', notes: 'Phone: 07700900123' });
+}));
+
+test('website booking never loops on the phone question: questions get answered, "skip" and "cancel" work', () => withAi('The next GB3 camp is on 14 March.', async () => {
+  const t = salon();
+  tenants.updateTenantSettings(t.id, { bookings: { enabled: true } });
+  const T = tenants.getTenant(t.id);
+  const start = async (web) => {
+    let r = await say(T, web, { action: 'bstart' });
+    r = await say(T, web, { action: ids(r)[0] });
+    return say(T, web, { action: ids(r).find((x) => /^bslot:/.test(x)) });
+  };
+  const web = 'web:bookingLoopSessionABCD01';
+  await start(web);
+  let r = await say(T, web, 'ikm');
+  assert.match(JSON.stringify(r), /phone number, so the team/, 'asks for the number once');
+  r = await say(T, web, 'when is next gb3');
+  assert.doesNotMatch(JSON.stringify(r), /phone number/, 'a question is answered, not met with the same prompt');
+  assert.match(JSON.stringify(r), /GB3/);
+  r = await say(T, web, '07700 900123');
+  assert.match(r[0].text, /Name: ikm\n• Phone: 07700900123/, 'the booking waited and finishes with the earlier name');
+
+  const web2 = 'web:bookingLoopSessionABCD02';
+  await start(web2);
+  await say(T, web2, 'Sam');
+  r = await say(T, web2, 'skip');
+  assert.match(r[0].text, /Name: Sam/);
+  assert.doesNotMatch(r[0].text, /Phone:/);
+
+  const web3 = 'web:bookingLoopSessionABCD03';
+  await start(web3);
+  r = await say(T, web3, 'cancel');
+  assert.doesNotMatch(JSON.stringify(r), /phone number/, '"cancel" leaves the booking');
+  r = await say(T, web3, 'never mind');
+  assert.doesNotMatch(JSON.stringify(r), /phone number/);
 }));
