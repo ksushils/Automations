@@ -557,7 +557,8 @@ function siteAdd(m){
 function render(m){
   if(!m)return;var h='',acts=[];if(m.text||m.caption)say(m.text||m.caption);
   if(m.type==='image')h=(m.url?'<img alt="" src="'+esc(m.url)+'">':'')+fmt(m.caption||'');
-  else if(m.type==='buttons'){h=(m.header?'<b>'+esc(m.header)+'</b>\n':'')+fmt(m.text);acts=m.buttons.map(function(b){return '<button data-a="'+esc(b.id)+'" data-l="'+esc(b.title)+'">'+esc(b.title)+'</button>'})}
+  else if(m.type==='document'){h=fmt(m.caption||'')+'\n<a href="'+esc(m.url)+'" target="_blank" rel="noopener">📄 '+esc(m.filename||'Open the menu')+' ↗</a>'}
+  else if(m.type==='buttons'){h=(m.headerImage?'<img alt="" src="'+esc(m.headerImage)+'">':'')+(m.header?'<b>'+esc(m.header)+'</b>\n':'')+fmt(m.text);acts=m.buttons.map(function(b){return '<button data-a="'+esc(b.id)+'" data-l="'+esc(b.title)+'">'+esc(b.title)+'</button>'})}
   else if(m.type==='list'&&m.calendar&&m.calendar.days&&m.calendar.days.length){h=fmt(m.text)+cal(m.calendar)}
   else if(m.type==='list'){h=fmt(m.text);acts=[].concat.apply([],m.sections.map(function(s){return s.rows.map(function(r){return '<button data-a="'+esc(r.id)+'" data-l="'+esc(r.title)+'" title="'+esc(r.description||'')+'">'+esc(r.title)+(r.description&&r.description.length<=20?' <small style="opacity:.75">'+esc(r.description)+'</small>':'')+'</button>'})}))}
   else if(m.type==='cta'){h=fmt(m.text);acts=['<a href="'+esc(m.url)+'" target="_blank" rel="noopener">'+esc(m.buttonText||'Open')+' ↗</a>']}
