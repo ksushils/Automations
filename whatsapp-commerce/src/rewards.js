@@ -14,6 +14,7 @@ import { getDb } from './db.js';
 import { getTenant } from './tenants.js';
 import { config as appConfig } from './config.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
+import { sendingTenant } from './sharedNumber.js';
 
 const code = (prefix) => `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 const kvGet = (k) => getDb().prepare('SELECT value FROM kv WHERE key = ?').get(k)?.value ?? null;
@@ -169,6 +170,6 @@ export async function rewardReferrer(tenantId, orderId, send) {
   const c = code('THANKS');
   getDb().prepare('INSERT INTO loyalty_rewards (tenant_id, wa_id, code, value) VALUES (?, ?, ?, ?)').run(tenantId, referrer, c, value);
   const sym = t.settings.business?.currencySymbol || '£';
-  await notify(t, referrer, { type: 'text', text: `🎉 A friend you invited just ordered from ${t.settings.business?.name || 'us'}! Here's ${sym}${value.toFixed(2)} off your next order: code *${c}* 🙏` }, null, send || (t.settings.whatsapp?.phoneNumberId ? createSender(t) : async () => {})).catch(() => {});
+  await notify(t, referrer, { type: 'text', text: `🎉 A friend you invited just ordered from ${t.settings.business?.name || 'us'}! Here's ${sym}${value.toFixed(2)} off your next order: code *${c}* 🙏` }, null, send || (sendingTenant(t).settings.whatsapp?.phoneNumberId ? createSender(t) : async () => {})).catch(() => {});
   return c;
 }

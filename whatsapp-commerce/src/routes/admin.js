@@ -679,6 +679,13 @@ export function adminRouter() {
     }
     res.json({ tenant: view(updated) });
   });
+  // One WhatsApp number for several shops (src/sharedNumber.js): who shares with whom, and each shop's WhatsApp link
+  r.get('/tenants/:tenantId/shared', requireTenant, wrap(async (req, res) => {
+    const { sharedStatus, sharedShops, publicNumber, helloText } = await import('../sharedNumber.js');
+    const shops = sharedShops(req.tenant);
+    const link = (t) => (publicNumber(t) ? `https://wa.me/${publicNumber(t)}?text=${encodeURIComponent(helloText(t, 'Hi!'))}` : null);
+    res.json({ ...sharedStatus(req.tenant), id: req.tenant.id, link: link(req.tenant), shops: shops.map((t) => ({ id: t.id, name: t.settings.business?.name || t.id, link: link(t) })) });
+  }));
   // The secret link the shop's phone provider calls on a missed call (made on first view)
   r.get('/tenants/:tenantId/missed-call-link', requireTenant, requireOwner, wrap(async (req, res) => {
     const { ensureMissedCallKey } = await import('../missedCall.js');
