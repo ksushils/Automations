@@ -335,6 +335,13 @@ export async function bookingAction(ctx, cmd, arg) {
   return false;
 }
 
+const BOOKING_QUIT = /^(cancel|stop|quit|exit|never ?mind|forget it|no thanks|menu|start again|restart)[.!]?$/i;
+/** A question or a request rather than a name: "when is next gb3", "how much is it?", "what cars do you have". */
+export function looksLikeQuestion(s) {
+  const t = String(s).trim().toLowerCase();
+  return /\?/.test(t) || /^(what|when|where|why|how|who|which|whats|what's|is|are|can|could|do|does|did|will|would|should|have|has|tell|show|price|prices|cost|any|i want|i need|i'?d like)\b/.test(t) || t.split(/\s+/).length > 5;
+}
+
 /** Free-text answer while we're waiting for the booking name. */
 export function bookingText(ctx, text) {
   if (ctx.conv.state !== 'booking_name' || !ctx.conv.data.booking?.time) return false;
@@ -343,8 +350,23 @@ export function bookingText(ctx, text) {
   const m = raw.match(/(\+?\d[\d\s().-]{6,18}\d)/);
   const phone = m && m[1].replace(/[^\d+]/g, '').length >= 10 ? m[1].replace(/[^\d+]/g, '') : null;
   const name = (m ? raw.replace(m[1], ' ') : raw).replace(/[,;:–-]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (String(ctx.conv.waId).startsWith('web:') && !phone) return ctx.reply({ type: 'text', text: '📞 And a phone number, please, so the team can reach you about the booking? (Name and number, e.g. *Sam 07700 900123*)' }) || true;
-  ctx.conv.data.booking.name = (name || ctx.customer?.name || 'Customer').slice(0, 100);
+  if (!phone) {
+    // Not an answer: "cancel" drops the booking; a question ("when is the next GB3?") goes to the normal answers
+    // (the booking waits, so "Sam 07700 900123" later still finishes it). Never ask the same thing over and over.
+    if (BOOKING_QUIT.test(raw)) { delete ctx.conv.data.booking; ctx.conv.state = 'idle'; return ctx.reply({ type: 'text', text: 'No problem – I’ve stopped that booking. Ask me anything, or type *book* to start again.' }) || true; }
+    if (looksLikeQuestion(raw)) return false;
+  }
+  if (String(ctx.conv.waId).startsWith('web:') && !phone && !ctx.conv.data.booking.askedPhone) {
+    ctx.conv.data.booking.askedPhone = true;
+    if (name) ctx.conv.data.booking.name = name.slice(0, 100);
+    return ctx.reply({ type: 'text', text: '📞 Thanks! And a phone number, so the team can reach you about the booking? (e.g. *07700 900123*, or type *skip*)' }) || true;
+  }
+  if (!phone && /^(skip|no|none|no thanks|nope)$/i.test(raw)) {
+    ctx.conv.data.booking.name ||= ctx.customer?.name || 'Customer';
+    ctx.conv.state = 'idle';
+    return bookingSummary(ctx) || true;
+  }
+  ctx.conv.data.booking.name = (name || ctx.conv.data.booking.name || ctx.customer?.name || 'Customer').slice(0, 100);
   if (phone) ctx.conv.data.booking.phone = phone;
   ctx.conv.state = 'idle';
   return bookingSummary(ctx) || true;

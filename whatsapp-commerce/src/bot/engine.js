@@ -1203,7 +1203,10 @@ async function handleText(ctx, raw) {
       return ctx.reply({ type: 'text', text: "Thank you – I've passed that to the team. 🙏" });
     }
   }
-  if (ctx.conv.state === 'booking_name' && !GREETING.test(t) && !COMMANDS.has(t)) return bookingText(ctx, text);
+  if (ctx.conv.state === 'booking_name' && !GREETING.test(t) && !COMMANDS.has(t)) {
+    const done = bookingText(ctx, text); // false = a question, not the name: answer it below (the booking waits)
+    if (done) return done;
+  }
   if (bookingsEnabled(ctx.S) && /^(book|booking|book now|make a booking|i want to book|i'?d like to book|reserve|book a (slot|table|session|appointment))[.!]?$/.test(t)) return bookingAction(ctx, 'bstart');
   if (/^(my|see my|change my|check my|cancel my|reschedule( my)?) (booking|bookings|appointment|reservation)s?\b|^my bookings?$/.test(t)) return bookingAction(ctx, 'bmine');
   if (!bookingsEnabled(ctx.S) && WANTS_BOOKING.test(t) && !/\b(how much|price|cost|fee|need to book|do i have to)\b/.test(t) && leadSettings(ctx.S).enabled && !LEAD_STATES.has(ctx.conv.state)) return appointmentRequest(ctx);
