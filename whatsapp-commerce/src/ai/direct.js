@@ -259,8 +259,9 @@ export async function directTurn(ctx, text) {
   ]);
   const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
   const menuText = agent ? '' : catalogueText(S, sym);
+  const clock = nowNote(S, new Date(), shopOpenStatus(S, kb));
   const data = [
-    nowNote(S, new Date(), shopOpenStatus(S, kb)),
+    clock,
     menuText,
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
@@ -322,7 +323,7 @@ export async function directTurn(ctx, text) {
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –
       // not our generic or trade rules, whose example figures would otherwise let an invented "14 days" through)
-      const tg = guardTimes(g.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${productText}\n${liveNote}\n${ownerText}`, customerText: text });
+      const tg = guardTimes(g.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${productText}\n${liveNote}\n${ownerText}\n${clock}`, customerText: text }); // the clock: "it's 12:49 now" is ours
       if (tg.blocked.length) console.log('[time guard]', ctx.tenant.id, tg.blocked.join(', '));
       // …and no invented town ("based in Ipswich" when the site only says Suffolk)
       const pg = guardPlaces(tg.answer, kb, { extra: `${shopFactsOnly(messages[0].content)}\n${earlier}\n${ownerText}`, customerText: text });

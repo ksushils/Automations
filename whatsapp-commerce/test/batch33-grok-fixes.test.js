@@ -91,6 +91,9 @@ test('"are you open now?" is worked out in code from the hours on the shop\'s pa
   const note = nowNote(S, thu1231, pizza);
   assert.match(note, /CLOSED right now and opens again today at 5pm/);
   assert.match(nowNote(S, thu1231, rc), /OPEN right now, until 5pm today/);
+  // the time guard knows the clock we gave the AI, so "it's 12:31 now" is not cut as an invented time
+  const { guardTimes } = await import('../src/verified.js');
+  assert.deepEqual(guardTimes("We're closed right now (it's 12:31). We open at 5pm.", [{ text: 'Tuesday to Sunday, 5pm to 10pm' }], { extra: note }).blocked, []);
 });
 
 test('models: Managed shops can get the better model; Claude never "thinks" away the reply', async () => {
