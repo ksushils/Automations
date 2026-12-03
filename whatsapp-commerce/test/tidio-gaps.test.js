@@ -44,7 +44,7 @@ test('widget: team status line, hide on pages/phones, the AI replies in the cust
   assert.match(js, /"team":\{"open":false,"next":"(today|tomorrow) at/);
   assert.match(js, /"hide":\{"paths":\["\/checkout\*","\/careers"\],"mobile":true\}/);
   assert.doesNotThrow(() => new Function(js));
-  assert.match(buildPrompt(tenants.getTenant(t.id)), /Reply in the language the customer writes in/);
+  assert.match(buildPrompt(tenants.getTenant(t.id)), /Reply in the language of the customer's LATEST message/);
 }));
 
 test('live visitors (opt-in): pages they view, and a "hello" from the team pops up for them', () => withServer(async (base) => {

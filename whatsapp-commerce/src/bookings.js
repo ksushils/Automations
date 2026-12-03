@@ -1,4 +1,5 @@
 import { getDb } from './db.js';
+import { cleanName } from './closer.js';
 import { getTenant, listTenants } from './tenants.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
 import { emailShop } from './email.js';
@@ -349,7 +350,7 @@ export function bookingText(ctx, text) {
   const raw = String(text).trim().slice(0, 200);
   const m = raw.match(/(\+?\d[\d\s().-]{6,18}\d)/);
   const phone = m && m[1].replace(/[^\d+]/g, '').length >= 10 ? m[1].replace(/[^\d+]/g, '') : null;
-  const name = (m ? raw.replace(m[1], ' ') : raw).replace(/[,;:–-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = cleanName((m ? raw.replace(m[1], ' ') : raw).replace(/[,;:–-]+/g, ' ').replace(/\s+/g, ' ').trim()); // "ok thanks. Sam" → "Sam"
   if (!phone) {
     // Not an answer: "cancel" drops the booking; a question ("when is the next GB3?") goes to the normal answers
     // (the booking waits, so "Sam 07700 900123" later still finishes it). Never ask the same thing over and over.
