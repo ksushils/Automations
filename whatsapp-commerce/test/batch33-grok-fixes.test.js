@@ -86,6 +86,9 @@ test('"are you open now?" is worked out in code from the hours on the shop\'s pa
   const pizza = shopOpenStatus(S, [{ text: 'We are open Tuesday to Sunday, 5pm to 10pm.' }], thu1231);
   assert.deepEqual(pizza, { open: false, until: '', next: 'today at 5pm' });
   assert.equal(shopOpenStatus(S, [{ text: '12 month warranty on all cars' }], thu1231), null);
+  // hours only in the owner's "About the shop" (no pages found anything) – the live pizzeria
+  const owner = { ...S, ai: { about: 'A family pizza takeaway in London. Open Tuesday to Sunday, 5pm to 10pm, closed Mondays.' } };
+  assert.deepEqual(shopOpenStatus(owner, [], thu1231), { open: false, until: '', next: 'today at 5pm' });
   assert.equal(shopOpenStatus(S, [{ text: 'Track day: Saturday 9:00 – 17:00, £149' }], thu1231), null, 'times not about opening are left alone');
   assert.ok(hoursFromText('Mon–Fri 9am–5:30pm; Sat 10–2')[6]);
   const note = nowNote(S, thu1231, pizza);
