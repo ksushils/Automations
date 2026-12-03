@@ -98,7 +98,11 @@ footer{background:var(--night);color:#b8c6df;padding:56px 0 48px;font-size:15px}
 .hero.vid .kicker{background:rgba(255,255,255,.1);color:#d6e4ff;border:1px solid rgba(255,255,255,.18)}.hero.vid .kicker .dot{width:8px;height:8px;border-radius:50%;background:#3ddc84;box-shadow:0 0 0 0 rgba(61,220,132,.6);animation:ping 2s infinite}
 .hero.vid .btn.alt{background:rgba(255,255,255,.08);color:#fff!important;border-color:rgba(255,255,255,.4)}
 .hv{position:absolute;inset:0;z-index:-1;overflow:hidden;background:radial-gradient(120% 90% at 80% 10%,#123a8c 0%,#0b1830 55%,#070f20 100%)}
-.hv video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55}
+.hv video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 1.2s ease}.hv video.on{opacity:.6}
+.mock.photo{background-color:var(--night);background-position:center;background-size:cover;border:0;min-height:400px}.mock.photo::before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgba(11,24,48,.05) 0%,rgba(11,24,48,.55) 100%)}.mock.photo>*{position:relative}
+.pcards{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:14px}.pcard{display:block;background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden;text-decoration:none;color:var(--ink);box-shadow:var(--shadow);transition:transform .2s,box-shadow .2s}.pcard:hover{transform:translateY(-4px);box-shadow:0 24px 48px -12px rgba(15,27,45,.2)}
+.pcard img{display:block;width:100%;height:150px;object-fit:cover;transition:transform .5s}.pcard:hover img{transform:scale(1.05)}.pcard>span{display:block;padding:12px 14px 14px}.pcard b{display:block;font-size:16px}.pcard em{display:block;font-style:normal;font-size:13px;color:var(--mute);line-height:1.4;margin-top:2px}
+@media (max-width:980px){.pcards{grid-template-columns:repeat(3,1fr)}}@media (max-width:640px){.pcards{grid-template-columns:1fr 1fr}.pcard img{height:110px}.mock.photo{min-height:320px}}
 .hv .gridbg{position:absolute;inset:-50px;background-image:radial-gradient(rgba(255,255,255,.09) 1px,transparent 1px);background-size:28px 28px;animation:drift 40s linear infinite}
 .hv .orb{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55}.hv .o1{width:520px;height:520px;background:#0b5fff;top:-160px;right:-80px;animation:orb1 18s ease-in-out infinite alternate}
 .hv .o2{width:380px;height:380px;background:#1fbf6a;bottom:-180px;left:20%;opacity:.28;animation:orb2 22s ease-in-out infinite alternate}.hv .o3{width:300px;height:300px;background:#ff7a1a;top:30%;left:-120px;opacity:.18;animation:orb1 26s ease-in-out infinite alternate-reverse}
@@ -124,7 +128,7 @@ footer{background:var(--night);color:#b8c6df;padding:56px 0 48px;font-size:15px}
 .phone .in{display:flex;gap:8px;align-items:center;padding:8px 10px;background:#f0f0f0}.phone .in div{flex:1;background:#fff;border-radius:20px;padding:9px 14px;font-size:13px;color:#889}.phone .in i{width:36px;height:36px;border-radius:50%;background:var(--wa);display:grid;place-items:center;color:#fff}.phone .in i svg{width:17px;height:17px}
 .toast{position:absolute;display:flex;gap:10px;align-items:center;background:#fff;color:var(--ink);border-radius:14px;padding:10px 14px;box-shadow:0 20px 50px -12px rgba(0,0,0,.5);font-size:13.5px;line-height:1.3;animation:bob 6s ease-in-out infinite}
 .toast b{display:block;font-size:14px}.toast span{color:var(--mute)}.toast .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none}.toast .ic svg{width:18px;height:18px}
-.toast.t1{left:-80px;top:18px}.toast.t1 .ic{background:#dcfae6;color:var(--ok)}.toast.t2{right:-24px;bottom:-22px;animation-delay:-3s}.toast.t2 .ic{background:#fff1e6;color:var(--accent)}
+.toast.t1{left:-60px;top:-26px;z-index:2}.toast.t1 .ic{background:#dcfae6;color:var(--ok)}.toast.t2{right:-24px;bottom:-22px;animation-delay:-3s}.toast.t2 .ic{background:#fff1e6;color:var(--accent)}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
 .js .phone .m,.js .phone .typing{display:none}.js .phone .m.show{display:block;animation:pop .35s ease-out}.js .phone .typing.show{display:flex}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
@@ -308,17 +312,17 @@ const HOME_FAQ = [
   ['What does WhatsApp cost?', 'Meta charges you directly per message. Most small businesses land between £0 and £30 a month. Work out yours on the cost calculator.'],
   ['Can I turn it off?', 'Any time, from the dashboard, in one click.'],
 ];
-// Moving "messages" behind the hero: a looping background like a video, but a few KB and no download.
-// config.siteHeroVideo (SITE_HERO_VIDEO, an .mp4 URL) plays a real clip on top of it when set.
+// Behind the hero: a looping video (config.siteHeroVideo, a Pexels clip by default) under moving "messages".
+// The video loads only on wider screens without data saver or reduced motion; phones get the animated background alone.
 const HERO_CHIPS = [
   ['chat', 'Do you deliver to SW1?', 4, 19, -2], ['cart', 'New order · £22.50', 15, 23, -11, 'me'], ['clock', 'Are you open now?', 27, 21, -6],
   ['calendar', 'Table for 4 on Friday?', 38, 25, -16], ['check', 'Booked: Sat 10:30', 52, 20, -9, 'me'], ['chat', 'Is the blue one in stock?', 63, 24, -3],
   ['truck', 'Where is my order?', 74, 22, -14], ['bell', 'Reminder sent', 84, 19, -7, 'me'], ['lang', '¿Tenéis opciones veganas?', 9, 27, -20], ['pound', 'Paid by card ✓', 46, 26, -22, 'me'],
   ['wrench', 'Boiler leaking – today?', 90, 24, -18], ['person', 'Can I talk to someone?', 33, 28, -25],
 ];
-const heroBg = () => `<div class="hv" aria-hidden="true"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div><div class="gridbg"></div>
+const heroBg = () => `<div class="hv" aria-hidden="true">${config.siteHeroVideo ? `<video id="hvv" muted loop playsinline preload="none" data-src="${esc(config.siteHeroVideo)}"></video><script>(function(){var v=document.getElementById('hvv'),c=navigator.connection;if(innerWidth<760||(c&&c.saveData)||matchMedia('(prefers-reduced-motion: reduce)').matches)return;v.src=v.getAttribute('data-src');v.oncanplay=function(){v.classList.add('on')};var p=v.play();if(p&&p.catch)p.catch(function(){})})()</script>` : ''}<div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div><div class="gridbg"></div>
 ${HERO_CHIPS.map(([ic, t, left, dur, delay, me]) => `<span class="chip${me ? ' me' : ''}" style="left:${left}%;animation-duration:${dur}s;animation-delay:${delay}s">${icon(ic)}${esc(t)}</span>`).join('')}
-${config.siteHeroVideo ? `<video autoplay muted loop playsinline preload="metadata" src="${esc(config.siteHeroVideo)}"></video>` : ''}<div class="hv-shade"></div></div>`;
+<div class="hv-shade"></div></div>`;
 
 // The phone in the hero plays a short WhatsApp order, then starts again (static, all messages showing, without JavaScript).
 const heroPhone = () => `<div class="stage">
@@ -342,6 +346,15 @@ const heroPhone = () => `<div class="stage">
 function step(){if(i>=ms.length){setTimeout(function(){ms.forEach(function(m){m.classList.remove('show')});i=0;step()},4500);return}var m=ms[i];
 if(m.classList.contains('b')){ty.classList.add('show');box.insertBefore(ty,m);setTimeout(function(){ty.classList.remove('show');m.classList.add('show');i++;setTimeout(step,1700)},1100)}else{m.classList.add('show');i++;setTimeout(step,1300)}}
 setTimeout(step,500)})()</script>`;
+
+// Photos (Pexels, free licence) for the main business types; the rest stay as icon tiles.
+const PHOTO_CARDS = [
+  ['/takeaways', 'takeaway', 'Takeaways', 'Orders on WhatsApp, no commission'],
+  ['/trades', 'trades', 'Trades', 'Enquiries, call-outs and photo quotes'],
+  ['/salons', 'salon', 'Salons and barbers', 'Bookings from your real free times'],
+  ['/for-cafes', 'cafe', 'Cafés and bakeries', 'Pre-orders and collection times'],
+  ['/for-shops', 'shop', 'Independent shops', 'Stock, prices and delivery questions'],
+];
 
 const PLANS = [
   ['Free', '£0', 'Website chat only, set up by our AI from your website.', '/signup?plan=free', 'Start free'],
@@ -391,7 +404,7 @@ ${heroPhone()}
 <div class="row reveal" id="answers"><div class="txt"><span class="kicker">${icon('chat')} Answers</span><h2 style="margin-top:12px">Answers from your own website – not from guesswork</h2>
 <p>It reads your pages, price list and policies, and re-reads them every week. If it doesn't know, it says so and fetches you rather than inventing an answer.</p>
 <ul class="ticks"><li>Delivery areas, opening hours, stock, prices and policies</li><li>Replies in your customer's language</li><li>Re-reads your site every week, so new prices are picked up</li></ul></div>
-<div class="mock"><div class="win"><div class="tb"><i></i><i></i><i></i><span>yourshop.co.uk</span></div><div class="bd">
+<div class="mock photo" style="background-image:url(/site-media/shop.jpg)"><div class="win"><div class="tb"><i></i><i></i><i></i><span>yourshop.co.uk</span></div><div class="bd">
 <div class="bub q">Can I return it if it doesn't fit?</div>
 <div class="bub a">Yes – unused items can come back within 30 days for a full refund. Pop it in the post with the returns slip and we'll refund you when it arrives.<br><span class="src">${icon('check')} From your returns page</span></div>
 <div class="bub q">And do you deliver on Saturdays?</div>
@@ -401,7 +414,7 @@ ${heroPhone()}
 <div class="row flip reveal" id="orders"><div class="txt"><span class="kicker">${icon('cart')} Orders</span><h2 style="margin-top:12px">Tap-to-order on WhatsApp, paid and confirmed</h2>
 <p>Customers browse, build a basket and check out without leaving the chat. Delivery zones, time slots, card payment or cash on delivery – the way you already work.</p>
 <ul class="ticks"><li>Connects to Shopify and WooCommerce, or we load your menu</li><li>Order updates, so you stop answering "where is it?"</li><li>No commission per order, unlike the delivery apps</li></ul></div>
-<div class="mock green"><div class="prods">
+<div class="mock photo" style="background-image:url(/site-media/pizza.jpg)"><div class="prods">
 <div class="prod"><span class="th" style="background:#fff1e6">🍕</span><span><b>Margherita</b><span>Tomato, mozzarella, basil</span></span><span class="add done">✓ 2 added</span></div>
 <div class="prod"><span class="th" style="background:#e7efff">🥗</span><span><b>Garden salad</b><span>£6.50</span></span><span class="add">Add</span></div>
 <div class="prod"><span class="th" style="background:#fdeef3">🍰</span><span><b>Tiramisu</b><span>£5.00</span></span><span class="add">Add</span></div>
@@ -411,7 +424,7 @@ ${heroPhone()}
 <div class="row reveal" id="bookings"><div class="txt"><span class="kicker">${icon('calendar')} Bookings and enquiries</span><h2 style="margin-top:12px">Takes the booking or the job details, one question at a time</h2>
 <p>Customers pick from your real free times, or the assistant collects what you need for a quote – name, number, postcode, photos – and sends it to you ready to act on.</p>
 <ul class="ticks"><li>Reminders the day before, and a "book again" nudge</li><li>Flags emergencies and anything urgent straight to you</li><li>Checks you cover their area before taking the job</li></ul></div>
-<div class="mock warm"><div class="slots"><h4>Cut &amp; finish with Amy</h4><div class="d">Saturday 13 December</div>
+<div class="mock photo" style="background-image:url(/site-media/salon.jpg)"><div class="slots"><h4>Cut &amp; finish with Amy</h4><div class="d">Saturday 13 December</div>
 <div class="g"><span class="off">09:00</span><span>09:45</span><span class="on">10:30</span><span class="off">11:15</span><span>13:00</span><span>14:30</span></div>
 <div class="ok">${icon('check')} Booked for 10:30 – reminder on Friday</div></div></div></div>
 
@@ -441,7 +454,8 @@ ${heroPhone()}
 <section><div class="wrap">
 <h2 class="center">Built for businesses like yours</h2>
 <p class="sub center">Pick yours to see what it does for your kind of business.</p>
-<div class="tiles">${who.map(([h, ic, t, s]) => `<a class="tile reveal" href="${h}"><span class="ic">${icon(ic)}</span><span>${t}<em>${s}</em></span></a>`).join('')}</div>
+<div class="pcards">${PHOTO_CARDS.map(([h, img, t, s]) => `<a class="pcard reveal" href="${h}"><img src="/site-media/${img}.jpg" alt="" loading="lazy" width="600" height="400"><span><b>${t}</b><em>${s}</em></span></a>`).join('')}</div>
+<div class="tiles">${who.filter(([h]) => !PHOTO_CARDS.some(([p]) => p === h)).map(([h, ic, t, s]) => `<a class="tile reveal" href="${h}"><span class="ic">${icon(ic)}</span><span>${t}<em>${s}</em></span></a>`).join('')}</div>
 </div></section>
 
 <section class="alt" id="how-it-works"><div class="wrap">
