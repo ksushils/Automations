@@ -63,6 +63,8 @@ export function createApp() {
     res.json(spec);
   });
   app.get('/favicon.ico', (req, res) => res.redirect(301, '/admin/icon.svg')); // every page (chat, receipts, vouchers) gets the icon
+  // photos and the hero video on the public website (Pexels licence: free to use, no credit needed)
+  app.use('/site-media', express.static(path.join(__dirname, '..', 'public', 'site-media'), { maxAge: '30d', immutable: true }));
   app.use('/admin', express.static(path.join(__dirname, '..', 'public')));
   app.get('/signup', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'signup.html')));
   return app;
