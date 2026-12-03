@@ -95,5 +95,35 @@ test('comparison pages: honest structure, sourced, in the sitemap and footer', (
   }
   const sm = await (await fetch(base + '/sitemap.xml')).text();
   assert.ok(sm.includes('/wati-alternative</loc>') && sm.includes('/aisensy-alternative</loc>'));
-  assert.match(await (await fetch(base + '/')).text(), /href="\/interakt-alternative"/);
+  assert.match(await (await fetch(base + '/')).text(), /href="https:\/\/growth\.karatit\.com\/compare"/, 'the shared footer links growth\'s compare page');
+}));
+
+test('home hero video: poster in the page, clip and loader served same-origin from /media, loaded by a file (no inline src)', () => withServer(async (base) => {
+  const h = await (await fetch(base + '/')).text();
+  assert.match(h, /<section class="hero video"><div class="hero-media" data-video="\/media\/hero\.mp4" data-video-m="\/media\/hero-mobile\.mp4"><img src="\/media\/hero-poster\.jpg"/);
+  assert.ok(!/<video/.test(h), 'no <video> in the HTML: the clip is only fetched after load');
+  assert.match(h, /<script src="\/media\/hero\.js" defer><\/script>/);
+  const v = await fetch(base + '/media/hero.mp4');
+  assert.equal(v.status, 200);
+  assert.equal(v.headers.get('content-type'), 'video/mp4');
+  assert.match(await (await fetch(base + '/media/hero.js')).text(), /prefers-reduced-motion/);
+  assert.equal((await fetch(base + '/media/missing.mp4')).status, 404);
+  assert.ok(!/<section class="hero video"/.test(await (await fetch(base + '/pricing')).text()), 'only the home page has the video');
+}));
+
+test('shared Karat Growth chrome: growth header, 30 business types, "AI assistant" bar with the current page, growth footer; also on /signup', () => withServer(async (base) => {
+  const g = 'https://growth.karatit.com';
+  for (const [path, current] of [['/try', 'Try it free'], ['/examples', 'Examples'], ['/pricing', 'Pricing'], ['/signup', 'Start free']]) {
+    const h = await (await fetch(base + path)).text();
+    assert.match(h, new RegExp(`<a class="logo" href="${g}/"><i aria-hidden="true">K</i><span>Karat Growth<small>by Karat IT</small>`), path);
+    assert.equal((h.match(new RegExp(`href="${g}/for/[a-z-]+"`, 'g')) || []).length, 30, `${path}: 30 business types in the mega menu`);
+    for (const p of ['/websites', '/missed-calls', '/ai-assistant', '/whatsapp-ordering', '/seo', '/scan', '/tools/whatsapp-fee-checker', '/contact', '/pricing#assistant']) assert.ok(h.includes(`href="${g}${p}"`), `${path} links ${p}`);
+    assert.ok(!/mailto:[^"]*"[^>]*>Contact us/.test(h), 'Contact us is the growth page, not mailto');
+    assert.match(h, /<nav class="secbar" aria-label="AI assistant">/);
+    assert.match(h, new RegExp(`aria-current="page">${current}</a>`), `${path}: "${current}" is highlighted`);
+    assert.match(h, /href="\/admin\/">Log in<\/a>/);
+    assert.match(h, /<footer class="gf">[\s\S]*href="\/legal\/privacy"[\s\S]*href="\/legal\/terms"/, `${path}: wa legal links kept`);
+    assert.match(h, /<script src="\/media\/menus\.js" defer><\/script>/);
+  }
+  assert.match(await (await fetch(base + '/signup')).text(), /id="plans"/, 'the sign-up page body is unchanged');
 }));

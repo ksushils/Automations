@@ -121,7 +121,7 @@ test('trial enforcement pauses expired trials only when billing is configured; b
 test('marketing home page is served', () => withServer(async (base) => {
   const html = await (await fetch(`${base}/`)).text();
   assert.match(html, /Your customers message at 11pm/);
-  assert.match(html, /href="\/pricing"/);
+  assert.match(html, /href="https:\/\/growth\.karatit\.com\/pricing"/, 'the shared Karat Growth header links back to growth');
 }));
 
 test('Free plan sign-up: no trial, never paused, website chat with a "Powered by" link, no WhatsApp replies', () => withServer(async (base) => {
@@ -134,7 +134,7 @@ test('Free plan sign-up: no trial, never paused, website chat with a "Powered by
   const row = getDb().prepare('SELECT plan, subscription_status, trial_ends_at FROM tenants WHERE id = ?').get(b.tenantId);
   assert.deepEqual({ ...row }, { plan: 'free', subscription_status: 'free', trial_ends_at: null });
   const widget = await (await fetch(`${base}/chat-widget/${b.tenantId}.js`)).text();
-  assert.match(widget, /"badge":\{"text":"Powered by [^"]+","url":"[^"]+\/\?ref=chat-/);
+  assert.match(widget, /"badge":\{"text":"Powered by [^"]+","url":"https:\/\/growth\.karatit\.com\/ai-assistant\?utm_source=widget&utm_medium=powered_by&utm_campaign=free_plan&ref=chat-[^"]+"\}/);
   const { PLANS } = await import('../src/tenants.js');
   assert.equal(PLANS.free.whatsapp, false);
   assert.equal(PLANS.starter.whatsapp, undefined);

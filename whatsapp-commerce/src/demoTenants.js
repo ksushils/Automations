@@ -310,3 +310,50 @@ export async function convertDemoTenant(tenantId, body, { client } = {}) {
 }
 
 export const listDemoTenants = () => getDb().prepare('SELECT id FROM tenants').all().map((r) => getTenant(r.id)).filter((t) => t.settings.demo?.source === 'demo-engine').map((t) => ({ id: t.id, name: t.name, createdAt: t.createdAt, ref: t.settings.demo.ref || null, engine: t.settings.dify?.managed ? 'dify' : 'direct' }));
+
+export const PREVIEW_MAX_MESSAGE = 500;
+export const PREVIEW_MAX_HISTORY = 6;
+export const PREVIEW_PER_HOUR = 30;
+
+/**
+ * Validate a preview-chat request. Throws 400 on anything malformed (nothing is truncated silently except history
+ * text, which the engine caps at 600 characters a turn like the normal chat history).
+ */
+export function validatePreviewChat(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  if (typeof b.message !== 'string' || !b.message.trim()) throw err(400, 'message must be a non-empty string');
+  if (b.message.length > PREVIEW_MAX_MESSAGE) throw err(400, `message must be at most ${PREVIEW_MAX_MESSAGE} characters`);
+  let history = [];
+  if (b.history !== undefined && b.history !== null) {
+    if (!Array.isArray(b.history)) throw err(400, 'history must be an array of { role, text }');
+    if (b.history.length > PREVIEW_MAX_HISTORY) throw err(400, `history must have at most ${PREVIEW_MAX_HISTORY} turns`);
+    history = b.history.map((h) => {
+      if (!h || typeof h !== 'object' || !['user', 'assistant'].includes(h.role) || typeof h.text !== 'string' || !h.text.trim()) throw err(400, "each history turn must be { role: 'user'|'assistant', text: string }");
+      return { role: h.role, text: h.text.trim().slice(0, 600) };
+    });
+  }
+  let sector = null;
+  if (b.sector !== undefined && b.sector !== null) {
+    const s = b.sector;
+    if (typeof s !== 'object' || Array.isArray(s)) throw err(400, 'sector must be { name, complianceNotes: string[] }');
+    if (s.name !== undefined && typeof s.name !== 'string') throw err(400, 'sector.name must be a string');
+    const notes = s.complianceNotes === undefined ? [] : s.complianceNotes;
+    if (!Array.isArray(notes) || notes.length > 12 || notes.some((n) => typeof n !== 'string' || n.length > 400)) throw err(400, 'sector.complianceNotes must be an array of at most 12 strings (400 characters each)');
+    sector = { name: String(s.name || '').trim().slice(0, 80), notes: notes.map((n) => n.trim()).filter(Boolean) };
+  }
+  return { message: b.message.trim(), history, sector };
+}
+
+/**
+ * Preview chat for demo-engine's site: one answer from this shop's own assistant (src/bot/engine.js previewReply).
+ * Unknown tenants and shops demo-engine didn't create → 404. Never sends anything on WhatsApp.
+ * Returns { reply, sources, handover }.
+ */
+export async function demoChat(tenantId, body) {
+  const t = getTenant(tenantId);
+  if (!t || !t.active || t.settings?.demo?.source !== 'demo-engine') throw err(404, 'demo tenant not found');
+  const input = validatePreviewChat(body);
+  const { previewReply } = await import('./bot/engine.js');
+  const out = await previewReply(t, { message: input.message, history: input.history, operatorRules: input.sector ? { sector: input.sector.name, notes: input.sector.notes } : null });
+  return { reply: out.reply, sources: out.sources, handover: out.handover };
+}
