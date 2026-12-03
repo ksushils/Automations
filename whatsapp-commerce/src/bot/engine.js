@@ -1459,7 +1459,8 @@ async function handleText(ctx, raw) {
   }
 
   // "Any vegan options?" / "dairy free?": only what the owner marked on each product (src/diet.js)
-  const diet = ctx.store?.type === 'manual' ? dietAsked(text) : null;
+  // (only a short diet question: "three things: delivery, anything vegetarian, cash?" goes to the AI, which answers all three)
+  const diet = ctx.store?.type === 'manual' && t.split(/\s+/).length <= 10 && (text.match(/\?/g) || []).length <= 1 ? dietAsked(text) : null;
   if (diet) {
     const all = await ctx.store.searchProducts('', { limit: 300 }).catch(() => []);
     if (all.some((p) => (p.dietary || []).length || Array.isArray(p.allergens))) {
