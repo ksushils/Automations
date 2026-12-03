@@ -19,7 +19,7 @@ import { securityHeaders, installCrashAlerts, alert, backup, jobHealth, recordCs
 import { getDb } from './db.js';
 import { loadPlatformSetup } from './platformSetup.js';
 import { trackingRouter } from './tracking.js';
-import { siteRouter } from './site.js';
+import { siteRouter, withGrowthChrome } from './site.js';
 import { helpRouter } from './help.js';
 import { quotesRouter } from './quotes.js';
 import { installJsonLogs, requestLog } from './log.js';
@@ -68,7 +68,7 @@ export function createApp(opts = {}) {
   });
   app.get('/favicon.ico', (req, res) => res.redirect(301, '/admin/icon.svg')); // every page (chat, receipts, vouchers) gets the icon
   app.use('/admin', express.static(path.join(__dirname, '..', 'public')));
-  app.get('/signup', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'signup.html')));
+  app.get('/signup', (req, res) => res.type('html').send(withGrowthChrome(fs.readFileSync(path.join(__dirname, '..', 'public', 'signup.html'), 'utf8'), '/signup'))); // same header and footer as the marketing pages
   return app;
 }
 

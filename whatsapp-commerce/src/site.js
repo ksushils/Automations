@@ -1,5 +1,6 @@
 import { platformHelpRouter } from './platformHelp.js';
 import express from 'express';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { getDb } from './db.js';
@@ -51,14 +52,6 @@ const page = (path) => PAGES.find((p) => p.path === path);
 const CSS = `:root{--ink:#0f1b2d;--muted:#55627a;--mute:#55627a;--line:#e3e8f0;--bg:#f4f7fb;--bg2:#f4f7fb;--card:#fff;--brand:#0b5fff;--brand2:#0848c7;--brand-ink:#fff;--soft:#e7efff;--accent:#ff7a1a;--ok:#067647;--warn:#b42318;--night:#0b1830;--r:16px;--shadow:0 1px 2px rgba(15,27,45,.05),0 12px 32px rgba(15,27,45,.08)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#fff;color:var(--ink);-webkit-font-smoothing:antialiased}
 a{color:var(--brand)}img{max-width:100%}.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
-header.top{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:saturate(1.4) blur(8px);border-bottom:1px solid var(--line)}
-.top .wrap{display:flex;align-items:center;gap:16px;min-height:64px}
-.logo{font-weight:800;font-size:19px;color:var(--ink);text-decoration:none;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}.logo span{line-height:1.1}
-.logo i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:var(--brand);color:#fff;font-style:normal;font-size:15px;flex:none}
-.logo small{display:block;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em;line-height:1}
-nav.main{margin-left:auto;display:flex;gap:20px;align-items:center}nav.main a{color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}nav.main a:hover,nav.main a[aria-current]{color:var(--brand)}
-details.menu{display:none;margin-left:auto}details.menu summary{list-style:none;cursor:pointer;font-weight:700;padding:8px 12px;border:1.5px solid var(--line);border-radius:10px}details.menu summary::-webkit-details-marker{display:none}
-details.menu[open] .drop{position:absolute;left:0;right:0;top:64px;background:#fff;border-bottom:1px solid var(--line);box-shadow:var(--shadow);padding:12px 20px 18px;display:grid;gap:12px}details.menu .drop a{font-weight:600;color:var(--ink);text-decoration:none;font-size:17px}details.menu .drop a.btn{color:#fff;justify-content:center}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:var(--brand-ink)!important;border-radius:12px;padding:12px 20px;font:inherit;font-weight:700;font-size:16px;line-height:1.2;text-decoration:none;border:0;cursor:pointer;transition:background .15s,box-shadow .15s}
 .btn:hover{background:var(--brand2);box-shadow:0 6px 18px rgba(11,95,255,.22)}.btn:focus-visible{outline:3px solid #9cc0ff;outline-offset:2px}
 .btn.small{padding:9px 16px;font-size:15px}.btn.ghost,.btn.alt{background:#fff;color:var(--ink)!important;border:1.5px solid var(--line)}.btn.ghost:hover,.btn.alt:hover{border-color:var(--brand);background:#fff;box-shadow:none}
@@ -98,12 +91,91 @@ thead th{background:var(--bg2);font-size:14px;color:var(--ink)}tbody th{font-siz
 label{display:block;font-size:15px;font-weight:600;margin:14px 0 4px}input,select,textarea{width:100%;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(11,95,255,.15)}
 .big{font-size:44px;font-weight:800;letter-spacing:-.03em;margin:0}.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
-footer{border-top:1px solid var(--line);background:#fff;padding:40px 0 56px;color:var(--muted);font-size:14px}footer .wrap{display:grid;gap:24px;grid-template-columns:1.4fr 1fr 1fr 1fr}footer a{color:var(--muted);text-decoration:none}footer a:hover{color:var(--brand);text-decoration:underline}
-footer ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}footer .logo{font-size:17px;margin-bottom:10px}
-@media (max-width:980px){nav.main{display:none}details.menu{display:block}footer .wrap{grid-template-columns:1fr 1fr}.strip ul{grid-template-columns:1fr 1fr}}
+@media (max-width:980px){.strip ul{grid-template-columns:1fr 1fr}}
 @media (max-width:640px){body{font-size:16px}section{padding:44px 0}section.hero{padding:36px 0 32px}section.hero.video{padding:56px 0 48px}
-.hero-shade{background:linear-gradient(180deg,rgba(11,24,48,.82) 0%,rgba(11,24,48,.9) 100%)}.final{padding:30px 20px}footer .wrap{grid-template-columns:1fr}.strip ul{grid-template-columns:1fr;gap:8px;padding:14px 20px}.trow .btn{width:100%}}
+.hero-shade{background:linear-gradient(180deg,rgba(11,24,48,.82) 0%,rgba(11,24,48,.9) 100%)}.final{padding:30px 20px}.strip ul{grid-template-columns:1fr;gap:8px;padding:14px 20px}.trow .btn{width:100%}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.hero-media video{display:none}.btn{transition:none}}`;
+
+/*
+ * The Karat Growth header and footer (growth.karatit.com), so the two sites feel like one: every link goes back to the
+ * marketing site (MARKETING_SITE_URL), except the "AI assistant" section bar's local pages (/try, /examples, /signup, log in).
+ * Markup and CSS copied from demo-engine/src/routes/onesite/layout.js (shell, ONE_CSS) and src/routes/trades.js (CSS).
+ * GROWTH_NAV (src/growthNav.json) is generated from demo-engine/src/sectors.js. To regenerate, from this folder:
+ *   node -e "import('file:///<path>/demo-engine/src/sectors.js').then(({GROUPS,sectorsInGroup})=>require('fs').writeFileSync('src/growthNav.json',JSON.stringify({_source:'demo-engine/src/sectors.js (GROUPS, sectorsInGroup: status !== hidden). Regenerate: see the comment above GROWTH_NAV in src/site.js.',groups:Object.entries(GROUPS).map(([key,g])=>({key,name:g.name,sectors:sectorsInGroup(key).map(x=>({slug:x.slug,name:x.name}))}))},null,2)+'\\n'))"
+ */
+const GROWTH_NAV = JSON.parse(fs.readFileSync(new URL('./growthNav.json', import.meta.url), 'utf8')).groups;
+const GROWTH_BRAND = 'Karat Growth';
+const growth = (p = '/') => `${config.marketingSiteUrl || 'https://growth.karatit.com'}${p}`;
+const GROWTH_PRODUCTS = [['/websites', 'Websites & Google'], ['/missed-calls', 'Missed calls & reviews'], ['/ai-assistant', 'AI assistant'], ['/whatsapp-ordering', 'WhatsApp ordering'], ['/seo', 'SEO for any website']];
+const GROWTH_TOOLS = [['/scan', 'Free business check'], ['/tools/whatsapp-cost-calculator', 'WhatsApp cost calculator'], ['/tools/commission-calculator', 'Takeaway commission calculator'], ['/tools/whatsapp-fee-checker', 'WhatsApp fee checker']];
+export const LOGIN_PATH = '/admin/'; // the dashboard asks for the shop's admin key
+
+/** Header, section bar and footer CSS. Self-contained (also injected into /signup, whose own stylesheet styles .btn differently). */
+export const CHROME_CSS = `header.top{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:saturate(1.4) blur(8px);border-bottom:1px solid #e3e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+header.top .wrap,.secbar .wrap,footer.gf .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.top .wrap{display:flex;align-items:center;gap:16px;min-height:64px}
+.top .logo{font-weight:800;font-size:19px;color:#0f1b2d;text-decoration:none;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}.top .logo span{line-height:1.1}
+.top .logo i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#0b5fff;color:#fff;font-style:normal;font-size:15px;flex:none}
+.top .logo small{display:block;font-size:11px;font-weight:600;color:#55627a;letter-spacing:.02em;line-height:1}
+nav.main{margin-left:auto;display:flex;gap:22px;align-items:center}nav.main a{color:#0f1b2d;text-decoration:none;font-weight:600;font-size:15px}nav.main a:hover{color:#0b5fff}
+nav.main details{position:relative}nav.main summary{list-style:none;cursor:pointer;font-weight:600;font-size:15px;padding:6px 0;color:#0f1b2d}nav.main summary::-webkit-details-marker{display:none}
+nav.main summary:after{content:"";display:inline-block;margin-left:6px;border:4px solid transparent;border-top-color:currentColor;transform:translateY(2px)}
+nav.main .panel{position:absolute;top:38px;left:-16px;background:#fff;border:1px solid #e3e8f0;border-radius:16px;box-shadow:0 1px 2px rgba(15,27,45,.05),0 12px 32px rgba(15,27,45,.08);padding:16px;min-width:240px;display:grid;gap:8px;z-index:40}
+nav.main .panel a{font-weight:600;font-size:15px}nav.main .mega{grid-template-columns:repeat(4,minmax(150px,1fr));min-width:720px;left:-120px;gap:18px}
+.mega b{display:block;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#55627a;margin-bottom:6px}.mega a{display:block;font-weight:500!important;font-size:14px!important;margin:3px 0}
+.top .btn,.secbar .btn{display:inline-flex;align-items:center;gap:8px;width:auto;margin:0;background:#0b5fff;color:#fff!important;border-radius:12px;padding:12px 20px;font-weight:700;text-decoration:none;border:0;font-size:16px;line-height:1.2;box-shadow:none}
+.top .btn:hover,.secbar .btn:hover{background:#0848c7}
+details.menu{display:none;margin-left:auto}details.menu summary{list-style:none;cursor:pointer;font-weight:700;padding:8px 12px;border:1.5px solid #e3e8f0;border-radius:10px;color:#0f1b2d}details.menu summary::-webkit-details-marker{display:none}
+details.menu[open] .drop{position:absolute;left:0;right:0;top:64px;background:#fff;border-bottom:1px solid #e3e8f0;padding:12px 20px 18px;display:grid;gap:12px;max-height:calc(100vh - 64px);overflow-y:auto}
+details.menu .drop a{font-weight:600;color:#0f1b2d;text-decoration:none;font-size:17px}
+details.menu .drop details summary{font-weight:700;font-size:17px;cursor:pointer;border:0;padding:0}details.menu .drop details div{display:grid;gap:8px;padding:8px 0 4px 12px}
+.secbar{background:#f4f8ff;border-bottom:1px solid #dbe6ff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.3}
+.secbar .wrap{position:relative;display:flex;align-items:center;gap:6px;min-height:48px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}.secbar .wrap::-webkit-scrollbar{display:none}.secbar .wrap:after{content:"";flex:0 0 4px}
+.secbar b{font-size:14px;font-weight:800;color:#0f1b2d;margin-right:10px;display:flex;align-items:center;gap:7px;flex:none}.secbar b:before{content:"";width:8px;height:8px;border-radius:50%;background:#0b5fff}
+.secbar a{flex:none;color:#33415c;text-decoration:none;font-weight:600;font-size:14px;padding:6px 10px;border-radius:8px}.secbar a:hover{color:#0b5fff;background:#e7efff}
+.secbar a[aria-current]{color:#0b5fff;background:#e7efff}.secbar .btn{margin-left:auto;padding:8px 14px;font-size:14px;border-radius:10px}.secbar .btn[aria-current]{background:#0848c7;color:#fff}
+footer.gf{border-top:1px solid #e3e8f0;background:#fff;padding:32px 0 48px;color:#55627a;font-size:14px;line-height:1.7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+footer.gf .wrap{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:20px}footer.gf a{color:#55627a}footer.gf b{color:#0f1b2d}
+@media (max-width:900px){nav.main{display:none}details.menu{display:block}footer.gf .wrap{grid-template-columns:1fr 1fr}}
+@media (max-width:600px){footer.gf .wrap{grid-template-columns:1fr}.secbar .wrap{padding:0 14px}}`;
+
+const SECTION_LINKS = () => [[growth('/ai-assistant'), 'Overview', ['/']], ['/try', 'Try it free', ['/try']], ['/examples', 'Examples', ['/examples']], [growth('/pricing#assistant'), 'Pricing', ['/pricing']], [LOGIN_PATH, 'Log in', []]];
+
+/** { header, footer } of the shared Karat Growth chrome for a page at `path` on this app. */
+export function growthChrome(path) {
+  const e = esc;
+  const panel = (items) => `<div class="panel">${items.map(([h, l]) => `<a href="${e(growth(h))}">${e(l)}</a>`).join('')}</div>`;
+  const mega = `<div class="panel mega">${GROWTH_NAV.map((g) => `<div><b>${e(g.name)}</b>${g.sectors.map((x) => `<a href="${e(growth(`/for/${x.slug}`))}">${e(x.name)}</a>`).join('')}</div>`).join('')}<div style="grid-column:1/-1"><a href="${e(growth('/for'))}">See all business types →</a></div></div>`;
+  const cur = (paths) => (paths.includes(path) ? ' aria-current="page"' : '');
+  const header = `<header class="top"><div class="wrap"><a class="logo" href="${e(growth('/'))}"><i aria-hidden="true">K</i><span>${GROWTH_BRAND}<small>by Karat IT</small></span></a>
+<nav class="main" aria-label="Main">
+<details data-menu><summary>Who we help</summary>${mega}</details>
+<details data-menu><summary>What we do</summary>${panel(GROWTH_PRODUCTS)}</details>
+<a href="${e(growth('/pricing'))}">Pricing</a>
+<details data-menu><summary>Free tools</summary>${panel(GROWTH_TOOLS)}</details>
+<a href="${e(growth('/contact'))}">Contact us</a>
+<a class="btn" href="${e(growth('/scan'))}">Free check</a></nav>
+<details class="menu"><summary>Menu</summary><div class="drop">
+<details><summary>Who we help</summary><div>${GROWTH_NAV.map((g) => `<a href="${e(growth(`/for#${g.key}`))}">${e(g.name)}</a>`).join('')}<a href="${e(growth('/for'))}">All business types</a></div></details>
+<details><summary>What we do</summary><div>${GROWTH_PRODUCTS.map(([h, l]) => `<a href="${e(growth(h))}">${e(l)}</a>`).join('')}</div></details>
+<a href="${e(growth('/pricing'))}">Pricing</a>
+<details><summary>Free tools</summary><div>${GROWTH_TOOLS.map(([h, l]) => `<a href="${e(growth(h))}">${e(l)}</a>`).join('')}</div></details>
+<a href="${e(growth('/contact'))}">Contact us</a><a href="${e(growth('/scan'))}">Free check</a></div></details></div></header>
+<nav class="secbar" aria-label="AI assistant"><div class="wrap"><b>AI assistant</b>${SECTION_LINKS().map(([h, l, on]) => `<a href="${e(h)}"${cur(on)}>${l}</a>`).join('')}<a class="btn" href="/signup"${cur(['/signup'])}>Start free</a></div></nav>`;
+  const l = legal();
+  const footer = `<footer class="gf"><div class="wrap"><div><b>${GROWTH_BRAND}</b><br>Websites, Google listings and AI assistants for UK small businesses.<br>${GROWTH_BRAND} is part of the <a href="https://karatit.com/">Karat IT group</a>.<br>
+${l.company ? `${e(l.company)}${l.number ? `, company no. ${e(l.number)}` : ''}<br>` : ''}${l.address ? `${e(l.address)}<br>` : ''}</div>
+<div><b>What we do</b><br>${GROWTH_PRODUCTS.map(([h, t]) => `<a href="${e(growth(h))}">${e(t)}</a>`).join('<br>')}<br><a href="${e(growth('/for'))}">Who we help</a><br><a href="${e(growth('/pricing'))}">Pricing</a></div>
+<div><b>Help</b><br><a href="${e(growth('/faq'))}">FAQ</a><br><a href="${e(growth('/our-promises'))}">Our promises</a><br><a href="${e(growth('/compare'))}">Compare</a><br>${GROWTH_TOOLS.slice(1).map(([h, t]) => `<a href="${e(growth(h))}">${e(t)}</a>`).join('<br>')}<br><a href="${e(growth('/contact'))}">Contact us</a></div>
+<div><b>AI assistant</b><br><a href="/try">Try it free</a><br><a href="/examples">Examples</a><br><a href="${LOGIN_PATH}">Log in</a><br><a href="/legal/privacy">Privacy</a><br><a href="/legal/terms">Terms</a><br><a href="/legal/dpa">Data processing agreement</a>${config.supportEmail ? `<br><a href="mailto:${e(config.supportEmail)}">${e(config.supportEmail)}</a>` : ''}</div></div></footer>`;
+  return { header, footer };
+}
+
+/** /signup is a static page: put the same header, section bar and footer around it. */
+export function withGrowthChrome(html, path) {
+  const { header, footer } = growthChrome(path);
+  return html.replace('</head>', `<style>${CHROME_CSS}</style></head>`).replace(/<body>/, `<body>\n${header}`).replace(/<\/main>/, `</main>\n${footer}\n<script src="/media/menus.js" defer></script>`);
+}
 
 const ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#0b5fff"/><path d="M22 16h7v13l11-13h8.5L36 30.5 49 48h-8.7l-9.4-13-1.9 2.2V48h-7z" fill="#fff"/></svg>')}`;
 
@@ -119,9 +191,7 @@ function layout(path, body, { ld = [], title, description, noindex = false, extr
   const l = legal();
   const org = { '@type': 'Organization', name: brand(), url: url('/'), ...(config.supportEmail ? { email: config.supportEmail } : {}), ...(config.contactPhone ? { telephone: config.contactPhone } : {}), ...(l.company ? { legalName: l.company } : {}), ...(l.address ? { address: l.address } : {}) };
   const graph = { '@context': 'https://schema.org', '@graph': [org, { '@type': 'WebSite', name: brand(), url: url('/') }, ...ld] };
-  const navItems = [['/#how-it-works', 'How it works'], ['/pricing', 'Pricing'], ['/takeaways', 'For takeaways'], ['/commission-calculator', 'Commission calculator'], ['/whatsapp-cost-calculator', 'Cost calculator'], ['/try', 'Try it free']];
-  const navLinks = navItems.map(([h, n]) => `<a href="${h}"${h === path ? ' aria-current="page"' : ''}>${n}</a>`).join('');
-  const logo = `<a class="logo" href="/"><i aria-hidden="true">K</i><span>${esc(brand())}<small>AI assistant</small></span></a>`;
+  const chrome = growthChrome(path);
   const chat = ['/', '/examples', '/pricing'].includes(path) && siteChatTenant() ? `<script src="/chat-widget/${esc(siteChatTenant())}.js" async></script>` : '';
   return `<!doctype html>
 <html lang="en-GB">
@@ -137,19 +207,13 @@ function layout(path, body, { ld = [], title, description, noindex = false, extr
 <meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(t)}"><meta name="twitter:description" content="${esc(d)}">
 <meta name="theme-color" content="#0b5fff"><link rel="icon" href="${ICON}">
 <script type="application/ld+json">${JSON.stringify(graph).replace(/</g, '\\u003c')}</script>
-<style>${CSS}</style>${extraHead}
+<style>${CSS}${CHROME_CSS}</style>${extraHead}
 </head>
 <body>
-<header class="top"><div class="wrap">${logo}
-<nav class="main" aria-label="Main">${navLinks}<a class="btn small" href="/demo">Book a demo</a></nav>
-<details class="menu"><summary>Menu</summary><div class="drop">${navLinks}<a class="btn" href="/demo">Book a demo</a></div></details></div></header>
+${chrome.header}
 <main>${body}</main>
-<footer><div class="wrap">
-<div>${logo}<p>An assistant for your website and WhatsApp that answers customers, takes orders and hands the tricky ones to you. Set up for you.</p></div>
-<div><ul><li><a href="/#how-it-works">How it works</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/takeaways">For takeaways</a></li><li><a href="/trades">For trades</a></li><li><a href="/salons">For salons and barbers</a></li>${Object.entries(VERTICALS).map(([k, v]) => `<li><a href="/for-${k}">For ${esc(v.name)}</a></li>`).join('')}<li><a href="/whatsapp-cost-calculator">WhatsApp cost calculator</a></li><li><a href="/whatsapp-fee-checker">WhatsApp fee checker</a></li><li><a href="/examples">See it handle real situations</a></li><li><a href="/demo">Book a demo</a></li></ul><p style="margin:14px 0 6px;color:var(--ink)"><b>Compare</b></p><ul>${COMPARISONS.map((c) => `<li><a href="/${c.slug}">${esc(c.name)} alternative</a></li>`).join('')}</ul></div>
-<div><ul><li><a href="/legal/privacy">Privacy</a></li><li><a href="/legal/terms">Terms</a></li><li><a href="/legal/dpa">Data processing agreement</a></li>${config.supportEmail ? `<li><a href="mailto:${esc(config.supportEmail)}">${esc(config.supportEmail)}</a></li>` : ''}${config.contactPhone ? `<li><a href="tel:${esc(config.contactPhone.replace(/[^\d+]/g, ''))}">${esc(config.contactPhone)}</a></li>` : ''}</ul></div>
-<div>${l.company ? `<p>${esc(l.company)}${l.number ? `<br>Registered in England and Wales, company no. ${esc(l.number)}` : ''}${l.address ? `<br>${esc(l.address)}` : ''}</p>` : ''}</div>
-</div></footer>${chat}
+${chrome.footer}${chat}
+<script src="/media/menus.js" defer></script>
 <script>try{var rf=new URLSearchParams(location.search).get('ref');if(rf&&/^[A-Za-z0-9_-]{3,60}$/.test(rf))localStorage.setItem('wa_ref',JSON.stringify({c:rf,t:Date.now()}))}catch(e){}</script>
 </body></html>`;
 }

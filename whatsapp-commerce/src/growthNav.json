@@ -1,0 +1,149 @@
+{
+  "_source": "demo-engine/src/sectors.js (GROUPS, sectorsInGroup: status !== hidden). Regenerate: see the comment above GROWTH_NAV in src/site.js.",
+  "groups": [
+    {
+      "key": "home-trades",
+      "name": "Home & trades",
+      "sectors": [
+        {
+          "slug": "plumbers",
+          "name": "Plumbers & heating engineers"
+        },
+        {
+          "slug": "electricians",
+          "name": "Electricians"
+        },
+        {
+          "slug": "roofers",
+          "name": "Roofers"
+        },
+        {
+          "slug": "builders",
+          "name": "Builders & joiners"
+        },
+        {
+          "slug": "locksmiths",
+          "name": "Locksmiths"
+        },
+        {
+          "slug": "cleaners",
+          "name": "Cleaners"
+        },
+        {
+          "slug": "gardeners",
+          "name": "Gardeners & landscapers"
+        },
+        {
+          "slug": "decorators",
+          "name": "Painters & decorators"
+        },
+        {
+          "slug": "pest-control",
+          "name": "Pest control"
+        },
+        {
+          "slug": "removals",
+          "name": "Removals"
+        }
+      ]
+    },
+    {
+      "key": "health-beauty",
+      "name": "Health & beauty",
+      "sectors": [
+        {
+          "slug": "dentists",
+          "name": "Dentists"
+        },
+        {
+          "slug": "beauticians",
+          "name": "Beauticians & aesthetics clinics"
+        },
+        {
+          "slug": "hairdressers",
+          "name": "Hairdressers & barbers"
+        },
+        {
+          "slug": "nail-salons",
+          "name": "Nail salons"
+        },
+        {
+          "slug": "physiotherapists",
+          "name": "Physiotherapists"
+        },
+        {
+          "slug": "osteopaths",
+          "name": "Osteopaths & chiropractors"
+        },
+        {
+          "slug": "opticians",
+          "name": "Opticians"
+        },
+        {
+          "slug": "gyms",
+          "name": "Personal trainers & gyms"
+        },
+        {
+          "slug": "therapists",
+          "name": "Massage & holistic therapists"
+        },
+        {
+          "slug": "vets",
+          "name": "Vets"
+        }
+      ]
+    },
+    {
+      "key": "food-shops",
+      "name": "Food & shops",
+      "sectors": [
+        {
+          "slug": "takeaways",
+          "name": "Takeaways"
+        },
+        {
+          "slug": "cafes",
+          "name": "Cafés & bakeries"
+        },
+        {
+          "slug": "restaurants",
+          "name": "Restaurants"
+        },
+        {
+          "slug": "florists",
+          "name": "Florists"
+        },
+        {
+          "slug": "shops",
+          "name": "Independent shops"
+        }
+      ]
+    },
+    {
+      "key": "local-services",
+      "name": "Local services",
+      "sectors": [
+        {
+          "slug": "garages",
+          "name": "Garages & MOT centres"
+        },
+        {
+          "slug": "driving-instructors",
+          "name": "Driving instructors"
+        },
+        {
+          "slug": "accountants",
+          "name": "Accountants & bookkeepers"
+        },
+        {
+          "slug": "dog-groomers",
+          "name": "Dog groomers"
+        },
+        {
+          "slug": "photographers",
+          "name": "Photographers"
+        }
+      ]
+    }
+  ]
+}

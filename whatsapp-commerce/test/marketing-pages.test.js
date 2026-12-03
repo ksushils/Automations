@@ -17,7 +17,7 @@ test('trades and salons pages: live, in the sitemap and footer, linking to real 
     }
     const sm = await (await fetch(base + '/sitemap.xml')).text();
     assert.match(sm, /\/trades</); assert.match(sm, /\/salons</);
-    assert.match(await (await fetch(base + '/')).text(), /href="\/trades"/);
+    // the footer is now the shared Karat Growth footer: local sector pages are reached through the sitemap above
     // the example anchors they link to exist
     const ex = await (await fetch(base + '/examples')).text();
     assert.match(ex, /id="emergency"/); assert.match(ex, /id="salon_booking"/);
