@@ -62,6 +62,9 @@ Object.assign(config, {
   backupKeep: Number(env.BACKUP_KEEP || 14),
   stripeAutomaticTax: env.STRIPE_AUTOMATIC_TAX === 'true', // UK VAT etc. via Stripe Tax (enable Stripe Tax in your dashboard first)
   productName: env.PRODUCT_NAME || 'Karat IT',
+  // the public marketing site (one site for every Karat product): "Powered by" link, pricing links, redirects
+  marketingSiteUrl: (env.MARKETING_SITE_URL || 'https://growth.karatit.com').trim().replace(/\/+$/, ''),
+  marketingRedirects: /^(1|true)$/i.test(String(env.MARKETING_REDIRECTS || '').trim()), // 301 marketing pages there (src/marketingRedirects.js); off by default
   supportEmail: env.SUPPORT_EMAIL || env.LEGAL_CONTACT_EMAIL || '',
   contactPhone: env.CONTACT_PHONE || '', // shown on the public website
   demoUrl: env.DEMO_URL || '', // optional booking link (Calendly etc.) for "Book a demo"

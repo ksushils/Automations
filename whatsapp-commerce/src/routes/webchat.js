@@ -434,14 +434,20 @@ export function webchatRouter() {
       preview: W.typingPreview === true,
       hide: { paths: (Array.isArray(W.hidePaths) ? W.hidePaths : String(W.hidePaths || '').split('\n')).map((p) => String(p).trim()).filter((p) => p.startsWith('/')).slice(0, 30), mobile: W.hideOnMobile === true },
       rating: W.rating !== false && !isDemo(t), // "How did we do?" after a few messages and a quiet spell
-      badge: PLANS[t.plan]?.badge ? { text: `Powered by ${config.productName}`, url: `${config.publicUrl}/?ref=chat-${encodeURIComponent(t.id)}` } : null,
+      badge: PLANS[t.plan]?.badge ? { text: `Powered by ${config.productName}`, url: poweredByUrl(t.id) } : null,
     };
     res.send(WIDGET.replace('__CFG__', JSON.stringify(cfg).replace(/</g, '\\u003c')));
   });
   return r;
 }
 
-export const DEFAULT_LAUNCHER = "Hello! I'm the chat assistant. Talk to me anytime.";
+/**
+ * The free plan's "Powered by" link: the marketing site's AI assistant page (MARKETING_SITE_URL), tagged for analytics.
+ * ref=chat-<shop> is kept so a sign-up from the link can still be credited to the shop (src/referrals.js, "Refer a business").
+ */
+export const poweredByUrl = (tenantId) => `${config.marketingSiteUrl}/ai-assistant?utm_source=widget&utm_medium=powered_by&utm_campaign=free_plan${tenantId ? `&ref=chat-${encodeURIComponent(tenantId)}` : ''}`;
+
+export const DEFAULT_LAUNCHER ="Hello! I'm the chat assistant. Talk to me anytime.";
 
 const WIDGET = String.raw`(function(){
 if(window.__waChat)return;window.__waChat=1;
