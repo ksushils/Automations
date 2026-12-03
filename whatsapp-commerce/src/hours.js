@@ -42,3 +42,38 @@ export function teamStatus(S, now = new Date()) {
   }
   return { on: true, open: false, next: '' };
 }
+
+/*
+ * Opening hours written in a shop's own words ("Tuesday – Friday, 10:00 – 17:00", "Tue to Fri, 10am to 5pm",
+ * "Tuesday to Sunday, 5pm to 10pm") → { 2: [[600, 1020]], … }, or null if none can be read. The AI is then told
+ * "open" or "closed" as a fact: even Claude Sonnet got this wrong when left to compare the times itself (Dec 2026).
+ */
+const DAY_RE = '(mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thu(?:rs?)?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\b\\.?'; // whole day names only (not "month", "satisfaction")
+const TIME_RE = '\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm)?';
+const DASH = '\\s*(?:-|–|—|to|until|till|through|thru)\\s*';
+export function hoursFromText(text) {
+  const out = {};
+  const re = new RegExp(`\\b${DAY_RE}(?:${DASH}${DAY_RE})?\\s*[,:|]?\\s*(?:from\\s+)?(${TIME_RE})${DASH}(${TIME_RE})`, 'gi');
+  for (const m of String(text || '').matchAll(re)) {
+    const a = day(m[1]), b = m[2] ? day(m[2]) : a;
+    let from = mins(m[3].replace(/\s+/g, '')), to = mins(m[4].replace(/\s+/g, ''));
+    if (a < 0 || b < 0 || from == null || to == null) continue;
+    if (to <= from && !/am|pm/i.test(m[4]) && to + 720 > from) to += 720; // "10 – 5" means 10am to 5pm
+    if (to <= from) continue;
+    for (let i = a; ; i = (i + 1) % 7) { (out[i] ||= []).push([from, to]); if (i === b) break; }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** { open, until, next } for parsed hours at `now` in the shop's time zone. */
+export function openStatus(days, timeZone = 'Europe/London', now = new Date()) {
+  const { dow, m } = local(now, timeZone);
+  const span = (days[dow] || []).find(([a, b]) => m >= a && m < b);
+  if (span) return { open: true, until: hhmm(span[1]), next: '' };
+  for (let k = 0; k < 8; k++) {
+    const d = (dow + k) % 7;
+    const start = (days[d] || []).map(([a]) => a).filter((a) => k > 0 || a > m).sort((x, y) => x - y)[0];
+    if (start != null) return { open: false, until: '', next: `${k === 0 ? 'today' : k === 1 ? 'tomorrow' : LABEL[d]} at ${hhmm(start)}` };
+  }
+  return { open: false, until: '', next: '' };
+}

@@ -12,7 +12,8 @@ import { retrieve } from './rag.js';
 import { TOOL_DEFS, runTool } from './storeTools.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
-import { orderingState, upcomingClosures, preorderActive } from '../bot/ordering.js';
+import { orderingState, upcomingClosures, preorderActive, hoursState } from '../bot/ordering.js';
+import { hoursFromText, openStatus } from '../hours.js';
 import { groupsFor } from '../bot/addons.js';
 
 /**
@@ -213,11 +214,31 @@ export function shopFactsOnly(prompt) {
 
 /** The shop's own date and time, so "are you open now?" is worked out from its hours, not guessed (the Grok run:
  *  RC Shopper said "closed" at 10:30 on a Thursday, inside Tue–Fri 10–5). */
-export function nowNote(S, now = new Date()) {
+export function nowNote(S, now = new Date(), status = null) {
   const timeZone = S.business?.timezone || 'Europe/London';
-  let when;
-  try { when = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now); } catch { return ''; }
-  return `Right now it is ${when} where the shop is (${timeZone}). For "are you open now?" or "today", compare this with the opening hours in the shop's information; if it gives no hours, say you can't see them.`;
+  let p;
+  try { p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now).map((x) => [x.type, x.value])); } catch { return ''; }
+  const day = p.weekday, time = `${p.hour}:${p.minute}`;
+  // the hours could be read: give the answer as a fact (models compare times unreliably)
+  if (status) return `Right now it is ${day} ${p.day} ${p.month} ${p.year}, ${time} where the shop is (${timeZone}). Worked out from the shop's opening hours by the system – use this, don't work it out yourself: the shop is ${status.open ? `OPEN right now${status.until ? `, until ${status.until} today` : ''}` : `CLOSED right now${status.next ? ` and opens again ${status.next}` : ''}`}.`;
+  // Spelled out step by step: given only the time, Claude Sonnet still said "closed" at 12:31 on a Thursday inside Tue–Fri 10–5
+  return `Right now it is ${day} ${p.day} ${p.month} ${p.year}, ${time} (24-hour clock) where the shop is (${timeZone}).
+"Are you open now?": find the opening hours in the shop's information. Today is ${day}. If ${day} is one of the open days (a range like "Tuesday – Friday" includes every day in between) AND ${time} is after the opening time and before the closing time, say we're OPEN now and until when. Otherwise say we're closed and when we next open. Example: hours "Monday – Friday, 9:00 – 17:30", Wednesday 14:00 → open until 5:30pm. If the information gives no hours, say you can't see them.`;
+}
+
+/** Open or closed right now, worked out in code: the ordering hours if the shop set them, else opening hours read
+ *  from its own pages (a retrieved chunk that talks about hours/opening). null when no hours can be read. */
+export function shopOpenStatus(S, kb = [], now = new Date()) {
+  const timeZone = S.business?.timezone || 'Europe/London';
+  try {
+    if (S.ordering?.hours?.enabled) { const h = hoursState(S.ordering.hours, { now, timeZone }); return { open: h.open, until: '', next: h.next || '' }; }
+    for (const c of kb) {
+      if (!/\bhours\b|\bopen(?:ing)?\b|\bclosed?\b/i.test(c.text || '')) continue;
+      const days = hoursFromText(c.text);
+      if (days) return openStatus(days, timeZone, now);
+    }
+  } catch { /* unreadable time zone etc.: fall back to the generic wording */ }
+  return null;
 }
 
 export async function directTurn(ctx, text) {
@@ -239,7 +260,7 @@ export async function directTurn(ctx, text) {
   const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
   const menuText = agent ? '' : catalogueText(S, sym);
   const data = [
-    nowNote(S),
+    nowNote(S, new Date(), shopOpenStatus(S, kb)),
     menuText,
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
