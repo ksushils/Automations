@@ -1,5 +1,6 @@
 import { platformHelpRouter } from './platformHelp.js';
 import express from 'express';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { getDb } from './db.js';
 import { getTenant } from './tenants.js';
@@ -45,36 +46,66 @@ export const PAGES = [
 ];
 const page = (path) => PAGES.find((p) => p.path === path);
 
-const CSS = `:root{--bg:#f6f8f7;--card:#fff;--ink:#14201a;--mute:#56645c;--line:#dde4e0;--brand:#128c4a;--brand2:#0b6b38;--soft:#e6f4ec;--warn:#b5470b}
-@media (prefers-color-scheme:dark){:root{--bg:#0e1411;--card:#16201a;--ink:#e8f0ea;--mute:#9cada3;--line:#28352d;--brand:#1fa055;--brand2:#25b862;--soft:#173322}}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font:17px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:var(--brand)}.wrap{max-width:1080px;margin:0 auto;padding:0 16px}
-header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-header .wrap{display:flex;align-items:center;gap:18px;min-height:60px;flex-wrap:wrap}.logo{font-weight:700;font-size:18px;color:var(--ink);text-decoration:none;flex:1}
-nav{display:flex;gap:16px;flex-wrap:wrap;align-items:center}nav a{text-decoration:none;color:var(--mute);font-size:15px}nav a:hover,nav a[aria-current]{color:var(--ink)}
-.tryform{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;max-width:640px;margin-top:22px}.tlabel{display:block;font-size:17px;margin-bottom:10px}.trow{display:flex;gap:8px;flex-wrap:wrap}.trow input{flex:1;min-width:200px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font:inherit}
-.btn{display:inline-block;background:var(--brand);color:#fff!important;text-decoration:none;padding:12px 20px;border-radius:12px;font-weight:600;border:0;cursor:pointer;font:inherit;font-weight:600}.btn:hover{background:var(--brand2)}
-.btn.small{padding:8px 14px;font-size:15px}.btn.ghost{background:none;color:var(--brand)!important;border:1px solid var(--line)}
-h1{font-size:clamp(32px,5vw,50px);line-height:1.1;margin:0 0 16px;letter-spacing:-.02em}h2{font-size:clamp(24px,3.4vw,34px);line-height:1.2;margin:0 0 12px;letter-spacing:-.01em}h3{font-size:19px;margin:0 0 6px}
-.lead{font-size:20px;color:var(--mute);max-width:760px;margin:0 0 24px}.mute{color:var(--mute)}
-section{padding:52px 0;border-top:1px solid var(--line)}section.hero{border-top:0;padding:64px 0 44px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}.card p{margin:0;color:var(--mute)}
-ol.steps{list-style:none;padding:0;margin:0;counter-reset:s;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
-ol.steps li{counter-increment:s;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}ol.steps li::before{content:counter(s);display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--soft);color:var(--brand);font-weight:700;align-items:center;justify-content:center;margin-bottom:8px}
-ul.ticks{padding:0;list-style:none;margin:0;display:grid;gap:10px}ul.ticks li{padding-left:28px;position:relative}ul.ticks li::before{content:"✓";position:absolute;left:0;color:var(--brand);font-weight:700}
-ul.plain{padding-left:20px;margin:0;display:grid;gap:8px}
-.callout{background:var(--soft);border-radius:16px;padding:22px}
-.faq details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:8px 0}.faq summary{font-weight:600;cursor:pointer}.faq p{margin:8px 0 0;color:var(--mute)}
-table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden}th,td{padding:12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:14px;color:var(--mute)}
-.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
-.price{font-size:36px;font-weight:700}.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:13px;color:var(--mute)}
-label{display:block;font-size:15px;font-weight:600;margin:14px 0 4px}input,select,textarea{width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
-.big{font-size:44px;font-weight:700;margin:0}.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
-footer{border-top:1px solid var(--line);padding:36px 0 48px;color:var(--mute);font-size:15px}footer .wrap{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}footer a{color:var(--mute)}footer ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}
-@media (max-width:640px){header{position:static}body{font-size:16px}.lead{font-size:18px}section{padding:40px 0}nav{gap:12px}}`;
+// Same look as the Karat Growth site (growth.karatit.com): white background, blue accents, system fonts, 16px radius, soft shadows.
+// --mute / --card / --soft / --brand2 / --warn are kept as aliases because the /try, /examples and fee-checker pages use them.
+const CSS = `:root{--ink:#0f1b2d;--muted:#55627a;--mute:#55627a;--line:#e3e8f0;--bg:#f4f7fb;--bg2:#f4f7fb;--card:#fff;--brand:#0b5fff;--brand2:#0848c7;--brand-ink:#fff;--soft:#e7efff;--accent:#ff7a1a;--ok:#067647;--warn:#b42318;--night:#0b1830;--r:16px;--shadow:0 1px 2px rgba(15,27,45,.05),0 12px 32px rgba(15,27,45,.08)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#fff;color:var(--ink);-webkit-font-smoothing:antialiased}
+a{color:var(--brand)}img{max-width:100%}.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+header.top{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:saturate(1.4) blur(8px);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:16px;min-height:64px}
+.logo{font-weight:800;font-size:19px;color:var(--ink);text-decoration:none;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}.logo span{line-height:1.1}
+.logo i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:var(--brand);color:#fff;font-style:normal;font-size:15px;flex:none}
+.logo small{display:block;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em;line-height:1}
+nav.main{margin-left:auto;display:flex;gap:20px;align-items:center}nav.main a{color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}nav.main a:hover,nav.main a[aria-current]{color:var(--brand)}
+details.menu{display:none;margin-left:auto}details.menu summary{list-style:none;cursor:pointer;font-weight:700;padding:8px 12px;border:1.5px solid var(--line);border-radius:10px}details.menu summary::-webkit-details-marker{display:none}
+details.menu[open] .drop{position:absolute;left:0;right:0;top:64px;background:#fff;border-bottom:1px solid var(--line);box-shadow:var(--shadow);padding:12px 20px 18px;display:grid;gap:12px}details.menu .drop a{font-weight:600;color:var(--ink);text-decoration:none;font-size:17px}details.menu .drop a.btn{color:#fff;justify-content:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);color:var(--brand-ink)!important;border-radius:12px;padding:12px 20px;font:inherit;font-weight:700;font-size:16px;line-height:1.2;text-decoration:none;border:0;cursor:pointer;transition:background .15s,box-shadow .15s}
+.btn:hover{background:var(--brand2);box-shadow:0 6px 18px rgba(11,95,255,.22)}.btn:focus-visible{outline:3px solid #9cc0ff;outline-offset:2px}
+.btn.small{padding:9px 16px;font-size:15px}.btn.ghost,.btn.alt{background:#fff;color:var(--ink)!important;border:1.5px solid var(--line)}.btn.ghost:hover,.btn.alt:hover{border-color:var(--brand);background:#fff;box-shadow:none}
+p .btn{margin:4px 6px 4px 0}
+.kicker{display:inline-block;font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--brand);background:var(--soft);padding:5px 10px;border-radius:999px;margin:0 0 4px}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.08;margin:0 0 16px;letter-spacing:-.025em}h2{font-size:clamp(26px,3.4vw,36px);line-height:1.15;margin:0 0 12px;letter-spacing:-.02em}h3{font-size:19px;margin:0 0 6px}
+.lead{font-size:clamp(18px,2vw,20px);color:var(--muted);max-width:720px;margin:0 0 24px}.mute{color:var(--muted)}
+section{padding:64px 0}main>section:nth-of-type(even):not([style]):not(.hero){background:var(--bg2)}
+section.hero{background:linear-gradient(180deg,#f0f5ff 0%,#fff 100%);padding:64px 0 48px}
+section.hero.video{position:relative;overflow:hidden;background:var(--night);color:#fff;padding:96px 0 88px;isolation:isolate}
+.hero-media{position:absolute;inset:0;z-index:-2}.hero-media img,.hero-media video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:60% 45%}
+.hero-media video{opacity:0;transition:opacity .8s ease}.hero-media video.on{opacity:1}
+.hero-shade{position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,rgba(11,24,48,.94) 0%,rgba(11,24,48,.86) 45%,rgba(11,24,48,.55) 75%,rgba(11,24,48,.35) 100%)}
+.hero.video h1{color:#fff;max-width:760px;text-shadow:0 1px 2px rgba(0,0,0,.25)}.hero.video .lead{color:#dbe4f3;max-width:680px}.hero.video .kicker{background:rgba(255,255,255,.14);color:#fff}
+.hero.video .after a{color:#fff;font-weight:600}.hero.video .after .mute{color:#c9d5ea}
+.tryform{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:20px;max-width:640px;margin-top:24px;box-shadow:var(--shadow)}.tlabel{display:block;font-size:17px;margin-bottom:10px}
+.trow{display:flex;gap:8px;flex-wrap:wrap}.trow input{flex:1;min-width:200px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;font:inherit}.trow input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(11,95,255,.15)}
+.strip{border-bottom:1px solid var(--line);background:#fff}.strip ul{list-style:none;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:18px 20px}
+.strip li{display:flex;gap:10px;align-items:center;font-weight:700;font-size:15px}.strip svg{width:22px;height:22px;color:var(--brand);flex:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px}.grid.three{grid-template-columns:repeat(3,1fr)}@media (max-width:900px){.grid.three{grid-template-columns:1fr 1fr}}@media (max-width:600px){.grid.three{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px;box-shadow:var(--shadow)}.card p{margin:0;color:var(--muted)}.card p+p{margin-top:10px}
+.card .ic{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--soft);color:var(--brand);margin-bottom:12px}.card .ic svg{width:24px;height:24px}
+.card.pain{border-left:4px solid var(--accent)}
+ol.steps{list-style:none;padding:0;margin:24px 0 0;counter-reset:s;display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+ol.steps li{counter-increment:s;position:relative;background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px;box-shadow:var(--shadow)}
+ol.steps li::before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--brand);color:#fff;font-weight:800;margin-bottom:12px}
+ul.ticks{padding:0;list-style:none;margin:16px 0;display:grid;gap:12px}ul.ticks li{padding-left:32px;position:relative}
+ul.ticks li::before{content:"✓";position:absolute;left:0;top:2px;width:22px;height:22px;border-radius:50%;background:#e3f4ea;color:var(--ok);font-weight:800;font-size:13px;display:grid;place-items:center}
+ul.plain{padding-left:20px;margin:0;display:grid;gap:10px}ul.plain li::marker{color:var(--brand)}
+.callout{background:#f4f8ff;border:1px solid #cfe0ff;border-left:4px solid var(--brand);border-radius:var(--r);padding:28px}.callout p:last-child{margin-bottom:0}
+.final{background:var(--night);color:#fff;border-radius:24px;padding:44px 40px;text-align:center}.final h2{color:#fff}.final .lead{color:#c4d0e6;margin-left:auto;margin-right:auto}.final .mute{color:#c4d0e6}.final .mute a{color:#fff}
+.faq{max-width:860px}.faq details{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:10px 0}.faq details[open]{box-shadow:var(--shadow)}.faq summary{font-weight:700;cursor:pointer}.faq p{margin:10px 0 0;color:var(--muted)}
+table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;font-size:15px}th,td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}tbody tr:last-child>*{border-bottom:0}
+thead th{background:var(--bg2);font-size:14px;color:var(--ink)}tbody th{font-size:14px;color:var(--muted);font-weight:600}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);background:#fff}
+.price{font-size:34px;font-weight:800;letter-spacing:-.03em;color:var(--ink)}.pill{display:inline-block;font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--brand);background:var(--soft);border-radius:999px;padding:5px 10px}
+label{display:block;font-size:15px;font-weight:600;margin:14px 0 4px}input,select,textarea{width:100%;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(11,95,255,.15)}
+.big{font-size:44px;font-weight:800;letter-spacing:-.03em;margin:0}.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+footer{border-top:1px solid var(--line);background:#fff;padding:40px 0 56px;color:var(--muted);font-size:14px}footer .wrap{display:grid;gap:24px;grid-template-columns:1.4fr 1fr 1fr 1fr}footer a{color:var(--muted);text-decoration:none}footer a:hover{color:var(--brand);text-decoration:underline}
+footer ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}footer .logo{font-size:17px;margin-bottom:10px}
+@media (max-width:980px){nav.main{display:none}details.menu{display:block}footer .wrap{grid-template-columns:1fr 1fr}.strip ul{grid-template-columns:1fr 1fr}}
+@media (max-width:640px){body{font-size:16px}section{padding:44px 0}section.hero{padding:36px 0 32px}section.hero.video{padding:56px 0 48px}
+.hero-shade{background:linear-gradient(180deg,rgba(11,24,48,.82) 0%,rgba(11,24,48,.9) 100%)}.final{padding:30px 20px}footer .wrap{grid-template-columns:1fr}.strip ul{grid-template-columns:1fr;gap:8px;padding:14px 20px}.trow .btn{width:100%}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.hero-media video{display:none}.btn{transition:none}}`;
 
-const ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#128c4a"/><path d="M18 44l3-9a14 14 0 1 1 6 6z" fill="#fff"/></svg>')}`;
+const ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#0b5fff"/><path d="M22 16h7v13l11-13h8.5L36 30.5 49 48h-8.7l-9.4-13-1.9 2.2V48h-7z" fill="#fff"/></svg>')}`;
 
 function faqLd(items) {
   return { '@type': 'FAQPage', mainEntity: items.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) };
@@ -89,6 +120,8 @@ function layout(path, body, { ld = [], title, description, noindex = false, extr
   const org = { '@type': 'Organization', name: brand(), url: url('/'), ...(config.supportEmail ? { email: config.supportEmail } : {}), ...(config.contactPhone ? { telephone: config.contactPhone } : {}), ...(l.company ? { legalName: l.company } : {}), ...(l.address ? { address: l.address } : {}) };
   const graph = { '@context': 'https://schema.org', '@graph': [org, { '@type': 'WebSite', name: brand(), url: url('/') }, ...ld] };
   const navItems = [['/#how-it-works', 'How it works'], ['/pricing', 'Pricing'], ['/takeaways', 'For takeaways'], ['/commission-calculator', 'Commission calculator'], ['/whatsapp-cost-calculator', 'Cost calculator'], ['/try', 'Try it free']];
+  const navLinks = navItems.map(([h, n]) => `<a href="${h}"${h === path ? ' aria-current="page"' : ''}>${n}</a>`).join('');
+  const logo = `<a class="logo" href="/"><i aria-hidden="true">K</i><span>${esc(brand())}<small>AI assistant</small></span></a>`;
   const chat = ['/', '/examples', '/pricing'].includes(path) && siteChatTenant() ? `<script src="/chat-widget/${esc(siteChatTenant())}.js" async></script>` : '';
   return `<!doctype html>
 <html lang="en-GB">
@@ -102,16 +135,17 @@ function layout(path, body, { ld = [], title, description, noindex = false, extr
 <meta property="og:type" content="website"><meta property="og:site_name" content="${esc(brand())}"><meta property="og:locale" content="en_GB">
 <meta property="og:title" content="${esc(t)}"><meta property="og:description" content="${esc(d)}"><meta property="og:url" content="${esc(url(path))}">
 <meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(t)}"><meta name="twitter:description" content="${esc(d)}">
-<meta name="theme-color" content="#128c4a"><link rel="icon" href="${ICON}">
+<meta name="theme-color" content="#0b5fff"><link rel="icon" href="${ICON}">
 <script type="application/ld+json">${JSON.stringify(graph).replace(/</g, '\\u003c')}</script>
 <style>${CSS}</style>${extraHead}
 </head>
 <body>
-<header><div class="wrap"><a class="logo" href="/">${esc(brand())}</a>
-<nav aria-label="Main">${navItems.map(([h, n]) => `<a href="${h}"${h === path ? ' aria-current="page"' : ''}>${n}</a>`).join('')}<a class="btn small" href="/demo">Book a demo</a></nav></div></header>
+<header class="top"><div class="wrap">${logo}
+<nav class="main" aria-label="Main">${navLinks}<a class="btn small" href="/demo">Book a demo</a></nav>
+<details class="menu"><summary>Menu</summary><div class="drop">${navLinks}<a class="btn" href="/demo">Book a demo</a></div></details></div></header>
 <main>${body}</main>
 <footer><div class="wrap">
-<div><b style="color:var(--ink)">${esc(brand())}</b><p>An assistant for your website and WhatsApp that answers customers, takes orders and hands the tricky ones to you. Set up for you.</p></div>
+<div>${logo}<p>An assistant for your website and WhatsApp that answers customers, takes orders and hands the tricky ones to you. Set up for you.</p></div>
 <div><ul><li><a href="/#how-it-works">How it works</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/takeaways">For takeaways</a></li><li><a href="/trades">For trades</a></li><li><a href="/salons">For salons and barbers</a></li>${Object.entries(VERTICALS).map(([k, v]) => `<li><a href="/for-${k}">For ${esc(v.name)}</a></li>`).join('')}<li><a href="/whatsapp-cost-calculator">WhatsApp cost calculator</a></li><li><a href="/whatsapp-fee-checker">WhatsApp fee checker</a></li><li><a href="/examples">See it handle real situations</a></li><li><a href="/demo">Book a demo</a></li></ul><p style="margin:14px 0 6px;color:var(--ink)"><b>Compare</b></p><ul>${COMPARISONS.map((c) => `<li><a href="/${c.slug}">${esc(c.name)} alternative</a></li>`).join('')}</ul></div>
 <div><ul><li><a href="/legal/privacy">Privacy</a></li><li><a href="/legal/terms">Terms</a></li><li><a href="/legal/dpa">Data processing agreement</a></li>${config.supportEmail ? `<li><a href="mailto:${esc(config.supportEmail)}">${esc(config.supportEmail)}</a></li>` : ''}${config.contactPhone ? `<li><a href="tel:${esc(config.contactPhone.replace(/[^\d+]/g, ''))}">${esc(config.contactPhone)}</a></li>` : ''}</ul></div>
 <div>${l.company ? `<p>${esc(l.company)}${l.number ? `<br>Registered in England and Wales, company no. ${esc(l.number)}` : ''}${l.address ? `<br>${esc(l.address)}` : ''}</p>` : ''}</div>
@@ -136,10 +170,23 @@ const HOME_FAQ = [
   ['What does WhatsApp cost?', 'Meta charges you directly per message. Most small businesses land between £0 and £30 a month. Work out yours on the cost calculator.'],
   ['Can I turn it off?', 'Any time, from the dashboard, in one click.'],
 ];
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const TICK = svg('<path d="M20 6 9 17l-5-5"/>');
+const CAL = svg('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>');
+const TOOL = svg('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>');
+const SHIELD = svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>');
+const CHAT = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
+const BAG = svg('<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>');
+const CART = svg('<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>');
+const BELL = svg('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>');
+const MEGA = svg('<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>');
+const USER = svg('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>');
+const ic = (i) => `<span class="ic">${i}</span>`;
 function home() {
   const B = esc(brand());
   return layout('/', `
-<section class="hero"><div class="wrap">
+<section class="hero video"><div class="hero-media" data-video="/media/hero.mp4" data-video-m="/media/hero-mobile.mp4"><img src="/media/hero-poster.jpg" alt="" width="1280" height="720" fetchpriority="high" decoding="async"></div><div class="hero-shade" aria-hidden="true"></div><div class="wrap">
+<p class="kicker">WhatsApp and website AI assistant</p>
 <h1>Your customers message at 11pm. Someone should answer.</h1>
 <p class="lead">${B} puts an assistant on your website and your WhatsApp that knows your products, your prices, your opening hours and your delivery areas. It answers instantly, takes orders, and passes anything tricky to you.</p>
 <form id="try" class="tryform" method="post" action="/try">
@@ -147,13 +194,15 @@ function home() {
 <div class="trow"><input id="tryurl" name="website" required placeholder="yourshop.co.uk" autocomplete="url" inputmode="url"><input type="text" name="company_website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><button class="btn">Build my assistant →</button></div>
 <p class="mute" style="font-size:13px;margin:6px 0 0">Free, no sign-up. We read a few public pages of your site and you chat with the result.</p>
 </form>
-<p style="margin-top:18px">${config.signupEnabled ? '<a href="/signup?plan=free">Start free</a> (website chat, no card) · ' : ''}<a href="/demo">Or book a 20-minute demo</a>${siteChatTenant() ? ' <span class="mute">· The chat button in the corner is the real thing, answering questions about ' + B + '.</span>' : ''}</p>
+<p class="after" style="margin-top:18px">${config.signupEnabled ? '<a href="/signup?plan=free">Start free</a> (website chat, no card) · ' : ''}<a href="/demo">Or book a 20-minute demo</a>${siteChatTenant() ? ' <span class="mute">· The chat button in the corner is the real thing, answering questions about ' + B + '.</span>' : ''}</p>
 </div></section>
+<div class="strip"><ul class="wrap">${[['No card needed to start', TICK], ['Monthly, cancel any time', CAL], ['No set-up fee on Starter and Pro', TOOL], ['No cut of your sales', SHIELD]].map(([t, i]) => `<li>${i}${t}</li>`).join('')}</ul></div>
+<script src="/media/hero.js" defer></script>
 
 <section><div class="wrap grid">
-<div class="card"><p>Half your enquiries arrive when you're closed, and most people won't wait until morning.</p></div>
-<div class="card"><p>The same fifteen questions, every day. Do you deliver to my postcode. Is this in stock. What time do you close. How much is delivery.</p></div>
-<div class="card"><p>You answer them on your phone, between serving people, or you don't answer them at all.</p></div>
+<div class="card pain"><p>Half your enquiries arrive when you're closed, and most people won't wait until morning.</p></div>
+<div class="card pain"><p>The same fifteen questions, every day. Do you deliver to my postcode. Is this in stock. What time do you close. How much is delivery.</p></div>
+<div class="card pain"><p>You answer them on your phone, between serving people, or you don't answer them at all.</p></div>
 </div></section>
 
 <section id="how-it-works"><div class="wrap">
@@ -166,13 +215,13 @@ function home() {
 
 <section><div class="wrap">
 <h2>What it actually does</h2>
-<div class="grid">
-<div class="card"><h3>Answers questions</h3><p>From your own website, price list and policies. If it doesn't know, it says so and fetches you rather than inventing an answer.</p></div>
-<div class="card"><h3>Takes orders</h3><p>Shows products, builds a basket, takes the order, and handles cash on delivery and delivery slots if you need them.</p></div>
-<div class="card"><h3>Chases abandoned baskets</h3><p>On WhatsApp, which people actually read.</p></div>
-<div class="card"><h3>Sends order updates</h3><p>So you stop answering "where is it".</p></div>
-<div class="card"><h3>Runs campaigns</h3><p>To customers who have opted in, with the consent record kept properly for you.</p></div>
-<div class="card"><h3>Hands over to you</h3><p>The moment someone asks for a person, or the moment it's out of its depth.</p></div>
+<div class="grid three">
+<div class="card">${ic(CHAT)}<h3>Answers questions</h3><p>From your own website, price list and policies. If it doesn't know, it says so and fetches you rather than inventing an answer.</p></div>
+<div class="card">${ic(BAG)}<h3>Takes orders</h3><p>Shows products, builds a basket, takes the order, and handles cash on delivery and delivery slots if you need them.</p></div>
+<div class="card">${ic(CART)}<h3>Chases abandoned baskets</h3><p>On WhatsApp, which people actually read.</p></div>
+<div class="card">${ic(BELL)}<h3>Sends order updates</h3><p>So you stop answering "where is it".</p></div>
+<div class="card">${ic(MEGA)}<h3>Runs campaigns</h3><p>To customers who have opted in, with the consent record kept properly for you.</p></div>
+<div class="card">${ic(USER)}<h3>Hands over to you</h3><p>The moment someone asks for a person, or the moment it's out of its depth.</p></div>
 </div></div></section>
 
 <section><div class="wrap"><div class="callout">
@@ -186,11 +235,11 @@ ${faqHtml(HOME_FAQ)}
 <p><a href="/whatsapp-cost-calculator">Work out your WhatsApp bill →</a></p>
 </div></section>
 
-<section><div class="wrap">
+<section class="cta"><div class="wrap"><div class="final">
 <h2>See it on your own business first</h2>
 <p class="lead">Book 20 minutes. We'll load your website into it live on the call and you can ask it anything your customers would. If it isn't good enough, you'll know inside five minutes and we'll both have saved a fortnight.</p>
 <p><a class="btn" href="/demo">Book a demo</a>${config.supportEmail ? ` <span class="mute">· Or email <a href="mailto:${esc(config.supportEmail)}">${esc(config.supportEmail)}</a></span>` : ''}</p>
-</div></section>`, {
+</div></div></section>`, {
     ld: [faqLd(HOME_FAQ), { '@type': 'SoftwareApplication', name: brand(), applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: url('/'), offers: { '@type': 'AggregateOffer', priceCurrency: 'GBP', lowPrice: '29', highPrice: '249', offerCount: '3' } }],
   });
 }
@@ -674,6 +723,8 @@ export function robotsTxt() {
 export function siteRouter() {
   const r = express.Router();
   const html = (res, body, status = 200) => res.status(status).type('html').set('Cache-Control', 'public, max-age=300').send(body);
+  // the home page's hero video, poster and loader script (public/media; an AI-generated clip, see public/media/media.json)
+  r.use('/media', express.static(fileURLToPath(new URL('../public/media', import.meta.url)), { maxAge: '7d', index: false, fallthrough: false }));
   r.use(instantDemoRouter(layout)); // /try – your assistant in 60 seconds
   r.use(platformHelpRouter(layout)); // /guides – how to use the product
   r.use(scenariosRouter(layout, { siteChatOn: () => !!siteChatTenant() })); // /examples – scripted scenarios through the real engine, sample business

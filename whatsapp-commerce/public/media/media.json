@@ -1,0 +1,24 @@
+{
+  "video": {
+    "file": "hero.mp4",
+    "mobile_file": "hero-mobile.mp4",
+    "author": "Grok (xAI)",
+    "source": "generated",
+    "source_url": "https://x.ai/grok",
+    "licence": "AI-generated video (Grok (xAI)); no third-party footage, faces, brands or text",
+    "downloaded_at": "2026-11-30T20:18:14.101Z"
+  },
+  "poster": {
+    "file": "hero-poster.jpg",
+    "alt_text": "Hands fitting an oak worktop onto kitchen units",
+    "focal_point": {
+      "x": 0.55,
+      "y": 0.45
+    },
+    "photographer": "Grok (xAI)",
+    "source": "generated",
+    "source_url": "https://x.ai/grok",
+    "licence": "AI-generated video (Grok (xAI)); no third-party footage, faces, brands or text",
+    "downloaded_at": "2026-11-30T20:18:14.101Z"
+  }
+}
