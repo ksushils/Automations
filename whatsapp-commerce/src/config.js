@@ -83,6 +83,8 @@ Object.assign(config, {
   aiBaseUrl: (env.AI_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, ''),
   aiApiKey: env.AI_API_KEY || '',
   aiModel: env.AI_MODEL || 'openai/gpt-4o-mini',
+  // customer replies for shops on the Managed (£249, "pro") plan – e.g. anthropic/claude-sonnet-5.5; empty = same as aiModel
+  aiModelPremium: env.AI_MODEL_PREMIUM || '',
   // OpenRouter routing: only these providers (comma list, e.g. "openai,anthropic") and no data retention / training
   aiProviderOrder: (env.AI_PROVIDER_ORDER || '').split(',').map((s) => s.trim()).filter(Boolean),
   aiZeroRetention: env.AI_ZERO_RETENTION !== 'false',

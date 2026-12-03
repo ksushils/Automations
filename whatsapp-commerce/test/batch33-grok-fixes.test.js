@@ -75,3 +75,17 @@ test("the AI is told the shop's own date and time", () => {
   assert.match(s, /Thursday,? 3 December 2026.*10:30.*Europe\/London/);
   assert.match(nowNote({ business: { timezone: 'Asia/Dubai' } }, new Date('2026-12-03T10:30:00Z')), /14:30/);
 });
+
+test('models: Managed shops can get the better model; Claude never "thinks" away the reply', async () => {
+  const { replyModel, noThinking } = await import('../src/ai/direct.js');
+  const { config } = await import('../src/config.js');
+  const before = config.aiModelPremium;
+  config.aiModelPremium = 'anthropic/claude-sonnet-5.5';
+  try {
+    assert.equal(replyModel({ plan: 'pro', settings: {} }), 'anthropic/claude-sonnet-5.5');
+    assert.equal(replyModel({ plan: 'growth', settings: {} }), undefined, 'others use the default model');
+    assert.equal(replyModel({ plan: 'pro', settings: { ai: { directModel: 'x/y' } } }), 'x/y', "a shop's own choice wins");
+  } finally { config.aiModelPremium = before; }
+  assert.deepEqual(noThinking('anthropic/claude-haiku-5.5'), { reasoning: { enabled: false } });
+  assert.deepEqual(noThinking('openai/gpt-4o-mini'), {});
+});

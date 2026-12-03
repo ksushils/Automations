@@ -63,11 +63,17 @@ export function costMicro(usage = {}) {
   return Math.round(inT * config.aiPriceInPerMTok + outT * config.aiPriceOutPerMTok);
 }
 
+/** The model for a shop's customer replies: its own choice, else the Managed plan's better model, else the default. */
+export const replyModel = (tenant) => tenant?.settings?.ai?.directModel || (tenant?.plan === 'pro' && config.aiModelPremium) || undefined;
+
+/** Claude models "think" first by default; with our long instructions that used up the reply allowance and cut answers off. */
+export const noThinking = (model) => (/^anthropic\//.test(model || '') ? { reasoning: { enabled: false } } : {});
+
 export async function chatCompletion({ messages, tools, model, temperature = 0.4, maxTokens = 600 }) {
   const res = await fetch(`${config.aiBaseUrl}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.aiApiKey}`, 'Content-Type': 'application/json', 'HTTP-Referer': config.publicUrl, 'X-Title': config.productName },
-    body: JSON.stringify({ model: model || config.aiModel, messages, temperature, max_tokens: maxTokens, ...(tools ? { tools, tool_choice: 'auto' } : {}), ...(providerPrefs() ? { provider: providerPrefs() } : {}), ...(/openrouter\.ai/.test(config.aiBaseUrl) ? { usage: { include: true } } : {}) }),
+    body: JSON.stringify({ model: model || config.aiModel, messages, temperature, max_tokens: maxTokens, ...noThinking(model || config.aiModel), ...(tools ? { tools, tool_choice: 'auto' } : {}), ...(providerPrefs() ? { provider: providerPrefs() } : {}), ...(/openrouter\.ai/.test(config.aiBaseUrl) ? { usage: { include: true } } : {}) }),
     signal: AbortSignal.timeout(60000),
   });
   const data = await res.json().catch(() => ({}));
@@ -254,7 +260,7 @@ export async function directTurn(ctx, text) {
     // small models follow the most recent instruction best: restate the reply format last
     { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above. At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' },
   ];
-  const model = S.ai?.directModel || undefined;
+  const model = replyModel(ctx.tenant);
   const temperature = Number(S.ai?.temperature ?? 0.4);
   let answer = '';
   const startedAt = Date.now();
