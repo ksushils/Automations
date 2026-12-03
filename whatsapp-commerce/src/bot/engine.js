@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { getStore } from '../stores/index.js';
 import { emergencyNotice, shouldSendNotice } from '../safety.js';
 import { LEAD_STATES, leadAction, leadText, leadOffer, leadSettings, topicSummary } from '../leads.js';
@@ -1528,7 +1529,7 @@ async function handleText(ctx, raw) {
   const isQuestion = /\?|^(what|how|when|where|do|does|can|is|are|which|who|why|whats|what's)\b|\b(return|refund|deliver|delivery|shipping|postage|warranty|exchange|open|hours|policy|cost of delivery|track)/i.test(text);
   const kb = isQuestion ? searchKnowledge(ctx.tenant.id, text, { limit: 1 }) : [];
   if (kb.length) {
-    ctx.reply({ type: 'text', text: `${kb[0].text.length > 650 ? kb[0].text.slice(0, 650).replace(/\s\S*$/, '') + '…' : kb[0].text}\n\n_From our ${kb[0].doc}${kb[0].url ? `: ${kb[0].url}` : ''}_` });
+    ctx.reply({ type: 'text', text: keywordAnswerText(kb[0]) });
     return ctx.reply(mainMenu(ctx, 'Anything else I can help with?'));
   }
   // A policy-type question we can't answer exactly: point to the policy and offer a person – don't guess.
@@ -1539,6 +1540,9 @@ async function handleText(ctx, raw) {
   }
   return showSearchResults(ctx, text);
 }
+
+/** No AI: the best keyword match from the knowledge base, as the customer sees it (a passage + where it is from). */
+export const keywordAnswerText = (hit) => `${hit.text.length > 650 ? hit.text.slice(0, 650).replace(/\s\S*$/, '') + '…' : hit.text}\n\n_From our ${hit.doc}${hit.url ? `: ${hit.url}` : ''}_`;
 
 /**
  * Main entry point. `event` is a normalised inbound message (see parseInbound).
@@ -1842,6 +1846,41 @@ async function askDirect(ctx, text) {
     const topic = leadTopic(ctx, text);
     ctx.reply({ type: 'buttons', text: "I'm sorry I couldn't answer that properly. Would you like help from a person?", buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: `lead:call:${topic}`, title: '📞 Call me back' }, ticketsOn(ctx.S) ? { id: 'ticket', title: '🎫 Open a ticket' } : { id: `lead:email:${topic}`, title: '📩 Email me' }] });
   }
+}
+
+/**
+ * One preview answer for demo-engine's preview chat (POST /api/internal/demo-tenants/:id/chat): the shop's own
+ * Direct AI turn (same prompt, knowledge index, catalogue and answer guards as the website chat), questions only.
+ * Nothing is stored in the inbox and nothing is sent to anyone (no WhatsApp, no staff alerts, no store tools).
+ * history: [{ role: 'user'|'assistant', text }]; operatorRules: { sector, notes: [] } (added as operator rules).
+ * When the AI is off, over budget or fails: the keyword answer from the knowledge base, else the safe "the team will
+ * get back to you" line – never an error. Returns { reply, sources, handover, engine: 'direct'|'keyword'|'fallback' }.
+ */
+export async function previewReply(tenant, { message, history = [], operatorRules = null } = {}) {
+  const text = String(message || '').trim();
+  const conv = { tenantId: tenant.id, waId: `preview:${randomUUID().slice(0, 12)}`, cart: [], data: {}, state: 'idle', humanHandover: false };
+  const ctx = buildCtx(tenant, conv, { name: null }, async () => {}, []);
+  Object.assign(ctx, { preview: true, operatorRules, history: history.map((m) => ({ role: m.role, content: m.text })) });
+  const S = tenant.settings;
+  if (S.ai?.enabled !== false && directConfigured() && withinLimit(tenant, 'ai')) {
+    try {
+      const { answer, sources = [] } = await directTurn(ctx, text);
+      const out = toWhatsAppFormatting(answer);
+      const marked = /\[HANDOVER\]/i.test(out);
+      const { text: noShow } = extractShow(out.replace(/\[HANDOVER\]/gi, ''));
+      const { text: plain } = extractChoices(noShow);
+      const say = plain.replace(/\n*\s*Tap \*?View products\*? below to order\s*👇?[.!]?/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+      const seen = new Set();
+      const src = sources.filter((x) => { const k = `${x.doc}|${x.url}`; if (!x.doc || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5);
+      if (say) return { reply: say, sources: src, handover: marked || offersPerson(say), engine: 'direct' };
+      if (marked) return { reply: `I'll pass this to the ${S.business.name} team – they'll get back to you.`, sources: src, handover: true, engine: 'direct' };
+    } catch (e) {
+      console.warn(`[preview chat] tenant=${tenant.id}`, e.message);
+    }
+  }
+  const kb = searchKnowledge(tenant.id, text, { limit: 1 });
+  if (kb.length) return { reply: keywordAnswerText(kb[0]), sources: [{ doc: kb[0].doc, url: kb[0].url || null }], handover: false, engine: 'keyword' };
+  return { reply: `I'm not sure about that one – the ${S.business.name} team will get back to you.`, sources: [], handover: true, engine: 'fallback' };
 }
 
 /** Tell the shop owner (once a day per kind) that a plan limit was reached. */
