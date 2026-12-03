@@ -9,7 +9,7 @@ import { difyChat } from '../dify/client.js';
 import { createSessionToken } from '../session.js';
 import { withinLimit, bumpUsage, aiBudgetUsed } from '../tenants.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from './state.js';
-import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote } from './cart.js';
+import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote, MAX_QTY } from './cart.js';
 import { starsLine, asksAboutReviews, reviewsReply } from '../socialProof.js';
 import { placeOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
@@ -391,7 +391,7 @@ async function addPending(ctx, qty) {
   const addOn = addOnId ? await ctx.store.getProduct(addOnId).catch(() => null) : null;
   const offer = addOn && addOn.available !== false ? addOn : null;
   // "no onions?" – told once per chat, the first time something goes in the basket
-  const noteHint = itemNotesOn(ctx.S) && !ctx.conv.data.noteHint ? '\n_📝 Any changes, like *no onions*? Just type *note* and your request._' : '';
+  const noteHint = itemNotesOn(ctx.S) && !ctx.conv.data.noteHint ? (foodShop(ctx.S) ? '\n_📝 Any changes, like *no onions*? Just type *note* and your request._' : '\n_📝 A request for this item? Just type *note* and your request._') : '';
   if (noteHint) ctx.conv.data.noteHint = true;
   ctx.reply({
     type: 'buttons',
@@ -399,6 +399,9 @@ async function addPending(ctx, qty) {
     buttons: [{ id: 'checkout', title: '✅ Checkout' }, offer ? { id: `p:${offer.id}`, title: shortLabel(`➕ ${offer.title}`) } : { id: 'browse', title: '🛍️ Keep shopping' }, { id: 'cart', title: '🛒 View cart' }],
   });
 }
+
+/** Food businesses get food examples ("no onions"); an RC shop or a florist gets a plain one (the Grok run, Dec 2026). */
+export const foodShop = (S) => ['takeaway', 'hospitality'].includes(S.trade) || !!S.kitchen?.enabled || (S.store?.manual?.products || []).some((p) => Array.isArray(p.allergens) || (p.dietary || []).length);
 
 /** Requests on single items ("no onions"). On unless the owner switches it off (ordering.itemNotes = false). */
 export const itemNotesOn = (S) => S.ordering?.itemNotes !== false;
@@ -418,10 +421,85 @@ function itemNote(ctx, text) {
   return ctx.reply({ type: 'buttons', text: `${line.note ? `📝 Got it – *${line.baseTitle}*: ${line.note}` : `📝 Note removed from *${line.title}*.`}\n\n${formatCart(ctx.conv.cart, sym)}`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'cart', title: '🛒 View cart' }] });
 }
 
+// ---------- basket changes in plain words ----------
+// "remove the coke", "make the pepperoni just 1", "change item 2 to 3", "only 1 burger": these change the real basket
+// before the AI sees the message. Without this the AI (which can't touch the basket) said "done" while checkout still
+// had the old items – the Grok run, Dec 2026.
+const NUMWORD = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, none: 0, zero: 0, a: 1, an: 1 };
+const qtyOf = (s) => (/^\d{1,2}$/.test(s) ? Number(s) : NUMWORD[s] ?? null);
+const NUM = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|zero|none)';
+const sing = (w) => w.replace(/(ies)$/, 'y').replace(/(ches|shes|sses|xes)$/, (m) => m.slice(0, -2)).replace(/([^s])s$/, '$1');
+const CART_WORDS = new Set(['the', 'my', 'that', 'this', 'those', 'these', 'all', 'of', 'item', 'items', 'please', 'from', 'cart', 'basket', 'order', 'bag', 'one', 'ones', 'x', 'and', 'just', 'only', 'pls', 'thanks']);
+
+/** The basket line the customer means ("the coke", "item 2", "the Rhino arms") → its index, or -1 if unsure. */
+export function cartLineFor(cart, what) {
+  const w = String(what || '').toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const num = w.match(/^(?:item\s*|number\s*|no\.?\s*|#)?(\d{1,2})$/);
+  if (num) return Number(num[1]) - 1 < cart.length ? Number(num[1]) - 1 : -1;
+  const words = w.split(' ').filter((x) => x.length > 1 && !CART_WORDS.has(x)).map(sing);
+  if (!words.length) return cart.length === 1 && /^(it|that|this|that one|this one)$/.test(w) ? 0 : -1;
+  const scores = cart.map((line) => {
+    const title = String(line.baseTitle || line.title).toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ');
+    const tw = new Set(title.split(/\s+/).map(sing));
+    return words.filter((x) => tw.has(x) || (x.length >= 4 && title.includes(x))).length;
+  });
+  const best = Math.max(...scores);
+  if (best < 1 || scores.filter((s) => s === best).length > 1) return -1;
+  return scores.indexOf(best);
+}
+
+/** A plain-words basket change → { index, qty } (qty 0 = remove), or null when it isn't one or the item isn't in the basket. */
+export function cartEditIn(cart, text) {
+  if (!cart?.length) return null;
+  const t = String(text || '').toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ').trim().replace(/^(?:please|pls|can you|could you|can u|ok|okay|actually|sorry)\s+/, '').replace(/\s+(?:please|pls|thanks|thank you)$/, '');
+  if (t.length > 80) return null;
+  let m;
+  const line = (what) => cartLineFor(cart, what);
+  // "remove the coke", "take the chips off", "delete 1 pepperoni from my basket", "get rid of item 2"
+  if ((m = t.match(/^(?:remove|delete|take off|take out|drop|get rid of|scrap|cancel|lose)\s+(?:the\s+|my\s+|that\s+|all\s+(?:the\s+)?)?(.+?)(?:\s+(?:off|out|from|out of)(?:\s+(?:my|the))?(?:\s+(?:cart|basket|order|bag))?)?$/))
+    || (m = t.match(/^take\s+(?:the\s+|my\s+)?(.+?)\s+(?:off|out)(?:\s+(?:of\s+)?(?:my|the)?\s*(?:cart|basket|order|bag))?$/))
+    || (m = t.match(/^(?:no more|no)\s+(.+?)\s+(?:please|any ?more|after all)$/))) {
+    const what = m[1].replace(/\s+(?:off|out)$/, '');
+    const n = what.match(new RegExp(`^${NUM}\\s+(.+)$`));
+    const i = line(n ? n[2] : what);
+    if (i < 0) return null;
+    return { index: i, qty: n && qtyOf(n[1]) ? Math.max(0, cart[i].quantity - qtyOf(n[1])) : 0 };
+  }
+  // "make the pepperoni just 1", "change item 2 to 3", "set the coke quantity to 2", "pepperoni to 1"
+  if ((m = t.match(new RegExp(`^(?:make|change|set|update|put|reduce|increase|lower)?\\s*(?:the\\s+|my\\s+)?(.+?)\\s+(?:quantity\\s+|qty\\s+|amount\\s+)?(?:to|into|down to|up to)?\\s*(?:just|only)?\\s*${NUM}(?:\\s+(?:of them|please|instead|only))?$`)))) {
+    const q = qtyOf(m[2]);
+    // "pizza for 2", "table for 4", "I want 2" aren't changes to what's already in the basket
+    if (q == null || /^(i|i'?ll|i want|i'?d like|add|get|give me|can i (?:have|get)|order|table|book)\b/.test(m[1]) || /\b(for|at|on|in|by|under|over|than|is|are)$/.test(m[1])) return null;
+    const i = line(m[1].replace(/\s+(?:quantity|qty|amount)$/, ''));
+    return i < 0 ? null : { index: i, qty: q };
+  }
+  // "only 1 pepperoni", "just one coke"
+  if ((m = t.match(new RegExp(`^(?:just|only)\\s+${NUM}\\s+(.+?)(?:\\s+instead)?$`)))) {
+    const q = qtyOf(m[1]);
+    const i = line(m[2]);
+    return i < 0 || q == null ? null : { index: i, qty: q };
+  }
+  return null;
+}
+
+function cartEdit(ctx, text) {
+  const e = cartEditIn(ctx.conv.cart, text);
+  if (!e) return false;
+  const sym = ctx.S.business.currencySymbol || '£';
+  const line = ctx.conv.cart[e.index];
+  const name = line.baseTitle || line.title;
+  if (e.qty <= 0) removeFromCart(ctx.conv.cart, e.index);
+  else line.quantity = Math.min(MAX_QTY, e.qty);
+  const done = e.qty <= 0 ? `🗑️ Removed *${name}*.` : `✏️ *${name}* × ${line.quantity} now.`;
+  if (ctx.conv.state === 'checkout_confirm' && ctx.conv.cart.length) return showSummary(ctx, done) || true;
+  if (!ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, `${done} Your cart is empty now.`)) || true;
+  return ctx.reply({ type: 'buttons', text: `${done}\n\n🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'cart', title: '🛒 View cart' }] }) || true;
+}
+
 function showCart(ctx) {
   const sym = ctx.S.business.currencySymbol || '£';
   if (!ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, 'Your cart is empty. Let\'s find something you\'ll love!'));
-  ctx.reply({ type: 'buttons', text: `🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}\n\n_Type "remove 2" to remove item 2${itemNotesOn(ctx.S) ? ', or "note 2 no onions" to add a request' : ''}._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
+  ctx.reply({ type: 'buttons', text: `🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}\n\n_Type "remove 2" to remove item 2${itemNotesOn(ctx.S) ? `, or "note 2 ${foodShop(ctx.S) ? 'no onions' : 'your request'}" to add a request` : ''}._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
 }
 
 // ---------- checkout ----------
@@ -669,7 +747,9 @@ function setAddress(ctx, text) {
 
 // ---------- enquiries & bookings shops ----------
 /** The AI said something is booked/confirmed – it can't book, so that would be a promise nobody made. */
-export const FAKE_BOOKING = /\b(you('| a)re (all )?(booked|confirmed|scheduled)|(appointment|booking|reservation|slot|table)\b[^.\n]{0,70}\b(is|has been|now|are)\s+(all\s+)?(set|booked|confirmed|reserved|scheduled)|i('ve| have) (booked|reserved|scheduled|confirmed)|(would you like|shall i|do you want me) to (confirm|book|reserve) (this|that|it|the|your))\b/i;
+// "I've removed the Rhino arms", "I've updated your basket", "your cart now has 1 pepperoni" – the AI claiming a basket change
+export const FAKE_CART_CHANGE = /\b(i('ve| have)|i've now|i)\s+(just\s+)?(removed|deleted|taken (it |that |them )?(off|out)|updated|changed|reduced|adjusted|amended|added)\b|\b(cart|basket|order)\b[^.\n]{0,40}\b(has been|is now|now (has|shows|contains))\b|\bupdated (your |the )?(cart|basket|order)\b/i;
+export const FAKE_BOOKING =/\b(you('| a)re (all )?(booked|confirmed|scheduled)|(appointment|booking|reservation|slot|table)\b[^.\n]{0,70}\b(is|has been|now|are)\s+(all\s+)?(set|booked|confirmed|reserved|scheduled)|i('ve| have) (booked|reserved|scheduled|confirmed)|(would you like|shall i|do you want me) to (confirm|book|reserve) (this|that|it|the|your))\b/i;
 /** Someone asks to book while bookings aren't switched on: take their details for the team instead of pretending. */
 export const WANTS_BOOKING = /(^|\b(i'?d like to|i would like to|i want to|can i|could i|please|let me|i need to|want to)\s+)(book|make an? (appointment|booking)|get an appointment|reserve)\b/;
 async function makeQuote(ctx) {
@@ -974,7 +1054,9 @@ function handover(ctx, text) {
   ctx.conv.state = 'idle';
   ctx.conv.data = { ...(ctx.conv.data || {}), handoverAt: new Date().toISOString(), handoverAckAt: null };
   // a shop's own handover wording (flow builder) is sent as written; the standard one explains how to get back
-  ctx.reply({ type: 'text', text: text || `🙋 A member of our team will reply here shortly${ctx.S.business.supportHours ? ` (${ctx.S.business.supportHours})` : ''}.${(ctx.conv.cart || []).length ? ' Your cart is saved.' : ''}\n\nWant an answer now? Type *menu* to go back to the assistant.` });
+  // the website chat has no number to reach them on if they close the page: ask them to leave one (the Grok run)
+  const leaveNumber = String(ctx.conv.waId).startsWith('web:') && !ctx.customer?.phone ? '\n\nIn case you leave this page, type your *name and phone number* here and they’ll call you back.' : '';
+  ctx.reply({ type: 'text', text: text || `🙋 A member of our team will reply here shortly${ctx.S.business.supportHours ? ` (${ctx.S.business.supportHours})` : ''}.${(ctx.conv.cart || []).length ? ' Your cart is saved.' : ''}${leaveNumber}\n\nWant an answer now? Type *menu* to go back to the assistant.` });
   if (String(ctx.conv.waId).startsWith('qa:')) return; // automatic answer check: nobody to alert
   const staff = ctx.S.notifications?.staffWaIds || [];
   for (const s of staff) staffAlert(ctx.tenant, String(s).replace(/\D/g, ''), `🙋 Customer ${waLabel(ctx.conv.waId)} (${ctx.customer.name || 'unknown'}) asked to talk to a person. Reply from the dashboard.`, ctx.rawSend);
@@ -1091,7 +1173,17 @@ async function handleAction(ctx, id) {
     case 'gv': return voucherAction(ctx, arg); // selling a gift voucher (src/bot/giftVoucher.js)
     case 'qskip': return ctx.conv.data.checkout ? answerQuestion(ctx, null) : ctx.reply(mainMenu(ctx));
     case 'confirm': return confirmOrder(ctx);
-    case 'cancel': ctx.conv.state = 'idle'; delete ctx.conv.data.checkout; return ctx.reply(mainMenu(ctx, 'Checkout cancelled — your cart is still saved.'));
+    case 'cancel': {
+      // say what was actually stopped: a booking isn't a checkout, and an empty basket isn't "still saved"
+      const wasBooking = /^booking/.test(ctx.conv.state || '') || !!ctx.conv.data.booking;
+      const wasLead = String(ctx.conv.state || '').startsWith('lead_');
+      const wasCheckout = !!ctx.conv.data.checkout || /^checkout/.test(ctx.conv.state || '');
+      ctx.conv.state = 'idle'; delete ctx.conv.data.checkout;
+      if (wasBooking) { delete ctx.conv.data.booking; return ctx.reply(mainMenu(ctx, 'No problem – I’ve stopped that booking. Nothing has been booked. Type *book* any time to start again.')); }
+      if (wasLead) { delete ctx.conv.data.lead; return ctx.reply(mainMenu(ctx, 'No problem – I’ve stopped that. Ask me anything.')); }
+      if (wasCheckout && ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, 'Checkout cancelled — your cart is still saved.'));
+      return ctx.reply(mainMenu(ctx, 'OK – cancelled. What can I help with?'));
+    }
     case 'status': return orderStatus(ctx);
     case 'human': return handover(ctx);
     case 'subscribe':
@@ -1354,9 +1446,11 @@ async function handleText(ctx, raw) {
   }
   const rm = t.match(/^(remove|delete)\s+(\d+)$/);
   if (rm) { removeFromCart(ctx.conv.cart, Number(rm[2]) - 1); return showCart(ctx); }
+  if (cartEdit(ctx, text)) return; // "remove the coke", "make the pepperoni just 1"
   // "order 1042", "track #1042", "order WA-8", "status of wa8", or just "WA-8" / "#1042" (2+ digits alone could be a quantity)
-  const os = t.match(/(?:order|track|tracking|status)\D{0,15}?#?\s*\b([a-z]{1,4}-?\d{1,7}|\d{3,})\b/) || t.match(/^#?([a-z]{1,4}-\d{1,7}|\d{3,})$/) || t.match(/^#(\d{1,7})$/);
-  if (os) return orderStatus(ctx, os[1]);
+  // (not "how much for a track day m8": a track day isn't tracking, and m8 / gr8 / l8r is slang, not an order)
+  const os = t.match(/(?:order|track(?!\s*days?\b)|tracking|status)\D{0,15}?#?\s*\b([a-z]{1,4}-?\d{1,7}|\d{3,})\b/) || t.match(/^#?([a-z]{1,4}-\d{1,7}|\d{3,})$/) || t.match(/^#(\d{1,7})$/);
+  if (os && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
   // "cancel my order": their latest order – cancel it if it isn't being prepared yet, otherwise a person (src/extras.js)
   if (/\bcancel (?:my|the|this|our|that) (?:last |latest )?order\b/.test(t)) {
@@ -1705,6 +1799,12 @@ async function askDirect(ctx, text) {
   const { text: noShow, show } = extractShow(out, ctx.conv.data?.page?.sections || []);
   const H = (m) => (show && String(ctx.conv.waId).startsWith('web:') ? { ...m, highlight: show } : m);
   const { text: plain, choices: offered } = extractChoices(noShow);
+  // Without agent tools the AI can't touch the basket: never let "I've removed it" stand – show the real basket
+  const aboutBasket = (s) => /\b(cart|basket|subtotal|total)\b/i.test(s) || ctx.conv.cart.some((i) => String(i.baseTitle || i.title).toLowerCase().split(/\s+/).some((w) => w.length >= 4 && s.toLowerCase().includes(w)));
+  if (!S_agent(ctx) && ctx.conv.cart.length && FAKE_CART_CHANGE.test(plain) && aboutBasket(plain) && !ctx.conv.humanHandover) {
+    const sym = ctx.S.business.currencySymbol || '£';
+    return ctx.reply({ type: 'buttons', text: `Here's what's in your basket right now 👇\n\n${formatCart(ctx.conv.cart, sym)}\n\n_To change it, type "remove 2" (removes item 2) or "change item 2 to 3"._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
+  }
   if (FAKE_BOOKING.test(plain) && !ctx.conv.humanHandover) {
     // never let a made-up "you're booked" stand: show the real calendar, or take their details for the team
     if (bookingsEnabled(ctx.S)) { ctx.reply({ type: 'text', text: "Let's find you a real time – pick one below. 🙂" }); return bookingAction(ctx, 'bstart'); }

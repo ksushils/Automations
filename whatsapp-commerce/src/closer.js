@@ -11,6 +11,27 @@ const UK_PHONE = /(?:\+44\s?\(?0?\)?\s?|0)(?:7\d{3}|\d{2,4})[\s.-]?\d{3,4}[\s.-]
 const INTL_PHONE = /\+\d[\d\s().-]{7,16}\d/;
 const EMAIL = /[^\s@,;<>()]+@[^\s@,;<>()]+\.[a-z]{2,}/i;
 
+// Words that are never someone's first name: "it's for 2 people" isn't Mr For, "this is about my car" isn't Mr About
+const NOT_NAME = /^(for|about|a|an|the|just|only|not|here|there|booking|interested|looking|going|after|regarding|re|ok|okay|yes|yeah|no|sure|thanks|thank|cheers|great|cool|fine|good|hi|hello|hey|please|my|me|on|in|at|to|from|with|and|or|but|so|very|really|also|still|now|today|tomorrow|tonight|asking|calling|enquiring|wondering|trying|happy|available|free|busy|sorry|that|this|it|we|they|you|i|us)$/i;
+
+/**
+ * A name as the customer typed it, without the chat around it: "ok thanks. Grok Test 03" → "Grok Test 03",
+ * "my name is sam" → "Sam", "it's for 2 people" → "" (not a name). → '' when there's no believable name.
+ */
+export function cleanName(text) {
+  let s = String(text || '').replace(/\s+/g, ' ').trim();
+  // pleasantries and lead-ins in front: "ok thanks.", "sure –", "yes please,", "my name is", "I'm", "it's"
+  for (let i = 0; i < 4; i++) {
+    const before = s;
+    s = s.replace(/^(?:ok(?:ay)?|thanks?(?: you)?|thank you|cheers|sure|yes|yeah|yep|great|cool|fine|perfect|lovely|hi|hello|hey|please|no problem|sounds good)\b[\s,.!:;–-]*/i, '')
+      .replace(/^(?:my name is|my name's|name is|name's|the name is|i am|i'm|im|it's|its|this is|call me)\s+/i, '');
+    if (s === before) break;
+  }
+  s = s.replace(/^[\s,.!:;–-]+|[\s,.!:;–-]+$/g, '').slice(0, 60);
+  if (!s || !/\p{L}/u.test(s) || s.split(/\s+/).length > 5 || NOT_NAME.test(s.split(/\s+/)[0])) return '';
+  return s;
+}
+
 /** Name, phone and email typed in one message. Null unless there's a phone number or an email. */
 export function contactIn(text) {
   const t = String(text || '').trim();
@@ -21,8 +42,9 @@ export function contactIn(text) {
   // a phone number inside a question or a sentence about something else isn't someone leaving their details
   const rest = t.replace(phone, ' ').replace(email, ' ').replace(/[,;:.\-–]+/g, ' ').replace(/\s+/g, ' ').trim();
   let name = (rest.match(/\b(?:my name is|name is|name's|i am|i'm|im|this is|it's|its)\s+([\p{L}'-]{2,20}(?:\s[\p{L}'-]{2,20})?)/iu) || [])[1] || '';
-  if (!name && /^[\p{Lu}][\p{L}'-]{1,19}(?:\s[\p{Lu}][\p{L}'-]{1,19})?$/u.test(rest)) name = rest; // just "Sam Test"
+  if (!name && /^[\p{Lu}][\p{L}'-]{1,19}(?:\s[\p{Lu}][\p{L}'-]{1,19}){0,2}(?:\s\d{1,3})?$/u.test(rest)) name = rest; // just "Sam Test" (or "Grok Test 04")
   name = name.replace(/\b(and|my|number|phone|mobile|email|call|me|on|is|please)\b.*$/i, '').trim();
+  if (NOT_NAME.test(name.split(/\s+/)[0] || '')) name = '';
   if (rest.split(/\s+/).length > 14) return null;
   return { name: name.split(/\s+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' '), phone, email };
 }

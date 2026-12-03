@@ -205,6 +205,15 @@ export function shopFactsOnly(prompt) {
   return about + (i < 0 ? s : s.slice(i)).replace(/\nRules for this kind of business:[\s\S]*?(?=\nExtra instructions from the shop owner:|$)/, '\n');
 }
 
+/** The shop's own date and time, so "are you open now?" is worked out from its hours, not guessed (the Grok run:
+ *  RC Shopper said "closed" at 10:30 on a Thursday, inside Tue–Fri 10–5). */
+export function nowNote(S, now = new Date()) {
+  const timeZone = S.business?.timezone || 'Europe/London';
+  let when;
+  try { when = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now); } catch { return ''; }
+  return `Right now it is ${when} where the shop is (${timeZone}). For "are you open now?" or "today", compare this with the opening hours in the shop's information; if it gives no hours, say you can't see them.`;
+}
+
 export async function directTurn(ctx, text) {
   const S = ctx.S;
   const agent = (S.ai?.mode || S.dify?.mode) === 'agent';
@@ -224,6 +233,7 @@ export async function directTurn(ctx, text) {
   const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
   const menuText = agent ? '' : catalogueText(S, sym);
   const data = [
+    nowNote(S),
     menuText,
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
@@ -242,7 +252,7 @@ export async function directTurn(ctx, text) {
     ...history(ctx.tenant.id, ctx.conv.waId, text),
     { role: 'user', content: String(text).slice(0, 2000) },
     // small models follow the most recent instruction best: restate the reply format last
-    { role: 'system', content: 'Format check for this reply: at most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' },
+    { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above. At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' },
   ];
   const model = S.ai?.directModel || undefined;
   const temperature = Number(S.ai?.temperature ?? 0.4);

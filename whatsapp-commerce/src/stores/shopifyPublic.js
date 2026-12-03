@@ -50,11 +50,13 @@ export function shopifyPublicStore(settings, { currency = 'GBP' } = {}) {
     };
   };
 
-  // Up to 2,500 products, refreshed every 10 minutes
-  const all = () => cached(`${domain}:all`, 600000, async () => {
+  // Up to 10,000 products, refreshed every 20 minutes (RC Shopper has 4,500+: at 2,500 the Yokomo motors were missing)
+  const all = () => cached(`${domain}:all`, 1200000, async () => {
     const out = [];
-    for (let page = 1; page <= 10; page++) {
-      const d = await httpJson(`${base}/products.json?limit=250&page=${page}`, { timeoutMs: 20000 });
+    for (let page = 1; page <= 40; page++) {
+      // a later page failing (Shopify rate limit) keeps what we have rather than losing the whole catalogue
+      const d = page === 1 ? await httpJson(`${base}/products.json?limit=250&page=${page}`, { timeoutMs: 20000 }) : await httpJson(`${base}/products.json?limit=250&page=${page}`, { timeoutMs: 20000 }).catch(() => null);
+      if (!d) break;
       out.push(...(d.products || []).map(map));
       if ((d.products || []).length < 250) break;
     }

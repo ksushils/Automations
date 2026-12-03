@@ -6,6 +6,7 @@ import { notify, waPhone } from './whatsapp/cloudApi.js';
 import { sendHook } from './hooks.js';
 import { pushTeam } from './push.js';
 import { qualifyFor, answersText, labelFor } from './qualify.js';
+import { cleanName, contactIn } from './closer.js';
 
 /*
  * Chat leads: the assistant turns interest into a lead the team can act on.
@@ -173,6 +174,12 @@ export async function leadText(ctx, text) {
   if (!lead || !LEAD_STATES.has(ctx.conv.state)) return false;
   const v = String(text || '').trim();
   const looksLikeQuestion = /\?\s*$/.test(v) || (v.split(/\s+/).length >= 6 && step !== 'msg');
+  // details typed into a sentence ("my email is sam@x.com", "sure – 07700 900123") count, whichever step we're on
+  const inText = contactIn(v.replace(/\?\s*$/, ''));
+  if (inText?.email && !lead.email) { lead.email = inText.email.toLowerCase(); lead.done = [...new Set([...(lead.done || []), 'email'])]; }
+  if (inText?.phone && !lead.phone && cleanPhone(inText.phone)) { lead.phone = cleanPhone(inText.phone); lead.done = [...new Set([...(lead.done || []), 'phone'])]; }
+  if (inText?.name && !lead.name) lead.name = inText.name.slice(0, 60);
+  if ((step === 'email' && lead.email) || (step === 'phone' && lead.phone)) return continueLead(ctx);
   if (step === 'email') {
     if (isEmail(v)) { lead.email = v.toLowerCase(); lead.done.push('email'); return continueLead(ctx); }
     if (looksLikeQuestion) { ctx.conv.state = 'idle'; return false; }
@@ -186,7 +193,7 @@ export async function leadText(ctx, text) {
   }
   if (step === 'name') {
     if (looksLikeQuestion) { ctx.conv.state = 'idle'; return false; }
-    lead.name = v.replace(/^(i'?m|my name is|it'?s|this is)\s+/i, '').slice(0, 60); lead.done.push('name'); return continueLead(ctx);
+    lead.name = cleanName(v); lead.done.push('name'); return continueLead(ctx); // "ok thanks, Sam" → Sam; "it's for 2 people" → no name
   }
   if (step === 'when') { if (looksLikeQuestion) { ctx.conv.state = 'idle'; return false; } lead.callTime = v.slice(0, 60); lead.done.push('when'); return continueLead(ctx); }
   if (step === 'q') {
