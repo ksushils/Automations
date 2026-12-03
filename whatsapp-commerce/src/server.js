@@ -25,6 +25,7 @@ import { quotesRouter } from './quotes.js';
 import { installJsonLogs, requestLog } from './log.js';
 import { recoveryRouter } from './recovery.js';
 import { outcomesRouter } from './outcomes.js';
+import { marketingRedirectMiddleware } from './marketingRedirects.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +38,7 @@ export function createApp(opts = {}) {
 
   app.use(requestLog); // one JSON line per request when LOG_FORMAT=json (src/log.js); does nothing otherwise
   app.use(securityHeaders);
+  app.use(marketingRedirectMiddleware()); // MARKETING_REDIRECTS=1: marketing pages 301 to MARKETING_SITE_URL (own host only, off by default)
   app.post('/csp-report', rateLimit({ max: 60 }), express.json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '20kb' }), (req, res) => { recordCspReport(req.body); res.sendStatus(204); });
   app.get('/health', (req, res) => {
     try { getDb().prepare('SELECT 1').get(); const bad = jobHealth().filter((j) => j.state === 'failing' || j.state === 'stale').length; res.json({ ok: true, jobs: bad ? 'degraded' : 'ok' }); } catch (e) { res.status(503).json({ ok: false, error: 'database unavailable' }); }

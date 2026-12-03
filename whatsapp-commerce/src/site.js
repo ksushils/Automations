@@ -10,6 +10,7 @@ import { COMPARISONS, comparison, CHECKED_ON } from './compare.js';
 import { instantDemoRouter } from './instantDemo.js';
 import { feeCheckerRouter } from './feeChecker.js';
 import { scenariosRouter } from './scenarios.js';
+import { redirectsOn, redirectTarget } from './marketingRedirects.js';
 
 /*
  * The public marketing website: home, pricing, takeaways, the WhatsApp cost calculator and "book a demo".
@@ -661,7 +662,8 @@ function saveLead(kind, b, data = {}) {
 }
 
 export function sitemapXml() {
-  const paths = [...PAGES.map((p) => p.path), '/legal/privacy', '/legal/terms', '/legal/dpa'];
+  // with MARKETING_REDIRECTS on, the pages that now live on the marketing site are left out (legal pages stay)
+  const paths = [...PAGES.map((p) => p.path).filter((p) => !(redirectsOn() && redirectTarget(p))), '/legal/privacy', '/legal/terms', '/legal/dpa'];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((p) => `  <url><loc>${esc(url(p))}</loc><lastmod>${BUILT}</lastmod><changefreq>${p === '/whatsapp-cost-calculator' ? 'monthly' : p.startsWith('/legal') ? 'yearly' : 'monthly'}</changefreq><priority>${p === '/' ? '1.0' : p.startsWith('/legal') ? '0.3' : '0.8'}</priority></url>`).join('\n')}\n</urlset>\n`;
 }
 
