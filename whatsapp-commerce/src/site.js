@@ -29,7 +29,7 @@ const legal = () => ({
 
 export const PAGES = [
   { path: '/', title: () => `WhatsApp and website AI assistant for UK small businesses | ${brand()}`, description: 'Answer customer questions, take orders and recover abandoned carts on WhatsApp and your website. Set up for you in a day.' },
-  { path: '/pricing', title: () => `Pricing | ${brand()}`, description: "Free website chat plan, paid plans from £29 a month with no set-up fee on Starter and Growth. A clear explanation of Meta's own per-message fees, so there are no surprises." },
+  { path: '/pricing', title: () => `Pricing | ${brand()}`, description: "Free website chat plan, paid plans from £29 a month with no set-up fee on Starter and Pro. A clear explanation of Meta's own per-message fees, so there are no surprises." },
   { path: '/try', title: () => `Try your own assistant free | ${brand()}`, description: 'Type your website and chat with your own AI assistant in about a minute. Free, no sign-up.' },
   { path: '/commission-calculator', title: () => 'Delivery app commission calculator (UK)', description: 'See what Just Eat, Deliveroo and Uber Eats take each month, and what you would keep by taking regular orders directly.' },
   ...['cafes', 'florists', 'garages', 'cleaners', 'shops', 'clinics'].map((k) => ({ path: `/for-${k}`, title: () => `${k[0].toUpperCase() + k.slice(1)} | ${brand()}`, description: `${brand()} for ${k}: answers, orders and bookings on your website and WhatsApp.` })),
@@ -198,7 +198,7 @@ ${faqHtml(HOME_FAQ)}
 const PRICING_FAQ = [
   ['Is there a free plan?', 'Yes, for website chat: 100 chats and 100 AI replies a month, set up by our AI from your website, with a small "Powered by" link. No card needed. WhatsApp needs a paid plan.'],
   ['Is there a free trial?', `Yes. Paid plans start with a ${config.trialDays}-day free trial, no card needed. You can also try your own assistant right now: type your website on the home page. WhatsApp itself goes live once Meta has checked your business, which usually takes a few days.`],
-  ['How long is the contract?', 'Monthly, cancel whenever. There is no set-up fee on Starter and Growth. If you choose our done-for-you set-up, that one-off fee is non-refundable once the work is done.'],
+  ['How long is the contract?', 'Monthly, cancel whenever. There is no set-up fee on Starter and Pro. If you choose our done-for-you set-up, that one-off fee is non-refundable once the work is done.'],
   ['What if I go over my AI replies?', 'We tell you before you get there, and you move up a plan or we add a top-up. It never just stops answering your customers.'],
   ['Do you take a cut of my sales?', 'No. Flat fee, whatever you sell.'],
   ['Who owns the data?', "You do. Export it or have it deleted at any time. We're your data processor and we'll sign a DPA."],
@@ -222,13 +222,13 @@ function pricing() {
   return layout('/pricing', `
 <section class="hero"><div class="wrap">
 <h1>Two prices, and Meta's</h1>
-<p class="lead">A monthly fee, and no set-up fee on Starter and Growth. Meta charges you separately for WhatsApp messages, directly, at their rates. We don't mark that up and we don't hide it. There's a calculator so you can see yours before you commit.</p>
+<p class="lead">A monthly fee, and no set-up fee on Starter and Pro. Meta charges you separately for WhatsApp messages, directly, at their rates. We don't mark that up and we don't hide it. There's a calculator so you can see yours before you commit.</p>
 </div></section>
 
 <section><div class="wrap">
 <h2>Set-up: free, or done for you from £500</h2>
-<p><b>Starter and Growth: no set-up fee.</b> Type your website (or upload a photo of your menu): our AI reads it and sets your assistant up in minutes, and we check it before it goes live.</p>
-<p><b>Done for you (from £500 – optional on Starter and Growth, standard on Managed):</b> we load your products, prices, policies and opening hours, write your message templates, take you through Meta's verification, and test it against real questions until it holds up. One day for a straightforward shop, two or three for something complicated.</p>
+<p><b>Starter and Pro: no set-up fee.</b> Type your website (or upload a photo of your menu): our AI reads it and sets your assistant up in minutes, and we check it before it goes live.</p>
+<p><b>Done for you (from £500 – optional on Starter and Pro, standard on Managed):</b> we load your products, prices, policies and opening hours, write your message templates, take you through Meta's verification, and test it against real questions until it holds up. One day for a straightforward shop, two or three for something complicated.</p>
 <p>Worth it if you'd rather not touch a dashboard at all. A bot loaded badly is worse than no bot, so we check every assistant before it goes live either way.</p>
 <p>Just want the chat on your website? The <b>Free plan</b> is do-it-yourself: type your website, our AI reads it and sets the assistant up, and you paste one line onto your site.${config.signupEnabled ? ' <a href="/signup?plan=free">Start free</a>' : ''}</p>
 </div></section>
@@ -237,12 +237,12 @@ function pricing() {
 <h2>Monthly plans</h2>
 <p class="mute">Most businesses we work with take Managed, because they'd rather we kept it right than learn the dashboard.</p>
 <div class="tablewrap"><table>
-<thead><tr><th></th><th>Free</th><th>Starter</th><th>Growth</th><th>Managed</th></tr></thead>
+<thead><tr><th></th><th>Free</th><th>Starter</th><th>Pro</th><th>Managed</th></tr></thead>
 <tbody>${rows.map(([k, ...v], i) => `<tr><th scope="row">${esc(k)}</th>${v.map((x) => `<td>${i === 0 ? `<span class="price">${esc(x)}</span>` : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody>
 </table></div>
 <p class="mute">Prices exclude VAT where it applies.</p>
 <p><a class="btn" href="/try">Try your own assistant free</a> <a class="btn ghost" href="/demo">Book a demo</a>${config.signupEnabled ? ' <a class="btn ghost" href="/signup?plan=free">Start free</a>' : ''}</p>
-<p class="mute" style="font-size:14px">✓ ${config.trialDays}-day free trial on paid plans &nbsp;·&nbsp; ✓ No card needed to start &nbsp;·&nbsp; ✓ Monthly, cancel any time &nbsp;·&nbsp; ✓ No set-up fee on Starter and Growth &nbsp;·&nbsp; ✓ No cut of your sales</p>
+<p class="mute" style="font-size:14px">✓ ${config.trialDays}-day free trial on paid plans &nbsp;·&nbsp; ✓ No card needed to start &nbsp;·&nbsp; ✓ Monthly, cancel any time &nbsp;·&nbsp; ✓ No set-up fee on Starter and Pro &nbsp;·&nbsp; ✓ No cut of your sales</p>
 </div></section>
 
 <section id="meta-fees"><div class="wrap">
@@ -259,7 +259,7 @@ function pricing() {
 </div></section>
 
 <section><div class="wrap"><h2>Pricing questions</h2>${faqHtml(PRICING_FAQ)}</div></section>`, {
-    ld: [faqLd(PRICING_FAQ), { '@type': 'Product', name: `${brand()} monthly plans`, brand: { '@type': 'Brand', name: brand() }, offers: [['Free', 0], ['Starter', 29], ['Growth', 79], ['Managed', 249]].map(([n, v]) => ({ '@type': 'Offer', name: n, price: String(v), priceCurrency: 'GBP', url: url('/pricing') })) }],
+    ld: [faqLd(PRICING_FAQ), { '@type': 'Product', name: `${brand()} monthly plans`, brand: { '@type': 'Brand', name: brand() }, offers: [['Free', 0], ['Starter', 29], ['Pro', 79], ['Managed', 249]].map(([n, v]) => ({ '@type': 'Offer', name: n, price: String(v), priceCurrency: 'GBP', url: url('/pricing') })) }],
   });
 }
 
@@ -300,7 +300,7 @@ function takeaways() {
 
 <section><div class="wrap"><div class="callout">
 <h2>The money bit</h2>
-<p>A £25 order through a delivery app costs you around £5 in commission. Twenty of those a week is roughly £400 a month, every month. Our Growth plan is £79.</p>
+<p>A £25 order through a delivery app costs you around £5 in commission. Twenty of those a week is roughly £400 a month, every month. Our Pro plan is £79.</p>
 <p>We're not going to replace the apps. They bring you customers you'd never reach. But the customers who already know you and already message you shouldn't be costing you a third of the order.</p>
 </div></div></section>
 
@@ -578,7 +578,7 @@ function vertical(key) {
 <h1>${esc(v.h1)}</h1>
 <p class="lead">${B} ${esc(v.lead.replace(/^It /, 'It '))}</p>
 <p><a class="btn" href="/try">Try it on your website – free</a> <a class="btn ghost" href="/pricing">See pricing</a></p>
-<p class="mute" style="font-size:13px">No card needed · ${config.trialDays}-day free trial on paid plans · No set-up fee on Starter and Growth</p>
+<p class="mute" style="font-size:13px">No card needed · ${config.trialDays}-day free trial on paid plans · No set-up fee on Starter and Pro</p>
 </div></section>
 <section><div class="wrap"><h2>Sound familiar?</h2><ul class="plain">${v.pains.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div></section>
 <section><div class="wrap"><h2>What it does for ${esc(v.name)}</h2><ul class="ticks">${v.does.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
@@ -758,7 +758,7 @@ function commissionCalculator() {
 <label>App and plan<select name="r">${opts}<option value="custom">Other – type the %</option></select></label>
 <label id="cw" hidden>Commission %<input name="rc" type="number" min="0" max="60" step="0.5" value="20"></label>
 <label>Regulars who might order direct instead (%)<input name="m" type="number" min="0" max="100" value="30"></label>
-<label>Our plan<select name="p"><option value="29">Starter £29</option><option value="79" selected>Growth £79</option><option value="249">Managed £249</option></select></label>
+<label>Our plan<select name="p"><option value="29">Starter £29</option><option value="79" selected>Pro £79</option><option value="249">Managed £249</option></select></label>
 </form></div>
 <div class="card" id="out" aria-live="polite"></div>
 </div>
@@ -787,7 +787,7 @@ export function siteAssistantKnowledge() {
   const r = getRates().GB;
   return {
     about: `${brand()} is an assistant for UK small businesses' websites and WhatsApp. It answers customer questions from the business's own website, price list and policies, takes orders, chases abandoned baskets, sends order updates, runs campaigns to opted-in customers, and hands over to a person when asked. It is set up for the business (done for you), usually in a day.`,
-    faq: `Pricing: a Free plan for website chat only (do-it-yourself, 100 AI replies a month, no card, "Powered by" link; sign up at /signup?plan=free). Paid plans: no set-up fee on Starter and Growth (our AI sets it up, the team checks it); optional done-for-you set-up from £500 (standard on Managed). Monthly: Starter £29, Growth £79, Managed £249. Starter: website assistant, WhatsApp, 300 AI replies, products and knowledge base, email support. Growth adds order updates, cart recovery and campaigns with consent records, 3,000 AI replies. Managed: 20,000 AI replies, changes made for you monthly, same-day phone support. Prices exclude VAT where it applies. Monthly, cancel any time; a done-for-you set-up fee is non-refundable once the work is done. No cut of sales.
+    faq: `Pricing: a Free plan for website chat only (do-it-yourself, 100 AI replies a month, no card, "Powered by" link; sign up at /signup?plan=free). Paid plans: no set-up fee on Starter and Pro (our AI sets it up, the team checks it); optional done-for-you set-up from £500 (standard on Managed). Monthly: Starter £29, Pro £79, Managed £249. Starter: website assistant, WhatsApp, 300 AI replies, products and knowledge base, email support. Pro adds order updates, cart recovery and campaigns with consent records, 3,000 AI replies. Managed: 20,000 AI replies, changes made for you monthly, same-day phone support. Prices exclude VAT where it applies. Monthly, cancel any time; a done-for-you set-up fee is non-refundable once the work is done. No cut of sales.
 Meta fees: Meta bills the business directly for WhatsApp messages. In the UK: first ${FREE_SERVICE_PER_MONTH} replies a month free, then about ${pence(r.service)} each; order updates about ${pence(r.utility)}; marketing about ${pence(r.marketing)}. Most small businesses pay £0 to £30 a month. Calculator: ${url('/whatsapp-cost-calculator')}.
 Trial: paid plans start with a ${config.trialDays}-day free trial, no card needed. Anyone can try their own assistant now by typing their website at /try (free, no sign-up). WhatsApp goes live once Meta has checked the business, usually a few days.
 How it works: 1) we set it up from your website, price list and policies; 2) one line of code on your website, WhatsApp after Meta verification (we help); 3) every conversation lands in one inbox and you can step in from your phone.

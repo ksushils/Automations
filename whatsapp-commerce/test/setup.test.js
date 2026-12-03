@@ -63,7 +63,7 @@ test('Stripe auto-setup creates 3 plans and the webhook, and reuses them the sec
     const body = new URLSearchParams(opts.body ? String(opts.body) : '');
     const ok = (d) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } });
     if (u.includes('/prices') && opts.method === 'GET') { const p = prices[q.get('lookup_keys[0]')]; return ok({ data: p ? [p] : [] }); }
-    if (u.includes('/prices')) { const p = { id: 'price_' + body.get('lookup_key') }; prices[body.get('lookup_key')] = p; return ok(p); }
+    if (u.includes('/prices')) { const p = { id: 'price_' + body.get('lookup_key'), name: body.get('product_data[name]') }; prices[body.get('lookup_key')] = p; return ok(p); }
     if (u.includes('/webhook_endpoints') && opts.method === 'GET') return ok({ data: hooks });
     const events = [...body.entries()].filter(([k]) => k.startsWith('enabled_events')).map(([, v]) => v);
     if (u.includes('/webhook_endpoints/') && opts.method === 'POST') { hooks[0].enabled_events = events; return ok(hooks[0]); }
@@ -79,6 +79,9 @@ test('Stripe auto-setup creates 3 plans and the webhook, and reuses them the sec
     assert.equal(r.status.steps.payments, true);
     assert.equal(r.status.stripeMode, 'test');
     assert.match(config.stripePrices.growth, /^price_wc_growth_monthly_gbp_79$/);
+    // the growth plan is shown as "Pro": same plan key and lookup key (existing prices are found, no duplicates)
+    assert.equal(prices.wc_growth_monthly_gbp_79.name, `${config.productName} Pro`);
+    assert.ok(r.done.includes('Created the Pro plan (£79/month)'), JSON.stringify(r.done));
     assert.equal(config.platformStripeWebhookSecret, 'whsec_test123');
     assert.equal(calls.filter((c) => c === 'POST /prices').length, 3);
     r = await (await fetch(`${base}/api/system/setup/stripe-auto`, { method: 'POST', headers: SUPER })).json();

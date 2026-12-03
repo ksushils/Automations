@@ -375,7 +375,7 @@ async function setup() {
     ${stepNo(4, `In Stripe, turn on the ${ext('https://dashboard.stripe.com/test/settings/billing/portal', 'customer portal')} (allow cancel, switch plan and update card) and ${ext('https://dashboard.stripe.com/settings/emails', 'receipt emails')}.`)}
     ${stepNo(5, `<b>When you're ready for real money:</b> switch Stripe to Live mode, paste your <b>live</b> secret key above and press the button again.`)}
     <details style="margin-top:8px"><summary class="mute">Advanced: enter the Stripe IDs yourself</summary>
-      <div class="row"><div>${field('stripePriceStarter', 'Starter price ID', v.stripePriceStarter, { placeholder: 'price_…' })}</div><div>${field('stripePriceGrowth', 'Growth price ID', v.stripePriceGrowth, { placeholder: 'price_…' })}</div><div>${field('stripePricePro', 'Pro price ID', v.stripePricePro, { placeholder: 'price_…' })}</div></div>
+      <div class="row"><div>${field('stripePriceStarter', 'Starter price ID', v.stripePriceStarter, { placeholder: 'price_…' })}</div><div>${field('stripePriceGrowth', 'Pro plan price ID (plan key: growth)', v.stripePriceGrowth, { placeholder: 'price_…' })}</div><div>${field('stripePricePro', 'Pro price ID', v.stripePricePro, { placeholder: 'price_…' })}</div></div>
       ${field('platformStripeWebhookSecret', 'Webhook signing secret (whsec_…)', v.platformStripeWebhookSecret, { secret: true })}
       ${copyBox('Webhook address', u.stripeWebhook)}<p><button class="btn ghost" id="ssave">Save</button></p></details>${nav()}</div>`;
   if (i === 2) body = `<div class="card"><h2>📱 Step 3: Connect WhatsApp (Meta)</h2>

@@ -109,9 +109,9 @@ test('missed call: WhatsApp only to people inside the 24h window; others become 
   assert.equal((await handleMissedCall(makeTenant().id, 'x', '07700 902008')).status, 401, 'off unless switched on');
 });
 
-test('pricing: no set-up fee on Starter and Growth', () => {
+test('pricing: no set-up fee on Starter and Pro (the growth plan, shown as Pro)', () => {
   const site = fs.readFileSync(new URL('../src/site.js', import.meta.url), 'utf8');
   assert.match(site, /'Set-up', 'Do it yourself \(AI sets it up\)', 'Free \(AI sets it up, we check it\)', 'Free \(AI sets it up, we check it\)', 'From £500, done for you'\]/);
-  assert.match(site, /no set-up fee on Starter and Growth/);
+  assert.match(site, /no set-up fee on Starter and Pro/);
   assert.doesNotMatch(fs.readFileSync(new URL('../src/compare.js', import.meta.url), 'utf8'), /plus set-up from £500/);
 });
