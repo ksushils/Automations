@@ -232,7 +232,8 @@ export function shopOpenStatus(S, kb = [], now = new Date()) {
   const timeZone = S.business?.timezone || 'Europe/London';
   try {
     if (S.ordering?.hours?.enabled) { const h = hoursState(S.ordering.hours, { now, timeZone }); return { open: h.open, until: '', next: h.next || '' }; }
-    for (const c of kb) {
+    // what the owner wrote in Settings first (the pizzeria's hours are only there), then the shop's pages
+    for (const c of [{ text: S.ai?.about }, { text: S.ai?.faq }, ...kb]) {
       if (!/\bhours\b|\bopen(?:ing)?\b|\bclosed?\b/i.test(c.text || '')) continue;
       const days = hoursFromText(c.text);
       if (days) return openStatus(days, timeZone, now);
