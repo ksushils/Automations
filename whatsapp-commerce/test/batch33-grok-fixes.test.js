@@ -76,6 +76,23 @@ test("the AI is told the shop's own date and time", () => {
   assert.match(nowNote({ business: { timezone: 'Asia/Dubai' } }, new Date('2026-12-03T10:30:00Z')), /14:30/);
 });
 
+test('"are you open now?" is worked out in code from the hours on the shop\'s pages', async () => {
+  const { shopOpenStatus } = await import('../src/ai/direct.js');
+  const { hoursFromText } = await import('../src/hours.js');
+  const thu1231 = new Date('2026-12-03T12:31:00Z');
+  const S = { business: { timezone: 'Europe/London' } };
+  const rc = shopOpenStatus(S, [{ text: 'Opening hours: Tuesday – Friday, 10:00 – 17:00. Saturday 10:00 – 16:00' }], thu1231);
+  assert.deepEqual(rc, { open: true, until: '5pm', next: '' });
+  const pizza = shopOpenStatus(S, [{ text: 'We are open Tuesday to Sunday, 5pm to 10pm.' }], thu1231);
+  assert.deepEqual(pizza, { open: false, until: '', next: 'today at 5pm' });
+  assert.equal(shopOpenStatus(S, [{ text: '12 month warranty on all cars' }], thu1231), null);
+  assert.equal(shopOpenStatus(S, [{ text: 'Track day: Saturday 9:00 – 17:00, £149' }], thu1231), null, 'times not about opening are left alone');
+  assert.ok(hoursFromText('Mon–Fri 9am–5:30pm; Sat 10–2')[6]);
+  const note = nowNote(S, thu1231, pizza);
+  assert.match(note, /CLOSED right now and opens again today at 5pm/);
+  assert.match(nowNote(S, thu1231, rc), /OPEN right now, until 5pm today/);
+});
+
 test('models: Managed shops can get the better model; Claude never "thinks" away the reply', async () => {
   const { replyModel, noThinking } = await import('../src/ai/direct.js');
   const { config } = await import('../src/config.js');
