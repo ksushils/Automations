@@ -98,17 +98,18 @@ test('comparison pages: honest structure, sourced, in the sitemap and footer', (
   assert.match(await (await fetch(base + '/')).text(), /href="https:\/\/growth\.karatit\.com\/compare"/, 'the shared footer links growth\'s compare page');
 }));
 
-test('home hero video: poster in the page, clip and loader served same-origin from /media, loaded by a file (no inline src)', () => withServer(async (base) => {
+test('home hero: looping WhatsApp video loaded by script (no <video src> in the HTML), moving phone, photos same-origin', () => withServer(async (base) => {
   const h = await (await fetch(base + '/')).text();
-  assert.match(h, /<section class="hero video"><div class="hero-media" data-video="\/media\/hero\.mp4" data-video-m="\/media\/hero-mobile\.mp4"><img src="\/media\/hero-poster\.jpg"/);
-  assert.ok(!/<video/.test(h), 'no <video> in the HTML: the clip is only fetched after load');
-  assert.match(h, /<script src="\/media\/hero\.js" defer><\/script>/);
-  const v = await fetch(base + '/media/hero.mp4');
+  assert.match(h, /<section class="hero vid"><div class="hv" aria-hidden="true"><video id="hvv" muted loop playsinline preload="none" data-src="\/site-media\/hero\.mp4">/);
+  assert.ok(!/<video[^>]* src=/.test(h), 'the clip is only fetched by the loader, never straight from the HTML');
+  assert.match(h, /id="pmsgs"/, 'the phone plays a WhatsApp order');
+  for (const f of ['shop', 'pizza', 'salon', 'takeaway', 'trades', 'cafe']) assert.ok(h.includes(`/site-media/${f}.jpg`), f);
+  const v = await fetch(base + '/site-media/hero.mp4');
   assert.equal(v.status, 200);
   assert.equal(v.headers.get('content-type'), 'video/mp4');
-  assert.match(await (await fetch(base + '/media/hero.js')).text(), /prefers-reduced-motion/);
-  assert.equal((await fetch(base + '/media/missing.mp4')).status, 404);
-  assert.ok(!/<section class="hero video"/.test(await (await fetch(base + '/pricing')).text()), 'only the home page has the video');
+  assert.equal((await fetch(base + '/site-media/missing.mp4')).status, 404);
+  assert.match(h, /<a class="logo" href="https:\/\/growth\.karatit\.com\/">/, 'still the shared Karat Growth header');
+  assert.ok(!/class="hero vid"/.test(await (await fetch(base + '/pricing')).text()), 'only the home page has the video');
 }));
 
 test('shared Karat Growth chrome: growth header, 30 business types, "AI assistant" bar with the current page, growth footer; also on /signup', () => withServer(async (base) => {
