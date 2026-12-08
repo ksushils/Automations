@@ -203,3 +203,22 @@ test('importMenuFiles: a scanned PDF is skipped without vision, a text PDF is ad
     assert.deepEqual(added.map((d) => d.name), ['PDF: menu.pdf']);
   } finally { config.allowPrivateFetch = prev; srv.close(); }
 });
+
+test('claim checker trusts what the shop’s own tools returned (check_delivery)', async () => {
+  const { toolFacts } = await import('../src/ai/direct.js');
+  const facts = toolFacts(JSON.stringify({ postcode: 'SW1A 1AA', delivers: true, delivery_fee: '£3.50' }));
+  assert.match(facts, /We deliver to SW1A 1AA/);
+  let asked = 0;
+  const r = await checkClaims('Good news, we deliver to SW1A 1AA! The fee is £3.50.', facts, { ask: async () => { asked++; return '{"results":["not_mentioned"]}'; } });
+  assert.equal(asked, 0);
+  assert.match(r.answer, /we deliver to SW1A 1AA/);
+  assert.equal(toolFacts('not json'), '');
+});
+
+test('fact sheet ignores privacy-notice wording for delivery and areas', () => {
+  const t = makeTenant();
+  addTextDoc(t.id, { name: 'Privacy Notice', text: 'What we collect. Coaching, data and video delivered to you under contract.', source: 'url', url: 'https://x.test/privacy' });
+  const s = factSheet(tenants.getTenant(t.id));
+  assert.ok(!/What we collect/.test(s), s);
+  assert.match(s, /Not found on the shop's pages: .*Delivery or collection/);
+});

@@ -51,7 +51,7 @@ export async function checkClaims(answer, sourcesText, { ask } = {}) {
   if (!bad.length) return { answer, removed: [], asked: true };
   let out = String(answer);
   for (const s of bad) out = out.replace(s, '');
-  out = out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  out = out.replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
   out = out ? `${out}\n\n${SAFE_LINE}` : SAFE_LINE;
   return { answer: out, removed: bad, asked: true };
 }

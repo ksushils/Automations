@@ -17,6 +17,7 @@ function signature(tenant) {
   return `${r.n}:${r.m}:${r.s}:${tenant.settings?.trade || ''}`;
 }
 
+const LEGAL = /privacy|cookie|gdpr|data protection/i;
 const FOR_AI = { hours: 'Opening hours', prices: 'Prices', delivery: 'Delivery or collection', returns: 'Returns, refunds or cancellations', booking: 'How to book', area: 'Areas covered', phone: 'Phone', email: 'Email', postcode: 'Address / postcode' };
 
 /** The fact sheet text for the AI ('' when the shop has no pages). */
@@ -40,8 +41,10 @@ export function sheetText(twin) {
   for (const f of twin.facts) {
     const label = FOR_AI[f.key];
     if (!label) continue; // name and type are in the prompt already
-    const vals = (f.values || []).map((v) => `${v.value}${v.source?.page ? ` (${v.source.page})` : ''}`);
-    if (f.status === 'missing') missing.push(label);
+    // a privacy or cookie notice says "what we collect" and "data we deliver" – not the shop's delivery or areas
+    const legalOk = (v) => !(['delivery', 'area', 'hours', 'booking', 'prices'].includes(f.key) && LEGAL.test(v.source?.page || ''));
+    const vals = (f.values || []).filter(legalOk).map((v) => `${v.value}${v.source?.page ? ` (${v.source.page})` : ''}`);
+    if (f.status === 'missing' || !vals.length) missing.push(label);
     else if (['phone', 'email', 'postcode'].includes(f.key)) lines.push(f.status === 'uncertain' ? `${label}: several on the pages – ${vals.join('; ')}. Give the one that fits the question; if unsure, say the team will confirm.` : `${label}: ${vals[0]}`);
     else lines.push(`${label}:\n${vals.map((v) => `- ${v}`).join('\n')}`);
   }

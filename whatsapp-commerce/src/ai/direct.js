@@ -66,6 +66,15 @@ export function costMicro(usage = {}) {
   return Math.round(inT * config.aiPriceInPerMTok + outT * config.aiPriceOutPerMTok);
 }
 
+/** What a store tool returned, in words the claim checker can match ("we deliver to SW1A 1AA" from check_delivery). */
+export function toolFacts(content) {
+  let j;
+  try { j = JSON.parse(content); } catch { return ''; }
+  if (j && j.postcode && j.delivers === true) return `We deliver to ${j.postcode}. Delivery to ${j.postcode} is available${j.delivery_fee ? ` for ${j.delivery_fee}` : ''}.`;
+  if (j && j.postcode && j.delivers === false) return `We do not deliver to ${j.postcode}.`;
+  return '';
+}
+
 /** Complaints, comparisons and many-part or long questions: worth the stronger model (simple ones stay on the cheap one). */
 const HARD = /\b(complain(t|ts|ing)?|refund|unhappy|disappointed|terrible|awful|worst|angry|furious|disgusted|unacceptable|ridiculous|still (haven'?t|not|no)|never (arrived|came|turned up)|broken|faulty|damaged|wrong (item|order|size)|which (is|one is|would be) (better|best)|difference between|compare|versus|vs\.?|pros and cons|recommend)\b/i;
 export function needsStrongModel(text) {
@@ -380,7 +389,8 @@ export async function directTurn(ctx, text) {
   // promises ("free returns", "we deliver to Leeds", "all halal") checked against the shop's own information
   if (answer && S.ai?.claimCheck !== false && !ctx.preview) {
     try {
-      const sourcesText = [sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text), ...messages.filter((m) => m.role === 'tool').map((m) => m.content)].filter(Boolean).join('\n');
+      const toolOut = messages.filter((m) => m.role === 'tool').map((m) => m.content);
+      const sourcesText = [sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text), ...toolOut, ...toolOut.map(toolFacts)].filter(Boolean).join('\n');
       const ask = async (msgs) => {
         const r = await chatCompletion({ messages: msgs, temperature: 0, maxTokens: 150 });
         bumpUsage(ctx.tenant.id, 'ai_tokens', Number(r.usage?.total_tokens) || 0);
