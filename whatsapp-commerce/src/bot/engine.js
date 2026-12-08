@@ -1800,6 +1800,23 @@ async function namedProducts(ctx, out, candidates) {
   }
   return picked.slice(0, 10);
 }
+/** How many orders this customer has (to tell whether one was really placed during an AI turn). */
+const ordersOf = (ctx) => getDb().prepare('SELECT COUNT(*) AS n FROM orders WHERE tenant_id = ? AND wa_id = ?').get(ctx.tenant.id, ctx.conv.waId).n;
+export const FAKE_ORDER = /\b(your order|order (number |ref(erence)? |no\.? )?\*?#?(WA-?\d+|\d{3,}))\*?\b[^.\n]{0,60}\b(is|has been|was|'s)\s+(now\s+)?(placed|confirmed|submitted|on its way|being prepared|received|booked in)\b|\bi('ve| have) (placed|submitted|put through|confirmed|sent through) (your|the|this) order\b|\border (has been |is )?(placed|confirmed|submitted)\b/i;
+/** An order-status answer about one of THEIR orders: the number it cites is theirs, or (no number) they ordered this week. */
+function aboutRealOrder(ctx, text) {
+  const refs = [...String(text).matchAll(/\b(WA-?\d+|#\d{3,})\b/gi)].map((m) => m[1].toUpperCase().replace(/^#/, '').replace(/^WA(\d)/, 'WA-$1'));
+  const d = getDb();
+  if (refs.length) return refs.some((r) => d.prepare("SELECT 1 FROM orders WHERE tenant_id = ? AND wa_id = ? AND REPLACE(UPPER(store_order_name), '#', '') = ?").get(ctx.tenant.id, ctx.conv.waId, r));
+  return !!d.prepare("SELECT 1 FROM orders WHERE tenant_id = ? AND wa_id = ? AND created_at >= datetime('now', '-7 days')").get(ctx.tenant.id, ctx.conv.waId);
+}
+/** Says an order WAS placed – not "once your order is placed you'll get…" or "if your order has been confirmed". */
+export function claimsOrder(text) {
+  const s = String(text || '');
+  const m = FAKE_ORDER.exec(s);
+  return !!m && !/\b(once|when|after|before|until|as soon as|if|whether)\s+(\S+\s+){0,2}$/i.test(s.slice(Math.max(0, m.index - 30), m.index));
+}
+
 /** The AI prepared an action this turn: show the code-built summary with ✅ / ❌ (whatever the model wrote). */
 function showPending(ctx) {
   const p = pendingAction(ctx.conv);
@@ -1811,6 +1828,7 @@ function showPending(ctx) {
 const S_agent = (ctx) => (ctx.S.ai?.mode || ctx.S.dify?.mode) === 'agent';
 async function askDirect(ctx, text) {
   saveConversation(ctx.conv); // agent tools read/write the cart in the DB
+  const ordersBefore = ordersOf(ctx);
   const { answer, products, kbText = '' } = await directTurn(ctx, text);
   const fresh = getConversation(ctx.tenant.id, ctx.conv.waId);
   Object.assign(ctx.conv, { cart: fresh.cart, data: fresh.data, state: fresh.state, humanHandover: fresh.humanHandover });
@@ -1834,6 +1852,13 @@ async function askDirect(ctx, text) {
   if (!S_agent(ctx) && ctx.conv.cart.length && FAKE_CART_CHANGE.test(plain) && aboutBasket(plain) && !ctx.conv.humanHandover) {
     const sym = ctx.S.business.currencySymbol || '£';
     return ctx.reply({ type: 'buttons', text: `Here's what's in your basket right now 👇\n\n${formatCart(ctx.conv.cart, sym)}\n\n_To change it, type "remove 2" (removes item 2) or "change item 2 to 3"._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
+  }
+  // "Your order WA-12 is placed!" with no order made this turn (the model skipped checkout, or isn't allowed to
+  // order at all): never let it stand – show the real basket and the real way to order
+  if (claimsOrder(plain) && !ctx.conv.humanHandover && ordersOf(ctx) === ordersBefore && !aboutRealOrder(ctx, plain)) {
+    const sym = ctx.S.business.currencySymbol || '£';
+    if (ctx.conv.cart.length) return ctx.reply({ type: 'buttons', text: `I haven't placed an order yet – here's your basket 👇\n\n${formatCart(ctx.conv.cart, sym)}\n\nTap *Checkout* when you're ready.`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }] });
+    return ctx.reply({ type: 'buttons', text: "I haven't placed an order – your basket is empty. Tell me what you'd like, or browse the menu.", buttons: [{ id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Talk to a person' }] });
   }
   if (FAKE_BOOKING.test(plain) && !ctx.conv.humanHandover) {
     // never let a made-up "you're booked" stand: show the real calendar, or take their details for the team
