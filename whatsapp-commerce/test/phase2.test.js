@@ -233,3 +233,18 @@ test('prompt caching marks the instructions and the latest customer message for 
   assert.equal(withCache(msgs, 'openai/gpt-5-mini'), msgs);
   assert.equal(msgs[0].content, 'rules'); // the caller's messages are not changed
 });
+
+test('a delivery look-up is remembered for the rest of the chat (next turn needs no new look-up)', async () => {
+  const { checkedFacts } = await import('../src/ai/storeTools.js');
+  const { getConversation } = await import('../src/bot/state.js');
+  const t = makeTenant();
+  tenants.updateTenantSettings(t.id, { ordering: { fulfilment: ['delivery', 'pickup'], deliveryZones: [{ name: 'Central', postcodes: ['SW1'], fee: 3.5, minOrder: 15 }] } });
+  const tenant = tenants.getTenant(t.id);
+  const r = await runTool({ tenant, waId: 'web:factchat1' }, 'check_delivery', { postcode: 'SW1A 1AA' });
+  assert.equal(r.delivers, true);
+  await runTool({ tenant, waId: 'web:factchat1' }, 'check_delivery', { postcode: 'M1 1AE' });
+  const facts = checkedFacts(getConversation(t.id, 'web:factchat1'));
+  assert.match(facts, /We deliver to SW1A 1AA \(Central\): delivery fee £3\.50, minimum order £15\.00/);
+  assert.match(facts, /M1 1AE: no delivery there/);
+  assert.equal(checkedFacts(getConversation(t.id, 'web:otherchat')), '');
+});

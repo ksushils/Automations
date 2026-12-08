@@ -9,7 +9,7 @@ import { getDb, json } from '../db.js';
 import { bumpUsage } from '../tenants.js';
 import { buildPrompt, buildAgentPrompt } from '../dify/provision.js';
 import { retrieve } from './rag.js';
-import { TOOL_DEFS, runTool, budgetOf, budgetSearch } from './storeTools.js';
+import { TOOL_DEFS, runTool, budgetOf, budgetSearch, checkedFacts } from './storeTools.js';
 import { factSheet } from './factSheet.js';
 import { checkClaims } from './claims.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
@@ -328,6 +328,8 @@ export async function directTurn(ctx, text) {
     ctx.conv.data?.login?.name ? `The customer is logged in to the shop's website as ${String(ctx.conv.data.login.name).slice(0, 60)}.` : '',
     ctx.conv.data?.priorChat ?`Earlier, on the website chat, this customer said:\n${ctx.conv.data.priorChat}` : '',
     liveNote,
+    checkedFacts(ctx.conv) ? `Already looked up in this chat (still correct – no need to look it up again):
+${checkedFacts(ctx.conv)}` : "",
   ].filter(Boolean).join('\n\n');
   const messages = [
     { role: 'system', content: fill(agent ? buildAgentPrompt(ctx.tenant) : buildPrompt(ctx.tenant), ctx).replace(/Each customer message may start[\s\S]*?never quote or mention it\.\n/, '').replace(/(chatting with .+?) on WhatsApp\./, (m, a) => (String(ctx.conv.waId).startsWith('web:') ? `${a} on the website chat.` : m)) },
@@ -380,7 +382,7 @@ export async function directTurn(ctx, text) {
       // …and what the shop's own tools returned this turn (delivery fees, slot times, order totals) is checked data too
       const earlier = messages.filter((m) => (m.role === 'assistant' || m.role === 'tool') && typeof m.content === 'string').map((m) => m.content).join(' ');
       // what the owner wrote in Settings (about / FAQ) is the shop's own information, like its pages
-      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}\n${sheet}`;
+      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}\n${sheet}\n${checkedFacts(ctx.conv)}`;
       const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, extra, customerText: text });
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –
@@ -407,7 +409,7 @@ export async function directTurn(ctx, text) {
   if (answer && S.ai?.claimCheck !== false && !ctx.preview) {
     try {
       const toolOut = messages.filter((m) => m.role === 'tool').map((m) => m.content);
-      const sourcesText = [sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text), ...toolOut, ...toolOut.map(toolFacts)].filter(Boolean).join('\n');
+      const sourcesText = [sheet, checkedFacts(ctx.conv), S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text), ...toolOut, ...toolOut.map(toolFacts)].filter(Boolean).join('\n');
       const ask = async (msgs) => {
         const r = await chatCompletion({ messages: msgs, temperature: 0, maxTokens: 150 });
         bumpUsage(ctx.tenant.id, 'ai_tokens', Number(r.usage?.total_tokens) || 0);

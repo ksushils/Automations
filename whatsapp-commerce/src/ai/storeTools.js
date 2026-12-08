@@ -90,6 +90,39 @@ function markTask(tenant, waId, tool) {
   conv.data.agentTask = { tool, at: Date.now() };
   saveConversation(conv);
 }
+/** Keep what a look-up found for this chat (the next turn's AI and claim checker only see the chat text, not tool results). */
+const FACT_MS = 24 * 3600 * 1000;
+function rememberFact(tenant, waId, key, fact) {
+  const conv = getConversation(tenant.id, waId);
+  const kept = Object.entries(conv.data.facts || {}).filter(([k, f]) => k !== key && Date.now() - f.at < FACT_MS).sort((a, b) => b[1].at - a[1].at).slice(0, 4);
+  conv.data.facts = Object.fromEntries([...kept, [key, { fact, at: Date.now() }]]);
+  saveConversation(conv);
+}
+/** Facts looked up earlier in this chat, one per line ('' when none). */
+export const checkedFacts = (conv) => Object.values(conv?.data?.facts || {}).filter((f) => Date.now() - f.at < FACT_MS).map((f) => f.fact).join('\n');
+const deliveryFact = (r) => (r.delivers === true
+  ? `We deliver to ${r.postcode}${r.zone ? ` (${r.zone})` : ''}: delivery fee ${r.delivery_fee}${r.minimum_order ? `, minimum order ${r.minimum_order}` : ''}${r.free_delivery_over ? `, free delivery over ${r.free_delivery_over}` : ''}.`
+  : r.delivers === false ? `${r.postcode}: no delivery there. ${r.note || ''}`.trim() : `${r.postcode}: delivery not confirmed – the team will confirm.`);
+/** check_delivery: does the shop deliver to this postcode, and at what fee / minimum (zones first, then service areas). */
+function deliveryCheck(tenant, args, sym) {
+  const S = tenant.settings;
+  const O = S.ordering || {};
+  const text = String(args.postcode || args.address || '').slice(0, 300);
+  const pc = findPostcode(text);
+  if (!pc) return { error: 'no postcode found – ask for the postcode' };
+  if (!(O.fulfilment || ['delivery']).includes('delivery')) return { postcode: pc.postcode, delivers: false, note: 'This shop does not deliver – collection only.' };
+  const zones = (O.deliveryZones || []).filter((z) => z && (z.postcodes?.length || z.areas?.length));
+  const minOf = (n) => (Number(n) ? money(Number(n), sym) : null);
+  if (zones.length) {
+    const z = matchZone(zones, pc.postcode);
+    if (!z) return { postcode: pc.postcode, delivers: false, note: 'Outside the delivery zones. Offer collection, or say the team can confirm.' };
+    return { postcode: pc.postcode, delivers: true, zone: z.name || null, delivery_fee: money(Number(z.fee) || 0, sym), minimum_order: minOf(Math.max(Number(z.minOrder) || 0, Number(O.minOrder) || 0)), free_delivery_over: minOf(z.freeOver ?? O.freeDeliveryOver) };
+  }
+  const area = checkServiceArea(S, pc.postcode);
+  const base = { postcode: pc.postcode, delivery_fee: money(Number(O.deliveryFee) || 0, sym), minimum_order: minOf(O.minOrder ?? O.minimumOrder), free_delivery_over: minOf(O.freeDeliveryOver) };
+  if (area.covered === false) return { ...base, delivers: false, note: 'Outside the areas covered. Say the team will confirm whether they can help.' };
+  return { ...base, delivers: area.covered === true ? true : 'unknown', note: area.covered === true ? undefined : 'The shop has not listed its delivery areas – say the team will confirm.' };
+}
 const cleanPhone = (p) => { const d = String(p || '').replace(/[^\d+]/g, ''); return d.replace(/\D/g, '').length >= 10 ? d : ''; };
 
 /** Check the basket order details and work out the summary (nothing is placed). */
@@ -214,23 +247,9 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       return needsYes(r.summary);
     }
     case 'check_delivery': {
-      const S = tenant.settings;
-      const O = S.ordering || {};
-      const text = String(args.postcode || args.address || '').slice(0, 300);
-      const pc = findPostcode(text);
-      if (!pc) return { error: 'no postcode found – ask for the postcode' };
-      if (!(O.fulfilment || ['delivery']).includes('delivery')) return { postcode: pc.postcode, delivers: false, note: 'This shop does not deliver – collection only.' };
-      const zones = (O.deliveryZones || []).filter((z) => z && (z.postcodes?.length || z.areas?.length));
-      const minOf = (n) => (Number(n) ? money(Number(n), sym) : null);
-      if (zones.length) {
-        const z = matchZone(zones, pc.postcode);
-        if (!z) return { postcode: pc.postcode, delivers: false, note: 'Outside the delivery zones. Offer collection, or say the team can confirm.' };
-        return { postcode: pc.postcode, delivers: true, zone: z.name || null, delivery_fee: money(Number(z.fee) || 0, sym), minimum_order: minOf(Math.max(Number(z.minOrder) || 0, Number(O.minOrder) || 0)), free_delivery_over: minOf(z.freeOver ?? O.freeDeliveryOver) };
-      }
-      const area = checkServiceArea(S, pc.postcode);
-      const base = { postcode: pc.postcode, delivery_fee: money(Number(O.deliveryFee) || 0, sym), minimum_order: minOf(O.minOrder ?? O.minimumOrder), free_delivery_over: minOf(O.freeDeliveryOver) };
-      if (area.covered === false) return { ...base, delivers: false, note: 'Outside the areas covered. Say the team will confirm whether they can help.' };
-      return { ...base, delivers: area.covered === true ? true : 'unknown', note: area.covered === true ? undefined : 'The shop has not listed its delivery areas – say the team will confirm.' };
+      const r = deliveryCheck(tenant, args, sym);
+      if (r.postcode && waId) rememberFact(tenant, waId, `delivery:${r.postcode}`, deliveryFact(r));
+      return r;
     }
     case 'find_slots': {
       const S = tenant.settings;
