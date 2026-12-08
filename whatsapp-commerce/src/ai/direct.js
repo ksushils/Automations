@@ -92,11 +92,25 @@ export const replyModel = (tenant, text = '') => tenant?.settings?.ai?.directMod
 /** Claude models "think" first by default; with our long instructions that used up the reply allowance and cut answers off. */
 export const noThinking = (model) => (/^anthropic\//.test(model || '') ? { reasoning: { enabled: false } } : {});
 
+/**
+ * Prompt caching for Claude models: mark the end of the instructions (tools + first system message) and the latest
+ * customer message, so the repeated part of the next call in the same chat – the agent's next tool step, or the
+ * next message a few minutes later – is read from the cache at about a tenth of the price. Other models: unchanged.
+ */
+export function withCache(messages, model) {
+  if (!/^anthropic\//.test(model || '') || !Array.isArray(messages)) return messages;
+  const mark = (m) => (typeof m.content === 'string' && m.content ? { ...m, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] } : m);
+  const firstSys = messages.findIndex((m) => m.role === 'system');
+  let last = -1;
+  for (let i = messages.length - 1; i > firstSys; i--) if (messages[i].role === 'user') { last = i; break; }
+  return messages.map((m, i) => (i === firstSys || i === last ? mark(m) : m));
+}
+
 export async function chatCompletion({ messages, tools, model, temperature = 0.4, maxTokens = 600 }) {
   const res = await fetch(`${config.aiBaseUrl}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.aiApiKey}`, 'Content-Type': 'application/json', 'HTTP-Referer': config.publicUrl, 'X-Title': config.productName },
-    body: JSON.stringify({ model: model || config.aiModel, messages, temperature, max_tokens: maxTokens, ...noThinking(model || config.aiModel), ...(tools ? { tools, tool_choice: 'auto' } : {}), ...(providerPrefs() ? { provider: providerPrefs() } : {}), ...(/openrouter\.ai/.test(config.aiBaseUrl) ? { usage: { include: true } } : {}) }),
+    body: JSON.stringify({ model: model || config.aiModel, messages: withCache(messages, model || config.aiModel), temperature, max_tokens: maxTokens, ...noThinking(model || config.aiModel), ...(tools ? { tools, tool_choice: 'auto' } : {}), ...(providerPrefs() ? { provider: providerPrefs() } : {}), ...(/openrouter\.ai/.test(config.aiBaseUrl) ? { usage: { include: true } } : {}) }),
     signal: AbortSignal.timeout(60000),
   });
   const data = await res.json().catch(() => ({}));

@@ -222,3 +222,14 @@ test('fact sheet ignores privacy-notice wording for delivery and areas', () => {
   assert.ok(!/What we collect/.test(s), s);
   assert.match(s, /Not found on the shop's pages: .*Delivery or collection/);
 });
+
+test('prompt caching marks the instructions and the latest customer message for Claude models only', async () => {
+  const { withCache } = await import('../src/ai/direct.js');
+  const msgs = [{ role: 'system', content: 'rules' }, { role: 'system', content: 'data' }, { role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }, { role: 'user', content: 'mug?' }, { role: 'system', content: 'format' }];
+  const out = withCache(msgs, 'anthropic/claude-haiku-5.5');
+  assert.deepEqual(out[0].content, [{ type: 'text', text: 'rules', cache_control: { type: 'ephemeral' } }]);
+  assert.equal(out[4].content[0].cache_control.type, 'ephemeral');
+  assert.equal(out[1].content, 'data'); assert.equal(out[2].content, 'hi'); assert.equal(out[5].content, 'format');
+  assert.equal(withCache(msgs, 'openai/gpt-5-mini'), msgs);
+  assert.equal(msgs[0].content, 'rules'); // the caller's messages are not changed
+});
