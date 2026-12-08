@@ -119,3 +119,10 @@ test('the AI hands over only when the customer asked for a person or said yes to
   r = await runTool({ tenant: tenants.getTenant(t.id), waId: wa }, 'handover', {});
   assert.equal(r.ok, true);
 });
+
+test('zone fees given without a £ sign still count as known amounts for the price guard', async () => {
+  const { guardPrices } = await import('../src/verified.js');
+  const r = guardPrices('Delivery to Central London is £3.5, free over £40.', [], { extra: [3.5, 15, 40] });
+  assert.deepEqual(r.blocked, []);
+  assert.deepEqual(guardPrices('Delivery is £2.50.', [], { extra: [3.5, 15, 40] }).blocked, ['£2.5']);
+});

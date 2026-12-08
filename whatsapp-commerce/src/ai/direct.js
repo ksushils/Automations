@@ -378,7 +378,8 @@ ${checkedFacts(ctx.conv)}` : "",
       // known amounts: the shop's own fees, the basket, and (for the built-in catalogue) every listed price
       const catalogue = S.store?.type === 'manual' ? (S.store.manual?.products || []).flatMap((p) => [p.price, ...(p.variants || []).map((v) => v.price)]) : [];
       const hasZones = (S.ordering?.deliveryZones || []).some((z) => z?.postcodes?.length || z?.areas?.length); // then the general fee is never charged
-      const extra = [hasZones ? null : S.ordering?.deliveryFee, S.ordering?.freeDeliveryOver, S.ordering?.minimumOrder, ...(ctx.conv.cart || []).map((i) => i.price), ...catalogue];
+      const zoneAmounts = (S.ordering?.deliveryZones || []).flatMap((z) => [z?.fee, z?.minOrder, z?.freeOver]); // the zone fees checkout charges
+      const extra = [hasZones ? null : S.ordering?.deliveryFee, ...zoneAmounts, S.ordering?.freeDeliveryOver, S.ordering?.minOrder, S.ordering?.minimumOrder, ...(ctx.conv.cart || []).map((i) => i.price), ...catalogue];
       // amounts the assistant already gave earlier in this chat were checked against the shop's information then
       // …and what the shop's own tools returned this turn (delivery fees, slot times, order totals) is checked data too
       const earlier = messages.filter((m) => (m.role === 'assistant' || m.role === 'tool') && typeof m.content === 'string').map((m) => m.content).join(' ');
