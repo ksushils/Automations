@@ -250,6 +250,9 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
     case 'create_enquiry': {
       const details = String(args.details || '').trim().slice(0, 1000);
       if (details.length < 3) return { error: 'ask what they need first' };
+      // their details were already passed to the team a moment ago (typed-in details become a lead): don't send it twice
+      const prevLead = getConversation(tenant.id, waId).data.lastLeadId;
+      if (prevLead && getDb().prepare("SELECT 1 FROM chat_leads WHERE id = ? AND tenant_id = ? AND created_at >= datetime('now', '-30 minutes')").get(prevLead, tenant.id)) return { error: 'already sent to the team a moment ago – tell the customer it has been passed on and the team will be in touch' };
       const phone = cleanPhone(args.phone);
       const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(args.email || '').trim()) ? String(args.email).trim().toLowerCase() : '';
       if (web(waId) && !phone && !email) return { error: 'ask for a phone number or email so the team can reply' };

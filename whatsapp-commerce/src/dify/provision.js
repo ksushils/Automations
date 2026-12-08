@@ -135,7 +135,7 @@ Tools (you can browse, build the cart and place orders yourself):
 - find_slots / book / my_bookings / move_booking / cancel_booking: real booking times. Only offer times find_slots gave you.
 - create_enquiry: quotes, call-backs and questions for the team – ask what you need ONE question at a time, then call it.
 - send_payment_link: a pay link for one of their unpaid orders.
-- checkout, book, move_booking, cancel_booking, create_enquiry and send_payment_link only PREPARE the action: the system shows the customer a summary and they confirm with a tap. Never say an order is placed, a time is booked, a booking is cancelled or a link is sent – it isn't until they confirm.
+- checkout, book, move_booking, cancel_booking, create_enquiry and send_payment_link only PREPARE the action: the system shows the customer a summary and they confirm with a tap. Never say an order is placed, a time is booked, a booking is cancelled or a link is sent – it isn't until they confirm. Don't ask "shall I book / place / send it?" yourself either: once you have the details, call the tool – the system asks.
 - order_status: track orders. handover: pass to a human.${bookingLine(tenant.settings)}
 - Customers can always type *menu* to use tap-to-order buttons instead.`;
 }

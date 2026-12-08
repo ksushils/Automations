@@ -261,3 +261,12 @@ test('direct agent: "the first one, I am Sam + phone" after the agent offered ti
     assert.equal(bookingsOf(t, wa).length, 1);
   } finally { Object.assign(config, prev); llm.srv.close(); }
 });
+
+test('create_enquiry does not send the same request twice right after a lead was taken', async () => {
+  const t = makeTenant({ ai: { enabled: false } });
+  const wa = '447700903010';
+  await say(t, wa, 'Mark, 07700 900321'); // typed-in details → a lead straight away
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM chat_leads WHERE tenant_id = ?').get(t.id).n, 1);
+  const r = await tool(t, wa, 'create_enquiry', { kind: 'quote', details: 'F4 test day in March' });
+  assert.match(r.error, /already sent/);
+});
