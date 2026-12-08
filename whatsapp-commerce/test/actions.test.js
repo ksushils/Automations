@@ -238,3 +238,26 @@ test('the agent prompt says what can be booked online, or to take an enquiry', a
   assert.match(buildAgentPrompt(tenants.getTenant(bookingShop().id)), /Online booking is ON for: Haircut[\s\S]*find_slots/);
   assert.match(buildAgentPrompt(tenants.getTenant(makeTenant().id)), /no online booking calendar[\s\S]*create_enquiry/);
 });
+
+test('direct agent: "the first one, I am Sam + phone" after the agent offered times books it (not a call-back lead)', async () => {
+  let slot;
+  const llm = await fakeLlm((body, n) => {
+    if (n === 1) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'f1', type: 'function', function: { name: 'find_slots', arguments: '{}' } }] } }] };
+    if (n === 2) { slot = JSON.parse(body.messages.at(-1).content).slots[0]; return { choices: [{ message: { role: 'assistant', content: `The first free time is ${slot.label}.` } }] }; }
+    if (n === 3) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'b1', type: 'function', function: { name: 'book', arguments: JSON.stringify({ day: slot.day, time: slot.time, name: 'Sam Jones', phone: '07700 900789' }) } }] } }] };
+    return { choices: [{ message: { role: 'assistant', content: 'ok' } }] };
+  });
+  const prev = { ...config };
+  Object.assign(config, { aiBaseUrl: llm.url, aiApiKey: 'sk-test', embeddingsModel: '' });
+  try {
+    const t = bookingShop({ ai: { provider: 'direct', mode: 'agent' } });
+    const wa = 'web:agentbook1';
+    await say(t, wa, 'when is your first free haircut?');
+    const out = await say(t, wa, 'the first one please. I am Sam Jones, 07700 900789');
+    assert.equal(llm.calls.length, 3, 'went to the agent');
+    assert.match(out.at(-1).text, /Sam Jones[\s\S]*07700900789[\s\S]*Shall I book it\?/);
+    assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM chat_leads WHERE tenant_id = ?').get(t.id).n, 0, 'no call-back lead');
+    await say(t, wa, 'yes');
+    assert.equal(bookingsOf(t, wa).length, 1);
+  } finally { Object.assign(config, prev); llm.srv.close(); }
+});

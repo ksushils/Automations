@@ -50,6 +50,12 @@ function pickBooking(tenant, waId, id) {
   if (rows.length === 1) return rows[0];
   return { error: rows.length ? 'more than one booking – ask which one (call my_bookings)' : 'no upcoming booking for this customer' };
 }
+/** The agent is in the middle of something (src/bot/engine.js lets it finish instead of the fixed lead rule). */
+function markTask(tenant, waId, tool) {
+  const conv = getConversation(tenant.id, waId);
+  conv.data.agentTask = { tool, at: Date.now() };
+  saveConversation(conv);
+}
 const cleanPhone = (p) => { const d = String(p || '').replace(/[^\d+]/g, ''); return d.replace(/\D/g, '').length >= 10 ? d : ''; };
 
 /** Check the basket order details and work out the summary (nothing is placed). */
@@ -139,6 +145,7 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       const conv = getConversation(tenant.id, waId);
       addToCart(conv.cart, { productId: p.id, variantId: v.id, title: v.title === p.title ? p.title : `${p.title} (${v.title})`, price: v.price, quantity: args.quantity || 1 });
       conv.data.reminded = false;
+      conv.data.agentTask = { tool: 'add_to_cart', at: Date.now() };
       saveConversation(conv);
       return { ok: true, cart: formatCart(conv.cart, sym), subtotal: money(subtotal(conv.cart), sym) };
     }
@@ -192,6 +199,7 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       let note;
       if (when.time && when.day) note = freeTimes(tenant, when.day, undefined, { service }).includes(when.time) ? `${when.time} is free` : `${when.time} is not free`;
       if (!slots.length && when.day) { slots = soonestSlots(tenant, { limit: 6, service }); note = 'Nothing free then – these are the nearest free times.'; }
+      markTask(tenant, waId, 'find_slots');
       return { service, slots: slots.map((x) => ({ day: x.day, time: x.time, label: whenText(x) })), note };
     }
     case 'my_bookings':

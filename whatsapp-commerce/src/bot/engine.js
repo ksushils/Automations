@@ -1498,7 +1498,10 @@ async function handleText(ctx, raw) {
   if (ctx.S.ai?.closer !== false && !String(ctx.conv.waId).startsWith('qa:')) {
     const topic = String(ctx.conv.data.lastTopic || 'general').replace(/[\r\n]+/g, ' ').slice(0, 60); // what they were asking about, not this sentence
     const contact = contactIn(text);
-    if (contact && (contact.phone || contact.email)) {
+    // the agent is in the middle of a booking or an order (it just offered times / filled the basket): "the first one,
+    // I'm Sam 07700 900123" is the name for THAT – let the agent book it, don't turn it into a call-back request
+    const agentBusy = S_agent(ctx) && Date.now() - Number(ctx.conv.data.agentTask?.at || 0) < 15 * 60 * 1000;
+    if (contact && (contact.phone || contact.email) && !agentBusy) {
       // what they asked for goes with the lead (the details line alone – "Tom, tom@x.com" – tells the team nothing)
       const asked = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'in' AND created_at >= datetime('now', '-2 hours') ORDER BY id DESC LIMIT 6").all(ctx.tenant.id, ctx.conv.waId)
         .map((r) => String(json(r.body, {}).text || '').trim()).filter((x) => x && x !== text && !/^\[/.test(x) && x.length > 8).slice(0, 4).reverse();
