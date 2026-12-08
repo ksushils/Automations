@@ -85,6 +85,19 @@ export function needsStrongModel(text) {
   return HARD.test(t) || (t.match(/\?/g) || []).length >= 2 || t.length > 280;
 }
 
+/**
+ * The model's own working-out before the reply ("The customer has given a phone number… so I'll ask what they'd like
+ * to order.") is dropped: leading paragraphs that talk about the customer in the third person or plan the reply.
+ * Only when a real reply follows (live check, Dec 2026).
+ */
+const NARRATION = /^(?:(?:okay|ok|so|alright),?\s+)?(?:the (?:customer|user)(?:'s)? (?:has|have|is|was|wants|asked|asks|said|says|gave|gives|seems|didn't|hasn't|is asking|just|now|might|would|wrote|typed|provided|mentioned)\b|(?:they|he|she) (?:have|has|'ve) (?:given|provided|asked)\b|i (?:should|need to|will|'ll|must) (?:ask|check|look|respond|reply|answer|call|use|let them|tell them|confirm)\b|let me (?:check|look|think|ask|figure)\b|(?:thinking|reasoning|analysis|plan)\s*:)/i;
+export function stripNarration(answer) {
+  const paras = String(answer || '').split(/\n\s*\n/);
+  let i = 0;
+  while (i < paras.length - 1 && NARRATION.test(paras[i].trim())) i++;
+  return i ? paras.slice(i).join('\n\n') : String(answer || '');
+}
+
 /** The model for a shop's customer replies: its own choice, else the better model (Managed plan always; other plans
  *  for the hard questions, unless settings.ai.smartModel is false), else the default. */
 export const replyModel = (tenant, text = '') => tenant?.settings?.ai?.directModel || (config.aiModelPremium && (tenant?.plan === 'pro' || (tenant?.settings?.ai?.smartModel !== false && needsStrongModel(text))) ? config.aiModelPremium : undefined);
@@ -364,7 +377,7 @@ ${checkedFacts(ctx.conv)}` : "",
       if (waiting) break;
       continue;
     }
-    answer = msg.content || '';
+    answer = stripNarration(msg.content || '');
     break;
   }
   bumpUsage(ctx.tenant.id, 'ai_calls');

@@ -74,3 +74,11 @@ test('"how do I book?" with only a call-back to offer is answered, not met with 
   const r = await say(t, '447700940004', 'how do I book?');
   assert.doesNotMatch(textOf(r), /Pick how you'd like to go ahead/);
 });
+
+test('the model\'s own working-out before the reply is dropped; a normal reply is untouched', async () => {
+  const { stripNarration } = await import('../src/ai/direct.js');
+  const leaked = "The customer has given a phone number and payment preference, but there's no order in the cart yet and no items chosen. I can't see anything to check out, so I'll ask what they'd like to order.\n\nThanks for the details! 🍕 Your cart is currently empty – what would you like?";
+  assert.equal(stripNarration(leaked), 'Thanks for the details! 🍕 Your cart is currently empty – what would you like?');
+  assert.equal(stripNarration("Let me check that.\n\nWe deliver to SW1 for £3.50."), 'We deliver to SW1 for £3.50.');
+  for (const ok of ['The customer service team is here 9–5.\n\nAnything else?', 'Yes, we deliver to SW1.', 'The customer has given a phone number.']) assert.equal(stripNarration(ok), ok);
+});
