@@ -82,5 +82,7 @@ test('dify tools require tool key + session token and act on that customer only'
   assert.equal(r.subtotal, '£10.00');
   assert.equal(getConversation(tenant.id, '4471').cart[0].quantity, 2);
   r = await (await post('checkout', { session_token: tok, fulfilment: 'pickup', payment_method: 'cod' })).json();
-  assert.ok(r.ok, JSON.stringify(r));
+  // the tool never places the order itself: it waits for the customer's yes
+  assert.ok(r.needs_confirmation, JSON.stringify(r));
+  assert.equal(getConversation(tenant.id, '4471').data.pendingAction.kind, 'checkout');
 }));

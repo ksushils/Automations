@@ -304,6 +304,7 @@ export async function directTurn(ctx, text) {
   const temperature = Number(S.ai?.temperature ?? 0.4);
   let answer = '';
   const startedAt = Date.now();
+  let waiting = false;
   for (let step = 0; step < 6; step++) {
     const res = await chatCompletion({ messages, model, temperature, tools: agent ? TOOL_DEFS : undefined });
     bumpUsage(ctx.tenant.id, 'ai_tokens', Number(res.usage?.total_tokens) || 0);
@@ -316,7 +317,10 @@ export async function directTurn(ctx, text) {
         try { args = JSON.parse(call.function?.arguments || '{}'); } catch {}
         const result = await runTool({ tenant: ctx.tenant, waId: ctx.conv.waId, deliver: (m) => ctx.reply(m) }, call.function?.name, args).catch((e) => ({ error: e.message }));
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 6000) });
+        if (result?.needs_confirmation) waiting = true;
       }
+      // an action is waiting for the customer's yes: the server shows its summary – no more model text this turn
+      if (waiting) break;
       continue;
     }
     answer = msg.content || '';

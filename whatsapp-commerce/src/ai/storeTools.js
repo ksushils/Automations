@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import { getStore } from '../stores/index.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from '../bot/state.js';
 import { addToCart, removeFromCart, subtotal, money, formatCart } from '../bot/cart.js';
-import { placeOrder, listOrders } from '../bot/orders.js';
+import { placeOrder, listOrders, paymentLabel } from '../bot/orders.js';
+import { quote, matchZone } from '../bot/pricing.js';
+import { checkServiceArea, findPostcode } from '../serviceArea.js';
+import { bookingsEnabled, freeTimes, soonestSlots, parseWhen, whenText, getBooking } from '../bookings.js';
+import { getDb } from '../db.js';
+import { setPending } from './actions.js';
 
 /*
  * The store tools an AI agent can use – shared by the Dify agent (HTTP /tools) and the direct AI agent
@@ -19,6 +24,87 @@ export const TOOL_DEFS = Object.values(spec.paths).map(({ post }) => {
   schema.required = (schema.required || []).filter((r) => r !== 'session_token');
   return { type: 'function', function: { name: post.operationId, description: post.description, parameters: schema } };
 });
+
+// Phase 1 action tools (not in the Dify spec): they check details and wait for the customer's yes (src/ai/actions.js)
+const fn = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
+const str = (description) => ({ type: 'string', description });
+export const ACTION_TOOL_DEFS = [
+  fn('check_delivery', 'Check whether the shop delivers to a postcode, and the delivery fee and minimum order there.', { postcode: str('UK postcode or the address, e.g. "SW19 2AB"') }, ['postcode']),
+  fn('find_slots', 'Free booking times. when: what the customer said, e.g. "Friday afternoon", "tomorrow", "12 Dec", or empty for the soonest.', { when: str('Day / time words or YYYY-MM-DD'), service: str('Service name, if the shop lists services') }),
+  fn('my_bookings', "The customer's upcoming bookings (with booking_id)."),
+  fn('book', 'Prepare a booking for a free time from find_slots. The customer then sees a summary and taps to confirm – it is NOT booked until then.', { day: str('YYYY-MM-DD'), time: str('HH:MM, as given by find_slots'), service: str('Service name, if any'), name: str('Name for the booking'), phone: str('Phone number (needed on the website chat)') }, ['day', 'time']),
+  fn('move_booking', 'Prepare moving an upcoming booking to another free time. The customer confirms the summary first.', { booking_id: str('From my_bookings (optional if they have only one)'), day: str('YYYY-MM-DD'), time: str('HH:MM') }, ['day', 'time']),
+  fn('cancel_booking', 'Prepare cancelling an upcoming booking. The customer confirms the summary first.', { booking_id: str('From my_bookings (optional if they have only one)') }),
+  fn('create_enquiry', 'Send a quote request, call-back request or question to the team, once you have the details (ask one question at a time). The customer confirms the summary first.', { kind: { type: 'string', enum: ['quote', 'callback', 'question'] }, topic: str('Short topic, e.g. "Boiler repair"'), details: str('What they need, in their words: sizes, dates, quantities, budget…'), name: str('Their name'), phone: str('Phone number'), email: str('Email address') }, ['kind', 'details']),
+  fn('send_payment_link', "Prepare a secure payment link for one of the customer's unpaid orders. The customer confirms first.", { order_number: str('Order number, e.g. WA-12 (optional: their latest unpaid order)') }),
+];
+TOOL_DEFS.push(...ACTION_TOOL_DEFS);
+
+const web = (waId) => String(waId).startsWith('web:');
+const tzOf = (S) => S.business?.timezone || 'Europe/London';
+const needsYes = (summary) => ({ needs_confirmation: true, summary, note: 'Not done yet. The customer is now shown this summary with a confirm button. Do NOT say it is done, booked, placed or sent – the system shows the summary for you.' });
+const upcoming = (tenant, waId) => getDb().prepare("SELECT * FROM bookings WHERE tenant_id = ? AND wa_id = ? AND starts_at >= datetime('now') AND status NOT IN ('cancelled', 'no_show', 'completed') ORDER BY starts_at LIMIT 5").all(tenant.id, waId);
+function pickBooking(tenant, waId, id) {
+  const rows = upcoming(tenant, waId);
+  if (id) return rows.find((b) => String(b.id) === String(id).replace(/\D/g, '')) || { error: 'booking not found – call my_bookings' };
+  if (rows.length === 1) return rows[0];
+  return { error: rows.length ? 'more than one booking – ask which one (call my_bookings)' : 'no upcoming booking for this customer' };
+}
+const cleanPhone = (p) => { const d = String(p || '').replace(/[^\d+]/g, ''); return d.replace(/\D/g, '').length >= 10 ? d : ''; };
+
+/** Check the basket order details and work out the summary (nothing is placed). */
+function prepareCheckout(tenant, store, conv, customer, args) {
+  const O = tenant.settings.ordering || {};
+  const sym = tenant.settings.business.currencySymbol || '£';
+  if (!conv.cart.length) return { error: 'cart is empty' };
+  const online = store.type === 'shopify_public';
+  const fulfilment = online ? 'online_checkout' : (O.fulfilment || ['delivery']).includes(args.fulfilment) ? args.fulfilment : (O.fulfilment || ['delivery'])[0];
+  const methods = online ? ['payment_link'] : O.paymentMethods || ['payment_link'];
+  const paymentMethod = methods.includes(args.payment_method) ? args.payment_method : methods[0];
+  const name = args.customer_name ? String(args.customer_name).slice(0, 120) : customer.name || '';
+  const address = args.address ? String(args.address).slice(0, 500) : customer.address || '';
+  if (fulfilment === 'delivery' && !address) return { error: 'delivery address required – ask the customer for name and full address' };
+  const q = online ? null : quote(tenant, conv.cart, { fulfilment, address }, { waId: conv.waId });
+  if (q?.error === 'no_zone') return { error: 'that address is outside the delivery area – offer collection, or say the team can confirm' };
+  if (q && q.minOrder && q.subtotal < q.minOrder) return { error: `minimum order is ${money(q.minOrder, sym)} – the basket is ${money(q.subtotal, sym)}` };
+  const lines = ['🧾 *Your order*', formatCart(conv.cart, sym)];
+  if (q?.discount) lines.push(`Discount: −${money(q.discount, sym)}`);
+  if (q?.deliveryFee) lines.push(`Delivery: ${money(q.deliveryFee, sym)}`);
+  if (q?.serviceFee) lines.push(`${q.serviceLabel || 'Service fee'}: ${money(q.serviceFee, sym)}`);
+  if (q && q.total !== q.subtotal) lines.push(`*Total: ${money(q.total, sym)}*`);
+  if (online) lines.push('_Shipping, if any, is added at checkout._');
+  if (fulfilment === 'delivery') lines.push(`🚚 Delivery to: ${address}`);
+  else if (fulfilment === 'pickup') lines.push('🏪 Collection');
+  if (name) lines.push(`👤 ${name}`);
+  lines.push(`💳 ${online ? 'Secure checkout link' : paymentLabel(paymentMethod)}`);
+  return { args: { fulfilment: args.fulfilment, payment_method: paymentMethod, customer_name: name, address }, summary: lines.join('\n') };
+}
+
+/** Place the basket order – only ever called after the customer's yes (src/ai/actions.js). */
+export async function placeCartOrder({ tenant, waId, deliver }, args = {}) {
+  const store = getStore(tenant);
+  const O = tenant.settings.ordering || {};
+  const conv = getConversation(tenant.id, waId);
+  if (!conv.cart.length) return { error: 'cart is empty' };
+  const online = store.type === 'shopify_public';
+  const fulfilment = online ? 'online_checkout' : (O.fulfilment || ['delivery']).includes(args.fulfilment) ? args.fulfilment : (O.fulfilment || ['delivery'])[0];
+  const methods = online ? ['payment_link'] : O.paymentMethods || ['payment_link'];
+  const paymentMethod = methods.includes(args.payment_method) ? args.payment_method : methods[0];
+  const customer = upsertCustomer(tenant.id, waId);
+  if (args.customer_name) { customer.name = String(args.customer_name).slice(0, 120); updateCustomer(tenant.id, waId, { name: customer.name }); }
+  const address = args.address ? String(args.address).slice(0, 500) : customer.address;
+  if (fulfilment === 'delivery' && !address) return { error: 'delivery address required' };
+  if (address && fulfilment === 'delivery') updateCustomer(tenant.id, waId, { address });
+  try {
+    const { order, messages } = await placeOrder({ tenant, store, conv, customer, fulfilment, paymentMethod, address: fulfilment === 'delivery' ? address : '', send: deliver ? (to, m) => (to === waId ? deliver(m) : undefined) : undefined });
+    saveConversation(conv);
+    let sent = false;
+    if (deliver) for (const m of messages.slice(0, 1)) { await Promise.resolve(deliver(m)).catch(() => {}); sent = true; }
+    return { ok: true, sent, order: order.store_order_name, total: order.subtotal, payment_method: paymentMethod, checkout_url: order.checkout_url };
+  } catch (e) {
+    return { error: 'could not create order: ' + (e.userMessage || e.message) };
+  }
+}
 
 const brief = (p, sym) => ({ product_id: p.id, title: p.title, price: money(p.price, sym), in_stock: p.available, description: p.description?.slice(0, 200), url: p.url, options: p.variants.map((v) => ({ variant_id: v.id, title: v.title, price: money(v.price, sym), in_stock: v.available })) });
 
@@ -67,26 +153,120 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       return { ok: true, cart: formatCart(conv.cart, sym) };
     }
     case 'checkout': {
-      const O = tenant.settings.ordering;
+      // never places the order: the customer confirms the summary first (src/ai/actions.js)
       const conv = getConversation(tenant.id, waId);
-      if (!conv.cart.length) return { error: 'cart is empty' };
-      const online = store.type === 'shopify_public';
-      const fulfilment = online ? 'online_checkout' : (O.fulfilment || ['delivery']).includes(args.fulfilment) ? args.fulfilment : (O.fulfilment || ['delivery'])[0];
-      const methods = online ? ['payment_link'] : O.paymentMethods || ['payment_link'];
-      const paymentMethod = methods.includes(args.payment_method) ? args.payment_method : methods[0];
-      const customer = upsertCustomer(tenant.id, waId);
-      if (args.customer_name) { customer.name = String(args.customer_name).slice(0, 120); updateCustomer(tenant.id, waId, { name: customer.name }); }
-      const address = args.address ? String(args.address).slice(0, 500) : customer.address;
-      if (fulfilment === 'delivery' && !address) return { error: 'delivery address required – ask the customer for name and full address' };
-      if (address && fulfilment === 'delivery') updateCustomer(tenant.id, waId, { address });
-      try {
-        const { order, messages } = await placeOrder({ tenant, store, conv, customer, fulfilment, paymentMethod, address: fulfilment === 'delivery' ? address : '', send: deliver ? (to, m) => (to === waId ? deliver(m) : undefined) : undefined });
-        saveConversation(conv);
-        if (deliver) for (const m of messages.slice(0, 1)) await Promise.resolve(deliver(m)).catch(() => {});
-        return { ok: true, order: order.store_order_name, total: order.subtotal, payment_method: paymentMethod, checkout_url: order.checkout_url, note: 'The confirmation / payment button was already sent to the customer; just tell them briefly.' };
-      } catch (e) {
-        return { error: 'could not create order: ' + (e.userMessage || e.message) };
+      const r = prepareCheckout(tenant, store, conv, upsertCustomer(tenant.id, waId), args);
+      if (r.error) return { error: r.error };
+      setPending(conv, 'checkout', r.args, r.summary);
+      saveConversation(conv);
+      return needsYes(r.summary);
+    }
+    case 'check_delivery': {
+      const S = tenant.settings;
+      const O = S.ordering || {};
+      const text = String(args.postcode || args.address || '').slice(0, 300);
+      const pc = findPostcode(text);
+      if (!pc) return { error: 'no postcode found – ask for the postcode' };
+      if (!(O.fulfilment || ['delivery']).includes('delivery')) return { postcode: pc.postcode, delivers: false, note: 'This shop does not deliver – collection only.' };
+      const zones = (O.deliveryZones || []).filter((z) => z && (z.postcodes?.length || z.areas?.length));
+      const minOf = (n) => (Number(n) ? money(Number(n), sym) : null);
+      if (zones.length) {
+        const z = matchZone(zones, pc.postcode);
+        if (!z) return { postcode: pc.postcode, delivers: false, note: 'Outside the delivery zones. Offer collection, or say the team can confirm.' };
+        return { postcode: pc.postcode, delivers: true, zone: z.name || null, delivery_fee: money(Number(z.fee) || 0, sym), minimum_order: minOf(Math.max(Number(z.minOrder) || 0, Number(O.minOrder) || 0)), free_delivery_over: minOf(z.freeOver ?? O.freeDeliveryOver) };
       }
+      const area = checkServiceArea(S, pc.postcode);
+      const base = { postcode: pc.postcode, delivery_fee: money(Number(O.deliveryFee) || 0, sym), minimum_order: minOf(O.minOrder ?? O.minimumOrder), free_delivery_over: minOf(O.freeDeliveryOver) };
+      if (area.covered === false) return { ...base, delivers: false, note: 'Outside the areas covered. Say the team will confirm whether they can help.' };
+      return { ...base, delivers: area.covered === true ? true : 'unknown', note: area.covered === true ? undefined : 'The shop has not listed its delivery areas – say the team will confirm.' };
+    }
+    case 'find_slots': {
+      const S = tenant.settings;
+      if (!bookingsEnabled(S)) return { error: 'online booking is not set up for this business – offer create_enquiry (call-back) instead' };
+      const services = (S.bookings?.services || []).filter((x) => x?.name);
+      const service = services.find((x) => x.name.toLowerCase() === String(args.service || '').toLowerCase())?.name || (services.length === 1 ? services[0].name : null);
+      if (services.length > 1 && !service) return { error: 'ask which service first', services: services.map((x) => ({ name: x.name, minutes: x.minutes || null, price: x.price ? money(x.price, sym) : null, deposit: x.deposit ? money(x.deposit, sym) : null })) };
+      const iso = /^\d{4}-\d{2}-\d{2}$/.test(String(args.when || '').trim()) ? String(args.when).trim() : null;
+      const when = iso ? { day: iso, part: null, time: null } : parseWhen(args.when || '', { timeZone: tzOf(S) }) || {};
+      let slots = soonestSlots(tenant, { day: when.day || null, part: when.part || null, limit: 6, service });
+      let note;
+      if (when.time && when.day) note = freeTimes(tenant, when.day, undefined, { service }).includes(when.time) ? `${when.time} is free` : `${when.time} is not free`;
+      if (!slots.length && when.day) { slots = soonestSlots(tenant, { limit: 6, service }); note = 'Nothing free then – these are the nearest free times.'; }
+      return { service, slots: slots.map((x) => ({ day: x.day, time: x.time, label: whenText(x) })), note };
+    }
+    case 'my_bookings':
+      return { bookings: upcoming(tenant, waId).map((b) => ({ booking_id: b.id, when: whenText(b), service: b.service || null, status: b.status })) };
+    case 'book':
+    case 'move_booking': {
+      const S = tenant.settings;
+      if (!bookingsEnabled(S)) return { error: 'online booking is not set up – offer create_enquiry instead' };
+      const day = String(args.day || '').trim();
+      const time = String(args.time || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return { error: 'day must be YYYY-MM-DD and time HH:MM from find_slots' };
+      const conv = getConversation(tenant.id, waId);
+      const customer = upsertCustomer(tenant.id, waId);
+      let draft;
+      if (name === 'move_booking') {
+        const old = pickBooking(tenant, waId, args.booking_id);
+        if (old.error) return old;
+        draft = { service: old.service || null, deposit: 0, day, time, name: old.name || customer.name || 'Customer', rescheduleOf: old.id };
+        const ph = String(old.notes || '').match(/Phone: (\S+)/)?.[1];
+        if (ph) draft.phone = ph;
+      } else {
+        const services = (S.bookings?.services || []).filter((x) => x?.name);
+        const svc = services.find((x) => x.name.toLowerCase() === String(args.service || '').toLowerCase()) || (services.length === 1 ? services[0] : null);
+        if (services.length > 1 && !svc) return { error: 'ask which service first', services: services.map((x) => x.name) };
+        const nm = String(args.name || customer.name || '').trim().slice(0, 100);
+        const phone = cleanPhone(args.phone);
+        if (!nm) return { error: 'ask for the name for the booking' };
+        if (web(waId) && !phone) return { error: 'ask for a phone number for the booking' };
+        draft = { service: svc?.name || null, deposit: Number(svc?.deposit) || 0, day, time, name: nm };
+        if (phone) draft.phone = phone;
+      }
+      if (!freeTimes(tenant, day, undefined, { service: draft.service }).includes(time)) return { error: 'that time is not free – call find_slots and offer free times' };
+      const old = draft.rescheduleOf ? getBooking(tenant.id, draft.rescheduleOf) : null;
+      const lines = [name === 'move_booking' ? '📋 *Move your booking*' : '📋 *Your booking*', draft.service ? `• ${draft.service}` : '', old ? `• From: ${whenText(old)}` : '', `• ${old ? 'To: ' : ''}${whenText(draft)}`, `• Name: ${draft.name}`, draft.phone ? `• Phone: ${draft.phone}` : '', draft.deposit && S.payments?.stripe?.secretKey ? `• Deposit: ${money(draft.deposit, sym)} (paid by card to confirm, taken off the price)` : ''].filter(Boolean);
+      setPending(conv, name, { draft }, lines.join('\n'));
+      saveConversation(conv);
+      return needsYes(lines.join('\n'));
+    }
+    case 'cancel_booking': {
+      const b = pickBooking(tenant, waId, args.booking_id);
+      if (b.error) return b;
+      const conv = getConversation(tenant.id, waId);
+      const summary = `📋 *Cancel booking*\n• ${whenText(b)}${b.service ? `\n• ${b.service}` : ''}${b.deposit_paid ? '\n• The team will be in touch about your deposit.' : ''}`;
+      setPending(conv, 'cancel_booking', { id: b.id }, summary);
+      saveConversation(conv);
+      return needsYes(summary);
+    }
+    case 'create_enquiry': {
+      const details = String(args.details || '').trim().slice(0, 1000);
+      if (details.length < 3) return { error: 'ask what they need first' };
+      const phone = cleanPhone(args.phone);
+      const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(args.email || '').trim()) ? String(args.email).trim().toLowerCase() : '';
+      if (web(waId) && !phone && !email) return { error: 'ask for a phone number or email so the team can reply' };
+      const kind = ['quote', 'callback', 'question'].includes(args.kind) ? args.kind : 'question';
+      const label = { quote: 'Quote request', callback: 'Call-back request', question: 'Question for the team' }[kind];
+      const nm = String(args.name || '').trim().slice(0, 60);
+      const topic = String(args.topic || label).trim().slice(0, 80);
+      const summary = [`📝 *${label}*`, `• ${topic}`, `• ${details}`, nm ? `• Name: ${nm}` : '', phone ? `• Phone: ${phone}` : !web(waId) && kind === 'callback' ? '• Phone: this WhatsApp number' : '', email ? `• Email: ${email}` : ''].filter(Boolean).join('\n');
+      const conv = getConversation(tenant.id, waId);
+      setPending(conv, 'enquiry', { kind: email && !phone && web(waId) ? 'email' : 'call', topic, name: nm, phone, email, message: `${label}: ${details}` }, summary);
+      saveConversation(conv);
+      return needsYes(summary);
+    }
+    case 'send_payment_link': {
+      const S = tenant.settings;
+      const rows = getDb().prepare("SELECT * FROM orders WHERE tenant_id = ? AND wa_id = ? AND status != 'cancelled' AND payment_status != 'paid' ORDER BY id DESC LIMIT 10").all(tenant.id, waId);
+      const ref = String(args.order_number || '').trim().toUpperCase().replace(/^#/, '');
+      const o = ref ? rows.find((r) => String(r.store_order_name || '').toUpperCase().replace(/^#/, '') === ref) : rows[0];
+      if (!o) return { error: ref ? 'no unpaid order with that number for this customer' : 'this customer has no unpaid order' };
+      if (!o.checkout_url && !S.payments?.stripe?.secretKey) return { error: 'this shop takes payment another way (e.g. on delivery or collection) – no online link' };
+      const conv = getConversation(tenant.id, waId);
+      const summary = `💳 *Payment link*\n• Order ${o.store_order_name}\n• Amount: ${money(o.subtotal, sym)}`;
+      setPending(conv, 'payment_link', { orderId: o.id }, summary);
+      saveConversation(conv);
+      return needsYes(summary);
     }
     case 'order_status': {
       if (args.order_number) {

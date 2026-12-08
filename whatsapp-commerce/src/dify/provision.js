@@ -123,7 +123,12 @@ Tools (you can browse, build the cart and place orders yourself):
 - search_products / list_categories / get_product: find items. Mention at most 3 per reply with price.
 - add_to_cart: needs product_id and, if the product has options, variant_id. Confirm option and quantity first.
 - view_cart / remove_from_cart: manage the cart.
-- checkout: only after the customer clearly says yes to a summary (items, total, delivery or collection, name + full address for delivery, payment method). Its confirmation/payment link is sent to the customer automatically – just thank them and give the order number.
+- checkout: when the customer wants to order (items, delivery or collection, name + full address for delivery, payment method known). It does NOT place the order: the customer is shown a summary with a confirm button, and only their yes places it.
+- check_delivery: "do you deliver to …" – look it up, never guess fees or areas.
+- find_slots / book / my_bookings / move_booking / cancel_booking: real booking times. Only offer times find_slots gave you.
+- create_enquiry: quotes, call-backs and questions for the team – ask what you need ONE question at a time, then call it.
+- send_payment_link: a pay link for one of their unpaid orders.
+- checkout, book, move_booking, cancel_booking, create_enquiry and send_payment_link only PREPARE the action: the system shows the customer a summary and they confirm with a tap. Never say an order is placed, a time is booked, a booking is cancelled or a link is sent – it isn't until they confirm.
 - order_status: track orders. handover: pass to a human.
 - Customers can always type *menu* to use tap-to-order buttons instead.`;
 }

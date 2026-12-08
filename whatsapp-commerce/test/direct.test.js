@@ -137,8 +137,13 @@ test('direct agent mode: model calls store tools (search → add → checkout) f
     assert.ok(llm.calls[0].body.tools.some((x) => x.function.name === 'checkout'));
     assert.ok(!JSON.stringify(llm.calls[0].body.tools).includes('session_token'));
     r = await say(t, '447700902002', 'two please, collection, I am Ola');
+    // checkout only prepares the order: our summary + confirm buttons, no model text, nothing placed yet
+    assert.equal(llm.calls.length, 3, 'the turn ends once an action waits for the yes');
+    assert.match(r.at(-1).text, /White Mug × 2[\s\S]*Ola[\s\S]*Shall I place this order\?/);
+    assert.equal(listOrders(t.id, { waId: '447700902002' }).length, 0);
+    r = await say(t, '447700902002', 'yes please');
     assert.ok(r.some((m) => /Order \*WA-\d+\* confirmed/.test(m.text || '')), 'confirmation delivered to the customer');
-    assert.match(r.at(-1).text, /Done – order WA-\d+ placed!/);
+    assert.equal(llm.calls.length, 3, 'the yes is handled by the server, not the model');
     const [o] = listOrders(t.id, { waId: '447700902002' });
     assert.equal(o.subtotal, 17);
     assert.equal(o.customer_name, 'Ola');

@@ -40,6 +40,7 @@ import { alert } from '../ops.js';
 import { emailShop } from '../email.js';
 import { searchKnowledge, topicOf, topicDoc } from '../knowledge.js';
 import { recordConsent, defaultWording } from '../consent.js';
+import { pendingAction, pendingMessage, runPending, declinePending, isYes, isNo } from '../ai/actions.js';
 import { directConfigured, directTurn, suggestChoices, summarizeTopic, extractMemory } from '../ai/direct.js';
 import { isUnsure, recordUnanswered } from '../insights.js';
 import { voiceConfigured, transcribe } from '../ai/voice.js';
@@ -1007,6 +1008,7 @@ async function askAi(ctx, text) {
   const fresh = getConversation(ctx.tenant.id, ctx.conv.waId);
   Object.assign(ctx.conv, { cart: fresh.cart, data: fresh.data, state: fresh.state, humanHandover: fresh.humanHandover });
   ctx.conv.difyConversationId = res.conversationId || ctx.conv.difyConversationId;
+  if (showPending(ctx)) return true;
 
   const answer = toWhatsAppFormatting(res.answer);
   noteGap(ctx, text, answer);
@@ -1075,6 +1077,8 @@ async function handleAction(ctx, id) {
   switch (cmd) {
     case 'menu': return ctx.reply(mainMenu(ctx));
     case 'wm': return runMenuOption(ctx, Number(arg));
+    case 'act_yes': return runPending(ctx); // the customer confirmed what the AI prepared (src/ai/actions.js)
+    case 'act_no': return declinePending(ctx);
     case 'lead': return leadAction(ctx, arg);
     case 'notifyme': return stockAlertAction(ctx, arg);
     case 'ocxl': case 'ocxlyes': case 'oaddr': return orderAction(ctx, cmd, arg);
@@ -1259,6 +1263,12 @@ async function handleText(ctx, raw) {
     return ctx.reply({ type: 'text', text: "Done – I've forgotten what I'd remembered about you (likes, sizes and so on). To have all your data deleted, type *human* and our team will do it." });
   }
 
+  // An order / booking / enquiry the AI prepared waits for a plain yes; anything else drops it (nothing happens)
+  if (pendingAction(ctx.conv)) {
+    if (isYes(text)) return runPending(ctx);
+    if (isNo(text)) return declinePending(ctx);
+    delete ctx.conv.data.pendingAction;
+  }
   // State-driven input first
   if (LEAD_STATES.has(ctx.conv.state)) {
     if (GREETING.test(t) || COMMANDS.has(t)) ctx.conv.state = 'idle'; // they moved on
@@ -1784,12 +1794,21 @@ async function namedProducts(ctx, out, candidates) {
   }
   return picked.slice(0, 10);
 }
+/** The AI prepared an action this turn: show the code-built summary with ✅ / ❌ (whatever the model wrote). */
+function showPending(ctx) {
+  const p = pendingAction(ctx.conv);
+  if (!p || p.shown) return false;
+  p.shown = true;
+  ctx.reply(pendingMessage(p));
+  return true;
+}
 const S_agent = (ctx) => (ctx.S.ai?.mode || ctx.S.dify?.mode) === 'agent';
 async function askDirect(ctx, text) {
   saveConversation(ctx.conv); // agent tools read/write the cart in the DB
   const { answer, products, kbText = '' } = await directTurn(ctx, text);
   const fresh = getConversation(ctx.tenant.id, ctx.conv.waId);
   Object.assign(ctx.conv, { cart: fresh.cart, data: fresh.data, state: fresh.state, humanHandover: fresh.humanHandover });
+  if (showPending(ctx)) return true;
   // their name now and then, not in every reply (src/identity.js)
   const out = tameName(toWhatsAppFormatting(answer), ctx.customer?.name, (ctx.conv.data.nameUse ||= {}));
   noteGap(ctx, text, out);

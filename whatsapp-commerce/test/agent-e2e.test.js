@@ -45,7 +45,12 @@ test('agent mode end-to-end: Dify agent searches, adds to cart and checks out vi
     assert.deepEqual(ids(r), ['p:mug']);
 
     r = await say(t, wa, 'yes two please, I will collect');
-    assert.match(r.at(-1).text, /Done! Your order WA-\d+ is placed/);
+    // the agent only prepared it: the customer sees our summary (not the model's "Done!") and must confirm
+    assert.match(r.at(-1).text, /Your order[\s\S]*White Mug × 2[\s\S]*Shall I place this order\?/);
+    assert.deepEqual(r.at(-1).buttons.map((b) => b.id), ['act_yes', 'act_no']);
+    assert.ok(!r.some((m) => /Done!/.test(m.text || '')));
+    assert.equal(listOrders(t.id, { waId: wa }).length, 0, 'nothing placed before the yes');
+    r = await say(t, wa, 'yes');
     const [o] = listOrders(t.id, { waId: wa });
     assert.equal(o.subtotal, 17);
     assert.equal(o.customer_name, 'Sam');
