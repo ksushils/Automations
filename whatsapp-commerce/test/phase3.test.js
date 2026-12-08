@@ -108,3 +108,37 @@ test("actions mode: the assistant-mode line \"you can't add items to the basket\
   assert.doesNotMatch(agent, /can't add items to the basket|tap the product in the list below/);
   assert.match(agent, /add_to_cart: needs product_id/);
 });
+
+test('improvement round 1: set_quantity, compare by name, no English upsell in other languages or after diet questions', async () => {
+  const t = withCap();
+  const tenant = tenants.getTenant(t.id);
+  const w = '447700904050';
+  await runTool({ tenant, waId: w }, 'add_to_cart', { product_id: 'mug', quantity: 1 });
+  let r = await runTool({ tenant, waId: w }, 'set_quantity', { line: 1, quantity: 2 });
+  assert.match(r.cart, /White Mug.*2|2.*White Mug/);
+  assert.match((await runTool({ tenant, waId: w }, 'set_quantity', { line: 3, quantity: 1 })).error, /no line 3/);
+  r = await runTool({ tenant, waId: w }, 'set_quantity', { line: 1, quantity: 0 });
+  assert.equal(r.subtotal, '£0.00');
+  const cmp = await runTool({ tenant, waId: w }, 'compare_products', { product_ids: ['White Mug', 'Baseball Cap'] });
+  assert.deepEqual(cmp.compare.map((p) => p.title), ['White Mug', 'Baseball Cap']);
+  const { looksEnglish, promoMoment } = await import('../src/promote.js');
+  assert.equal(looksEnglish('¿Y sin gluten?'), false);
+  assert.equal(looksEnglish('do you have vegetarian pizzas?'), true);
+  const S = { promote: { enabled: true } };
+  const conv = { data: { promo: { turns: 5, n: 0, at: -99, ids: [] } }, cart: [] };
+  assert.equal(promoMoment(structuredClone(conv), S, { text: 'what time do you close?' }), true);
+  assert.equal(promoMoment(structuredClone(conv), S, { text: 'is it gluten free?' }), false);
+  assert.equal(promoMoment(structuredClone(conv), S, { text: '¿A qué hora cerráis?' }), false);
+});
+
+test('the safe line goes before a closing question, not after it', async () => {
+  const { checkClaims, SAFE_LINE } = await import('../src/ai/claims.js');
+  const r = await checkClaims('We offer free returns.\n\nWould you like to order?', 'Returns accepted within 14 days if unused.', { ask: async () => '{"results":["contradicted"]}' });
+  assert.equal(r.answer, `${SAFE_LINE}\n\nWould you like to order?`);
+});
+
+test('a claimed basket change that did not happen is replaced by the real basket (actions mode too)', async () => {
+  const { FAKE_CART_CHANGE } = await import('../src/bot/engine.js');
+  for (const s of ["I'll set the Margherita back to 1 small pizza, so your total is £9.00.", "I'll update that for you. Your cart will have 2 small Margherita pizzas", "I've removed the mug."]) assert.ok(FAKE_CART_CHANGE.test(s), s);
+  for (const s of ['Would you like me to add a mug?', 'We have a White Mug for £8.50.']) assert.ok(!FAKE_CART_CHANGE.test(s), s);
+});

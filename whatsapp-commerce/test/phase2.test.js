@@ -74,7 +74,9 @@ test('claim checker: finds policy claims, passes ones found in the sources, remo
   assert.deepEqual(r.removed, ['We offer free returns on everything.']);
   assert.ok(!/free returns/.test(r.answer));
   assert.match(r.answer, /Yes, we deliver to Leeds\./);
-  assert.ok(r.answer.endsWith(SAFE_LINE));
+  assert.ok(r.answer.endsWith(`${SAFE_LINE}
+
+What size would you like?`), r.answer); // a closing question stays last
 
   const broken = await checkClaims(answer, '', { ask: async () => { throw new Error('timeout'); } });
   assert.equal(broken.answer, answer, 'a failed check never changes the answer');

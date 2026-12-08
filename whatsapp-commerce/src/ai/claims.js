@@ -52,6 +52,11 @@ export async function checkClaims(answer, sourcesText, { ask } = {}) {
   let out = String(answer);
   for (const s of bad) out = out.replace(s, '');
   out = out.replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
-  out = out ? `${out}\n\n${SAFE_LINE}` : SAFE_LINE;
+  // keep a closing question last ("…the team can confirm it. Would you like to order?"), not before the safe line
+  const q = out.match(/(^|[.!…]\s+|\n+)([^.!?…\n]*\?)\s*$/); // the closing question sentence, if any
+  if (q) {
+    const before = out.slice(0, q.index + q[1].length).trim();
+    out = `${before ? `${before}\n\n` : ''}${SAFE_LINE}\n\n${q[2].trim()}`;
+  } else out = out ? `${out}\n\n${SAFE_LINE}` : SAFE_LINE;
   return { answer: out, removed: bad, asked: true };
 }

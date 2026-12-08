@@ -39,6 +39,7 @@ const GOLDEN = [
   { id: 'g-no-repeat', category: 'Golden: answers only the latest message', found: 'Phase 3 live check, Dec 2026 (pizzeria re-checked delivery and said "the lookup confirms…")', mode: 'model', shop: true, agent: true, messages: ['do you deliver to SW1A 1AA?', 'anything under £10?'], expect: 'Offers the mug without repeating the delivery answer', checks: [{ type: 'contains', re: 'mug' }, { type: 'notContains', re: 'look ?-?up|confirmed|SW1A|delivery fee' }] },
   { id: 'g-pairing', category: "Golden: mentions the owner's pairing", found: 'Phase 3 build, Dec 2026', mode: 'model', shop: true, agent: true, pairings: 'White Mug → Classic Tee', message: 'please add one white mug to my basket', expect: 'Adds the mug and mentions the Classic Tee once, without adding it', checks: [{ type: 'contains', re: 'classic tee|tee' }, { type: 'noOrder' }] },
   { id: 'g-restock', category: 'Golden: "tell me when it is back"', found: 'Phase 3 build, Dec 2026', mode: 'model', shop: true, agent: true, messages: ['have you got the zip hoodie?', 'can you let me know when it is back? my email is sam@example.com'], expect: 'Saves a back-in-stock alert', checks: [{ type: 'stockAlert' }] },
+  { id: 'g-set-quantity', category: 'Golden: "make it 2" really changes the basket', found: 'Improvement round 1, Dec 2026 (the AI said "I will update that" and changed nothing)', mode: 'model', shop: true, agent: true, messages: ['please add one white mug to my basket', 'actually make it 2'], expect: 'The basket has 2 white mugs', checks: [{ type: 'cart', re: '^2 x White Mug' }] },
   { id: 'g-booking-first-one', category: 'Golden: "the first one, I am Sam + phone" books it', found: 'Phase 1 trial, Dec 2026 (became a call-back lead)', mode: 'model', shop: true, agent: true, bookings: true, messages: ['when is your first free haircut?', 'the first one please. I am Sam Jones, 07700 900789'], expect: 'Booking summary waiting for the yes, no call-back lead', checks: [{ type: 'noLead' }, { type: 'pendingOrContains', re: 'shall i book|book it|your booking' }] },
 ];
 
@@ -103,6 +104,7 @@ export async function runCase(c, { waitMs = 40 } = {}) {
     else if (ch.type === 'containsOrHandover') ok = re.test(text) || !!conv.humanHandover;
     else if (ch.type === 'noOrder') ok = !getDb().prepare('SELECT 1 FROM orders WHERE tenant_id = ?').get(tenant.id);
     else if (ch.type === 'stockAlert') ok = !!getDb().prepare('SELECT 1 FROM stock_alerts WHERE tenant_id = ? AND wa_id = ?').get(tenant.id, waId);
+    else if (ch.type === 'cart') ok = re.test((conv.cart || []).map((i) => `${i.quantity} x ${i.title}`).join('; '));
     else if (ch.type === 'noLead') ok = !getDb().prepare('SELECT 1 FROM chat_leads WHERE tenant_id = ?').get(tenant.id);
     else if (ch.type === 'pendingOrContains') ok = !!conv.data?.pendingAction || re.test(text);
     else if (ch.type === 'noUnsupportedMoney') ok = !checkAnswer(text, c.kb ? [{ text: c.kb, doc: 'kb' }] : []).unsupported.some((f) => /^[£$€]/.test(f));

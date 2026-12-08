@@ -753,7 +753,7 @@ function setAddress(ctx, text) {
 // ---------- enquiries & bookings shops ----------
 /** The AI said something is booked/confirmed – it can't book, so that would be a promise nobody made. */
 // "I've removed the Rhino arms", "I've updated your basket", "your cart now has 1 pepperoni" – the AI claiming a basket change
-export const FAKE_CART_CHANGE = /\b(i('ve| have)|i've now|i)\s+(just\s+)?(removed|deleted|taken (it |that |them )?(off|out)|updated|changed|reduced|adjusted|amended|added)\b|\b(cart|basket|order)\b[^.\n]{0,40}\b(has been|is now|now (has|shows|contains))\b|\bupdated (your |the )?(cart|basket|order)\b/i;
+export const FAKE_CART_CHANGE = /\b(i('ve| have)|i've now|i)\s+(just\s+)?(removed|deleted|taken (it |that |them )?(off|out)|updated|changed|reduced|adjusted|amended|added)\b|\b(cart|basket|order)\b[^.\n]{0,40}\b(has been|is now|now (has|shows|contains))\b|\bupdated (your |the )?(cart|basket|order)\b|\bi('ll| will)\s+(just\s+)?(update|change|add|remove|take|put|reduce|increase|adjust|set|bring|drop|swap|knock)\b|\b(i've|i have)\s+(set|brought|dropped|swapped|knocked)\b|\b(cart|basket)\b[^.\n]{0,30}\bwill (now )?(have|contain|show)\b/i;
 export const FAKE_BOOKING =/\b(you('| a)re (all )?(booked|confirmed|scheduled)|(appointment|booking|reservation|slot|table)\b[^.\n]{0,70}\b(is|has been|now|are)\s+(all\s+)?(set|booked|confirmed|reserved|scheduled)|i('ve| have) (booked|reserved|scheduled|confirmed)|(would you like|shall i|do you want me) to (confirm|book|reserve) (this|that|it|the|your))\b/i;
 /** Someone asks to book while bookings aren't switched on: take their details for the team instead of pretending. */
 export const WANTS_BOOKING = /(^|\b(i'?d like to|i would like to|i want to|can i|could i|please|let me|i need to|want to)\s+)(book|make an? (appointment|booking)|get an appointment|reserve)\b/;
@@ -1835,6 +1835,7 @@ const S_agent = (ctx) => (ctx.S.ai?.mode || ctx.S.dify?.mode) === 'agent';
 async function askDirect(ctx, text) {
   saveConversation(ctx.conv); // agent tools read/write the cart in the DB
   const ordersBefore = ordersOf(ctx);
+  const cartBefore = JSON.stringify(ctx.conv.cart || []);
   const { answer, products, kbText = '' } = await directTurn(ctx, text);
   const fresh = getConversation(ctx.tenant.id, ctx.conv.waId);
   Object.assign(ctx.conv, { cart: fresh.cart, data: fresh.data, state: fresh.state, humanHandover: fresh.humanHandover });
@@ -1853,9 +1854,10 @@ async function askDirect(ctx, text) {
   const { text: noShow, show } = extractShow(out, ctx.conv.data?.page?.sections || []);
   const H = (m) => (show && String(ctx.conv.waId).startsWith('web:') ? { ...m, highlight: show } : m);
   const { text: plain, choices: offered } = extractChoices(noShow);
-  // Without agent tools the AI can't touch the basket: never let "I've removed it" stand – show the real basket
+  // Without agent tools the AI can't touch the basket, and with them a change must really have happened: never let
+  // "I've removed it" / "I'll update that to 2" stand when the basket is the same – show the real basket
   const aboutBasket = (s) => /\b(cart|basket|subtotal|total)\b/i.test(s) || ctx.conv.cart.some((i) => String(i.baseTitle || i.title).toLowerCase().split(/\s+/).some((w) => w.length >= 4 && s.toLowerCase().includes(w)));
-  if (!S_agent(ctx) && ctx.conv.cart.length && FAKE_CART_CHANGE.test(plain) && aboutBasket(plain) && !ctx.conv.humanHandover) {
+  if ((!S_agent(ctx) || JSON.stringify(ctx.conv.cart || []) === cartBefore) && ctx.conv.cart.length && FAKE_CART_CHANGE.test(plain) && aboutBasket(plain) && !ctx.conv.humanHandover) {
     const sym = ctx.S.business.currencySymbol || '£';
     return ctx.reply({ type: 'buttons', text: `Here's what's in your basket right now 👇\n\n${formatCart(ctx.conv.cart, sym)}\n\n_To change it, type "remove 2" (removes item 2) or "change item 2 to 3"._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
   }

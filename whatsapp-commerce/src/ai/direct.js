@@ -409,7 +409,10 @@ ${checkedFacts(ctx.conv)}` : "",
   if (answer && S.ai?.claimCheck !== false && !ctx.preview) {
     try {
       const toolOut = messages.filter((m) => m.role === 'tool').map((m) => m.content);
-      const sourcesText = [sheet, checkedFacts(ctx.conv), S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text), ...toolOut, ...toolOut.map(toolFacts)].filter(Boolean).join('\n');
+      // short, most relevant sources first (the checker reads the first 7,000 characters): what the customer told us
+      // (their own name / address repeated back is not a shop claim), what the tools returned, then the shop's pages
+      const said = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => `The customer said: ${m.content.slice(0, 400)}`);
+      const sourcesText = [...said, ...toolOut.map(toolFacts), checkedFacts(ctx.conv), ...toolOut.map((o) => String(o).slice(0, 1500)), sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text)].filter(Boolean).join('\n');
       const ask = async (msgs) => {
         const r = await chatCompletion({ messages: msgs, temperature: 0, maxTokens: 150 });
         bumpUsage(ctx.tenant.id, 'ai_tokens', Number(r.usage?.total_tokens) || 0);

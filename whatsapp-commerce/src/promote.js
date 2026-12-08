@@ -15,6 +15,18 @@ import { getDb } from './db.js';
 const NO_PROMO = /\b(complain|complaint|refund|wrong|broken|damaged|late|missing|never arrived|not arrived|unhappy|angry|terrible|awful|cancel|allerg|emergency|urgent|leak|injur|bereave|funeral|sorry)\b/i;
 const money = (n, sym) => `${sym}${Number(n).toFixed(2).replace(/\.00$/, '')}`;
 
+const DIET = /\b(gluten|coeliac|celiac|dairy|lactose|vegan|vegetarian|veggie|halal|kosher|intoleran\w*|allergi\w*|alergi\w*|sin gluten|sans gluten|glutenfrei|diabet\w*|pregnan\w*)/i;
+/** Rough check that a customer message is in English (other languages and scripts → false). Short / empty → true. */
+export function looksEnglish(text) {
+  const t = String(text || '');
+  if (/[¿¡]|[Ѐ-ӿ֐-ۿऀ-෿฀-๿぀-ヿ一-鿿가-힯]/.test(t)) return false;
+  const words = t.toLowerCase().match(/[a-zà-ÿ']+/g) || [];
+  if (words.length < 2) return true;
+  if (words.filter((w) => /[à-ÿ]/.test(w)).length >= 1 && !words.some((w) => /^(caf[ée]|na[iï]ve|jalape[ñn]o|cr[èe]me|pur[ée]e|fianc[ée]e?)$/.test(w))) return false;
+  const foreign = words.filter((w) => /^(que|qué|para|tienen|tenéis|tiene|hola|gracias|por|favor|una|unos|bonjour|merci|avez|vous|est|ce|pour|danke|haben|sie|ich|bitte|obrigado|voc[eê]|grazie|avete|ciao|wat|hebben|jullie)$/.test(w)).length;
+  return foreign < 2;
+}
+
 export function promoteSettings(S) {
   const P = S.promote || {};
   return {
@@ -46,6 +58,10 @@ export function promoMoment(conv, S, { text = '', answer = '', unsure = false, s
   if (st.turns < 2 || st.turns - st.at < P.gap) return false;
   if (shown || unsure || conv.humanHandover || (conv.cart || []).length) return false;
   if (NO_PROMO.test(text) || NO_PROMO.test(answer)) return false;
+  // dietary / health questions: a random "our pick" may not suit them (a pepperoni pizza after "gluten free?")
+  if (DIET.test(text) || DIET.test(answer)) return false;
+  // the suggestion is written in English: not in a chat in another language
+  if (!looksEnglish(text)) return false;
   return true;
 }
 

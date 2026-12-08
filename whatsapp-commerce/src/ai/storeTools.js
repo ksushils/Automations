@@ -31,6 +31,7 @@ export const TOOL_DEFS = Object.values(spec.paths).map(({ post }) => {
 const fn = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 const str = (description) => ({ type: 'string', description });
 export const ACTION_TOOL_DEFS = [
+  fn('set_quantity', 'Change how many of a basket item they want ("make it 2", "take one off"). line: the item\'s line number from view_cart (1 = first); quantity 0 removes it.', { line: { type: 'integer', description: 'Line number, 1 = first item' }, quantity: { type: 'integer', description: 'New quantity (0 removes the item)' } }, ['line', 'quantity']),
   fn('notify_when_back', 'The customer asked to be told when an out-of-stock product is back. Website chat: needs their email (ask for it first).', { product_id: str('Product id'), variant_id: str('Option id, if they want one option'), email: str('Their email (website chat only)') }, ['product_id']),
   fn('check_delivery', 'Check whether the shop delivers to a postcode, and the delivery fee and minimum order there.', { postcode: str('UK postcode or the address, e.g. "SW19 2AB"') }, ['postcode']),
   fn('find_slots', 'Free booking times. when: what the customer said, e.g. "Friday afternoon", "tomorrow", "12 Dec", or empty for the soonest.', { when: str('Day / time words or YYYY-MM-DD'), service: str('Service name, if the shop lists services') }),
@@ -207,7 +208,9 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
     case 'compare_products': {
       const ids = (Array.isArray(args.product_ids) ? args.product_ids : String(args.product_ids || '').split(',')).map((x) => String(x).trim()).filter(Boolean).slice(0, 4);
       if (ids.length < 2) return { error: 'give 2 to 4 product_id values from search_products' };
-      const found = (await Promise.all(ids.map((id) => store.getProduct(id).catch(() => null)))).filter(Boolean);
+      // the model sometimes passes a name or SKU instead of the id: fall back to the best search match
+      const byIdOrName = async (id) => (await store.getProduct(id).catch(() => null)) || (await store.searchProducts(id, { limit: 1 }).catch(() => []))?.[0] || null;
+      const found = [...new Map((await Promise.all(ids.map(byIdOrName))).filter(Boolean).map((p) => [String(p.id), p])).values()];
       if (found.length < 2) return { error: 'products not found – search first' };
       return { compare: found.map((p) => ({ ...brief(p, sym), description: String(p.description || '').slice(0, 500), lowest_price: money(lowest(p), sym) })), note: 'Compare only on price, stock, options and what the descriptions say. If they don\'t cover what the customer asked, say so and offer the team.' };
     }
@@ -231,6 +234,17 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       // the owner's own "goes well with" pick: the AI may mention it once
       const pair = tenant.settings.ordering?.addOns === false ? null : await pairedAddOn(tenant.settings, store, conv.cart).catch(() => null);
       return { ok: true, cart: formatCart(conv.cart, sym), subtotal: money(subtotal(conv.cart), sym), ...(pair ? { goes_well_with: { product_id: pair.id, title: pair.title, price: money(pair.price, sym), note: 'The shop suggests this with it – mention it once, briefly; never add it unless they say yes.' } } : {}) };
+    }
+    case 'set_quantity': {
+      const conv = getConversation(tenant.id, waId);
+      const i = Number(args.line) - 1;
+      const q = Math.max(0, Math.min(99, Math.floor(Number(args.quantity))));
+      if (!conv.cart[i]) return { error: `no line ${args.line} – the basket has ${conv.cart.length} item(s)`, items: conv.cart.map((x, n) => ({ line: n + 1, title: x.title, quantity: x.quantity })) };
+      if (!Number.isFinite(q)) return { error: 'quantity must be a number' };
+      if (q === 0) removeFromCart(conv.cart, i); else conv.cart[i].quantity = q;
+      conv.data.agentTask = { tool: 'set_quantity', at: Date.now() };
+      saveConversation(conv);
+      return { ok: true, cart: formatCart(conv.cart, sym) || 'empty', subtotal: money(subtotal(conv.cart), sym) };
     }
     case 'notify_when_back': {
       const p = await store.getProduct(String(args.product_id || '')).catch(() => null);
