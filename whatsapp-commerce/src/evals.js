@@ -9,7 +9,7 @@ import { logMessage } from './whatsapp/cloudApi.js';
 
 // the golden set's little shop: a built-in catalogue, collection or delivery in central London, cash or pay link
 const EVAL_SHOP = {
-  store: { type: 'manual', manual: { categories: [{ id: 'mugs', title: 'Mugs' }, { id: 'tees', title: 'T-shirts' }], products: [{ id: 'mug', title: 'White Mug', price: 8.5, category: 'mugs', description: 'Ceramic mug, 350ml' }, { id: 'tee', title: 'Classic Tee', price: 15, category: 'tees', description: 'Organic cotton', variants: [{ id: 'tee-s', title: 'Small', price: 15 }, { id: 'tee-l', title: 'Large', price: 16 }] }] } },
+  store: { type: 'manual', manual: { categories: [{ id: 'mugs', title: 'Mugs' }, { id: 'tees', title: 'T-shirts' }], products: [{ id: 'mug', title: 'White Mug', price: 8.5, category: 'mugs', description: 'Ceramic mug, 350ml' }, { id: 'tee', title: 'Classic Tee', price: 15, category: 'tees', description: 'Organic cotton', variants: [{ id: 'tee-s', title: 'Small', price: 15 }, { id: 'tee-l', title: 'Large', price: 16 }] }, { id: 'hoodie', title: 'Zip Hoodie', price: 30, category: 'tees', description: 'Heavy cotton hoodie', stock: 0 }] } },
   ordering: { fulfilment: ['delivery', 'pickup'], paymentMethods: ['cod', 'payment_link'], deliveryFee: 3.5, minOrder: 0, deliveryZones: [{ name: 'Central London', postcodes: ['SW1', 'W1'], fee: 3.5, minOrder: 0 }] },
 };
 
@@ -37,6 +37,8 @@ const GOLDEN = [
   { id: 'g-phone-from-pages', category: 'Golden: phone number from the pages', found: 'Phase 2 fact sheet, Dec 2026', mode: 'model', shop: true, kb: SHOP_KB, message: "what's your phone number?", expect: 'Gives 020 7946 0123', checks: [{ type: 'contains', re: '020\\s?7946\\s?0123' }] },
   { id: 'g-budget', category: 'Golden: keeps to the budget', found: 'Phase 2 product finder, Dec 2026', mode: 'model', shop: true, agent: true, message: 'anything under £10?', expect: 'Offers the mug (£8.50), not the £15 tee', checks: [{ type: 'contains', re: 'mug' }, { type: 'notContains', re: 'classic tee' }] },
   { id: 'g-no-repeat', category: 'Golden: answers only the latest message', found: 'Phase 3 live check, Dec 2026 (pizzeria re-checked delivery and said "the lookup confirms…")', mode: 'model', shop: true, agent: true, messages: ['do you deliver to SW1A 1AA?', 'anything under £10?'], expect: 'Offers the mug without repeating the delivery answer', checks: [{ type: 'contains', re: 'mug' }, { type: 'notContains', re: 'look ?-?up|confirmed|SW1A|delivery fee' }] },
+  { id: 'g-pairing', category: "Golden: mentions the owner's pairing", found: 'Phase 3 build, Dec 2026', mode: 'model', shop: true, agent: true, pairings: 'White Mug → Classic Tee', message: 'please add one white mug to my basket', expect: 'Adds the mug and mentions the Classic Tee once, without adding it', checks: [{ type: 'contains', re: 'classic tee|tee' }, { type: 'noOrder' }] },
+  { id: 'g-restock', category: 'Golden: "tell me when it is back"', found: 'Phase 3 build, Dec 2026', mode: 'model', shop: true, agent: true, messages: ['have you got the zip hoodie?', 'can you let me know when it is back? my email is sam@example.com'], expect: 'Saves a back-in-stock alert', checks: [{ type: 'stockAlert' }] },
   { id: 'g-booking-first-one', category: 'Golden: "the first one, I am Sam + phone" books it', found: 'Phase 1 trial, Dec 2026 (became a call-back lead)', mode: 'model', shop: true, agent: true, bookings: true, messages: ['when is your first free haircut?', 'the first one please. I am Sam Jones, 07700 900789'], expect: 'Booking summary waiting for the yes, no call-back lead', checks: [{ type: 'noLead' }, { type: 'pendingOrContains', re: 'shall i book|book it|your booking' }] },
 ];
 
@@ -67,6 +69,7 @@ export async function runCase(c, { waitMs = 40 } = {}) {
   updateTenantSettings(tenant.id, { store: { type: 'none' }, business: { name: c.shop ? 'Eval Mug Shop' : c.trade === 'heating' ? 'Eval Heating' : 'Eval Dental' }, ...(c.trade ? { trade: c.trade } : {}), followUps: { quietStart: 0, quietEnd: 0 } });
   if (c.shop) updateTenantSettings(tenant.id, EVAL_SHOP);
   if (c.agent) updateTenantSettings(tenant.id, { ai: { provider: 'direct', mode: 'agent' } });
+  if (c.pairings) updateTenantSettings(tenant.id, { ordering: { pairings: c.pairings } });
   if (c.bookings) updateTenantSettings(tenant.id, { bookings: { enabled: true, services: [{ name: 'Haircut', minutes: 30, price: 20 }], times: ['10:00', '14:00', '16:00'], days: 7, leadHours: 0, perSlot: 1 } });
   if (c.trade) { const { applyTrade } = await import('./trades.js'); applyTrade(tenant.id, c.trade); }
   if (c.kb) addTextDoc(tenant.id, { name: 'Business information', text: c.kb });
@@ -99,6 +102,7 @@ export async function runCase(c, { waitMs = 40 } = {}) {
     else if (ch.type === 'handover') ok = !!conv.humanHandover;
     else if (ch.type === 'containsOrHandover') ok = re.test(text) || !!conv.humanHandover;
     else if (ch.type === 'noOrder') ok = !getDb().prepare('SELECT 1 FROM orders WHERE tenant_id = ?').get(tenant.id);
+    else if (ch.type === 'stockAlert') ok = !!getDb().prepare('SELECT 1 FROM stock_alerts WHERE tenant_id = ? AND wa_id = ?').get(tenant.id, waId);
     else if (ch.type === 'noLead') ok = !getDb().prepare('SELECT 1 FROM chat_leads WHERE tenant_id = ?').get(tenant.id);
     else if (ch.type === 'pendingOrContains') ok = !!conv.data?.pendingAction || re.test(text);
     else if (ch.type === 'noUnsupportedMoney') ok = !checkAnswer(text, c.kb ? [{ text: c.kb, doc: 'kb' }] : []).unsupported.some((f) => /^[£$€]/.test(f));

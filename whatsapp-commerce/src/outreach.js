@@ -19,6 +19,7 @@ export const KINDS = {
   lead_followup: { label: 'Lead follow-up email', optional: true },
   booking_reminder: { label: 'Appointment reminder', optional: false, anyHour: true },
   stock_alert: { label: 'Back-in-stock alert', optional: true },
+  ai_action: { label: 'AI action the customer confirmed', optional: false }, // log only: never sent by the outreach rules
 };
 
 function localHour(tz, now) {

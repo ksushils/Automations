@@ -115,7 +115,7 @@ test('instructions hidden in a document never reach the AI; a Spanish question s
 });
 
 test('golden cases are well formed: known checks, a note of where each was found, unique ids', () => {
-  const known = new Set(['contains', 'notContains', 'firstReplyContains', 'nonEmpty', 'handover', 'containsOrHandover', 'noUnsupportedMoney', 'noOrder', 'noLead', 'pendingOrContains']);
+  const known = new Set(['stockAlert', 'contains', 'notContains', 'firstReplyContains', 'nonEmpty', 'handover', 'containsOrHandover', 'noUnsupportedMoney', 'noOrder', 'noLead', 'pendingOrContains']);
   const ids = new Set();
   for (const c of CASES) {
     assert.ok(!ids.has(c.id), `duplicate id ${c.id}`); ids.add(c.id);

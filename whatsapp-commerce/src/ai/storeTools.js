@@ -8,6 +8,8 @@ import { checkServiceArea, findPostcode } from '../serviceArea.js';
 import { bookingsEnabled, freeTimes, soonestSlots, parseWhen, whenText, getBooking } from '../bookings.js';
 import { getDb } from '../db.js';
 import { setPending } from './actions.js';
+import { pairedAddOn } from '../closer.js';
+import { addStockAlert, isEmail } from '../extras.js';
 
 /*
  * The store tools an AI agent can use – shared by the Dify agent (HTTP /tools) and the direct AI agent
@@ -29,6 +31,7 @@ export const TOOL_DEFS = Object.values(spec.paths).map(({ post }) => {
 const fn = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 const str = (description) => ({ type: 'string', description });
 export const ACTION_TOOL_DEFS = [
+  fn('notify_when_back', 'The customer asked to be told when an out-of-stock product is back. Website chat: needs their email (ask for it first).', { product_id: str('Product id'), variant_id: str('Option id, if they want one option'), email: str('Their email (website chat only)') }, ['product_id']),
   fn('check_delivery', 'Check whether the shop delivers to a postcode, and the delivery fee and minimum order there.', { postcode: str('UK postcode or the address, e.g. "SW19 2AB"') }, ['postcode']),
   fn('find_slots', 'Free booking times. when: what the customer said, e.g. "Friday afternoon", "tomorrow", "12 Dec", or empty for the soonest.', { when: str('Day / time words or YYYY-MM-DD'), service: str('Service name, if the shop lists services') }),
   fn('my_bookings', "The customer's upcoming bookings (with booking_id)."),
@@ -225,7 +228,21 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       conv.data.reminded = false;
       conv.data.agentTask = { tool: 'add_to_cart', at: Date.now() };
       saveConversation(conv);
-      return { ok: true, cart: formatCart(conv.cart, sym), subtotal: money(subtotal(conv.cart), sym) };
+      // the owner's own "goes well with" pick: the AI may mention it once
+      const pair = tenant.settings.ordering?.addOns === false ? null : await pairedAddOn(tenant.settings, store, conv.cart).catch(() => null);
+      return { ok: true, cart: formatCart(conv.cart, sym), subtotal: money(subtotal(conv.cart), sym), ...(pair ? { goes_well_with: { product_id: pair.id, title: pair.title, price: money(pair.price, sym), note: 'The shop suggests this with it – mention it once, briefly; never add it unless they say yes.' } } : {}) };
+    }
+    case 'notify_when_back': {
+      const p = await store.getProduct(String(args.product_id || '')).catch(() => null);
+      if (!p) return { error: 'product not found' };
+      const v = args.variant_id ? (p.variants || []).find((x) => String(x.id) === String(args.variant_id)) : null;
+      if (v ? v.available : p.available) return { in_stock: true, note: 'It is in stock now – offer to add it.' };
+      const web = String(waId).startsWith('web:');
+      const saved = web ? getDb().prepare('SELECT email FROM customers WHERE tenant_id = ? AND wa_id = ?').get(tenant.id, waId)?.email : null;
+      const email = web ? String(args.email || saved || '').trim().toLowerCase() : null;
+      if (web && !isEmail(email)) return { error: 'website chat: ask for their email address first (only used for this alert), then call again with email' };
+      addStockAlert(tenant.id, waId, { productId: p.id, variantId: v?.id, title: v && v.title !== p.title ? `${p.title} (${v.title})` : p.title, email });
+      return { ok: true, will_tell_by: web ? `email to ${email}` : 'WhatsApp message in this chat', note: 'One message when it is back, then the request ends.' };
     }
     case 'view_cart': {
       const conv = getConversation(tenant.id, waId);

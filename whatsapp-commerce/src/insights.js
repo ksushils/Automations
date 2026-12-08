@@ -94,6 +94,17 @@ export function valueReport(tenantId, month) {
   const rated = d.prepare(`SELECT SUM(score = 3) AS great, SUM(score = 2) AS ok, SUM(score = 1) AS bad FROM chat_ratings WHERE ${win}`).get(tenantId, start, end);
   const reviews = d.prepare("SELECT COUNT(*) AS n FROM orders WHERE tenant_id = ? AND review_status = 'sent' AND review_sent_at >= ? AND review_sent_at < ?").get(tenantId, start, end).n;
 
+  // what the AI did for customers (each one confirmed by the customer), what they asked that it couldn't answer, and
+  // which out-of-stock items people are waiting for
+  const acts = d.prepare(`SELECT ref, status, COUNT(*) AS n FROM automation_log WHERE ${win} AND kind = 'ai_action' GROUP BY ref, status`).all(tenantId, start, end);
+  const aiActions = { done: 0, declined: 0, failed: 0, byKind: {} };
+  for (const a of acts) {
+    aiActions[a.status] = (aiActions[a.status] || 0) + a.n;
+    if (a.status === 'done') aiActions.byKind[a.ref] = (aiActions.byKind[a.ref] || 0) + a.n;
+  }
+  const topUnanswered = d.prepare(`SELECT question, COUNT(*) AS n FROM unanswered WHERE ${win} AND status = 'open' GROUP BY lower(trim(question)) ORDER BY n DESC, MAX(id) DESC LIMIT 3`).all(tenantId, start, end).map((r) => ({ question: String(r.question).slice(0, 120), times: r.n }));
+  const restock = d.prepare("SELECT title, COUNT(*) AS n FROM stock_alerts WHERE tenant_id = ? AND notified_at IS NULL GROUP BY product_id ORDER BY n DESC LIMIT 3").all(tenantId).map((r) => ({ title: r.title, waiting: r.n }));
+
   const hoursSaved = round2((botReplies * minutesPerReply) / 60);
   const staffValue = round2(hoursSaved * hourlyRate);
   const recovered = round2(recoveredCarts.v + checkoutValue + chased.v);
@@ -126,6 +137,9 @@ export function valueReport(tenantId, month) {
     plan: { label: plan.label, priceGbp: plan.priceGbp },
     roi,
     unanswered,
+    topUnanswered,
+    aiActions,
+    restock,
     reviewRequests: reviews,
     leads: { count: leads.n || 0, callbacks: leads.calls || 0 },
     bookings,
@@ -158,8 +172,15 @@ export function reportText(r, shopName) {
   if (r.links?.linksClicked) lines.push(`🔗 ${r.links.linksClicked} shop links opened from the chat${r.links.checkoutsStarted ? `, ${r.links.checkoutsStarted} checkouts started` : ''}`);
   if (r.recovered) lines.push(`💷 ${money(r.recovered, s)} recovered from abandoned carts and payment reminders`);
   if (r.reviewRequests) lines.push(`⭐ ${r.reviewRequests} review requests sent`);
+  if (r.aiActions?.done) {
+    const names = { checkout: ['order', 'orders'], book: ['booking', 'bookings'], move_booking: ['booking moved', 'bookings moved'], cancel_booking: ['booking cancelled', 'bookings cancelled'], enquiry: ['enquiry sent to you', 'enquiries sent to you'], payment_link: ['payment link sent', 'payment links sent'] };
+    const kinds = Object.entries(r.aiActions.byKind).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${(names[k] || [k, k])[n === 1 ? 0 : 1]}`).join(', ');
+    const declined = r.aiActions.declined === 1 ? 'once the customer changed their mind' : `${r.aiActions.declined} times the customer changed their mind`;
+    lines.push(`✅ ${r.aiActions.done} ${r.aiActions.done === 1 ? 'thing' : 'things'} done for customers by the AI, each confirmed by the customer first (${kinds})${r.aiActions.declined ? `; ${declined}` : ''}`);
+  }
+  if (r.restock?.length) lines.push(`🔔 Customers waiting for restocks: ${r.restock.map((x) => `${x.title} (${x.waiting})`).join(', ')}`);
   if (r.roi && r.month !== 'week') lines.push('', `Your ${r.plan.label} plan costs £${r.plan.priceGbp}/month. This month the assistant returned about *${r.roi}×* that.`);
-  if (r.unanswered) lines.push('', `❓ ${r.unanswered} questions it couldn't answer – add the answers on the Knowledge base tab and it will know next time.`);
+  if (r.unanswered) lines.push('', `❓ ${r.unanswered} questions it couldn't answer – add the answers on the Knowledge base tab and it will know next time.`, ...(r.topUnanswered || []).map((q) => `   • "${q.question}"${q.times > 1 ? ` (asked ${q.times} times)` : ''}`));
   lines.push('', `(Staff time counts ${r.assumptions.minutesPerReply} minutes per reply at ${s}${r.assumptions.hourlyRate}/hour – change these in Settings.)`);
   return lines.join('\n');
 }
@@ -308,7 +329,7 @@ export async function runWeeklyDigests(now = new Date()) {
     if (!r || !r.chats) continue;
     const text = reportText(r, t.settings.business?.name || t.name);
     emailShop(t, `Your assistant last week: ${r.chats} chats, ${r.leads.count} leads${r.orders.count ? `, ${r.orders.count} orders` : ''}`, text, { button: 'See the details' }).catch(() => {});
-    const short = `📊 Last week: ${r.chats} chats, ${r.handledByBot} handled by the assistant, ${r.leads.count} leads, ${r.bookings} bookings${r.orders.count ? `, ${r.orders.count} orders (${money(r.orders.value, r.sym)})` : ''}. ${r.afterHoursChats} out of hours.`;
+    const short = `📊 Last week: ${r.chats} chats, ${r.handledByBot} handled by the assistant, ${r.leads.count} leads, ${r.bookings} bookings${r.orders.count ? `, ${r.orders.count} orders (${money(r.orders.value, r.sym)})` : ''}. ${r.afterHoursChats} out of hours.${r.aiActions?.done ? ` ${r.aiActions.done} orders/bookings/enquiries done by the AI (each confirmed by the customer).` : ''}${r.topUnanswered?.length ? ` Top unanswered: "${r.topUnanswered[0].question}".` : ''}`;
     for (const s of t.settings.notifications?.staffWaIds || []) notify(t, String(s).replace(/\D/g, ''), { type: 'text', text: short }, null).catch(() => {});
     sent++;
   }

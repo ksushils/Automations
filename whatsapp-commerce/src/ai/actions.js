@@ -53,9 +53,18 @@ export function pendingMessage(p) {
 }
 
 /** The customer said no: drop it. */
+/** One line in the automation log per AI action the customer said yes or no to (the weekly report counts them). */
+export function logAction(ctx, kind, status, detail = null) {
+  try {
+    getDb().prepare("INSERT INTO automation_log (tenant_id, wa_id, kind, ref, status, channel, detail) VALUES (?, ?, 'ai_action', ?, ?, 'chat', ?)")
+      .run(ctx.tenant.id, ctx.conv.waId, String(kind || 'action'), status, detail ? String(detail).slice(0, 300) : null);
+  } catch (e) { console.warn('[ai action log]', e.message); }
+}
+
 export function declinePending(ctx) {
   const p = pendingAction(ctx.conv);
   delete ctx.conv.data.pendingAction;
+  if (p) logAction(ctx, p.kind, 'declined', p.summary);
   const what = { checkout: 'No order has been placed', book: 'Nothing has been booked', move_booking: 'Your booking stays as it was', cancel_booking: 'Your booking is kept', enquiry: 'Nothing has been sent', payment_link: 'No link has been sent' }[p?.kind] || 'Nothing has been done';
   return ctx.reply({ type: 'text', text: `No problem – ${what}. What would you like to change?` });
 }
@@ -66,6 +75,7 @@ export async function runPending(ctx) {
   delete ctx.conv.data.pendingAction;
   if (!p) return ctx.reply({ type: 'text', text: 'Sorry, that has expired. Tell me again what you would like and I’ll set it up.' });
   const a = p.args || {};
+  if (p.kind !== 'checkout') logAction(ctx, p.kind, 'done', p.summary); // checkout is logged below, once we know it went through
   switch (p.kind) {
     case 'checkout': {
       // the order tools work on the stored conversation: save ours first, reload afterwards
@@ -74,6 +84,7 @@ export async function runPending(ctx) {
       const fresh = getConversation(ctx.tenant.id, ctx.conv.waId);
       Object.assign(ctx.conv, { cart: fresh.cart, data: fresh.data, state: fresh.state });
       delete ctx.conv.data.pendingAction;
+      logAction(ctx, 'checkout', r.ok ? 'done' : 'failed', r.ok ? `Order ${r.order}` : r.error);
       if (r.ok) { if (!r.sent) ctx.reply({ type: 'text', text: `✅ Order *${r.order}* placed. Thank you!` }); return true; }
       return ctx.reply({ type: 'buttons', text: `Sorry, I couldn't place the order: ${String(r.error || '').replace(/^could not create order: /, '')}`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'cart', title: '🛒 View basket' }] });
     }

@@ -123,6 +123,8 @@ export function buildAgentPrompt(tenant) {
     .replace(/- Only mention products[\s\S]*?typing \*menu\*\.\n/, '- Never invent products, prices, stock, discounts or delivery times – always look them up with search_products / get_product first.\n')
     .replace(/- When products match[\s\S]*?order 👇"\.\n/, '')
     .replace(/- To buy:[\s\S]*?\*order status\*\.\n/, '')
+    // the assistant-mode line "You can't add items to the basket yourself" contradicted add_to_cart: agents then refused to add
+    .replace(/- You can't add items to the basket yourself[^\n]*\n/, '')
     .replace(/Add \[HANDOVER\] at the end of your reply only when/, 'Call the handover tool only when');
   return `${base}
 Tools (you can browse, build the cart and place orders yourself):
@@ -132,6 +134,8 @@ Tools (you can browse, build the cart and place orders yourself):
 - view_cart / remove_from_cart: manage the cart.
 - checkout: when the customer wants to order (items, delivery or collection, name + full address for delivery, payment method known). It does NOT place the order: the customer is shown a summary with a confirm button, and only their yes places it.
 - Budgets ("something under £50"): search_products with max_price (and min_price). "Which is better / what's the difference": compare_products, then advise from what the details say.
+- notify_when_back: they want to know when an out-of-stock item is back (website chat: ask for their email first).
+- add_to_cart may return goes_well_with (the shop's own suggestion): mention it once, in a few words – never add it unless they say yes.
 - check_delivery: "do you deliver to …" – look it up, never guess fees or areas (a postcode under "Already looked up in this chat" needs no new look-up).
 - Answer only the customer's latest message: don't repeat or re-confirm what you already told them, and never mention tools, look-ups or checks.
 - find_slots / book / my_bookings / move_booking / cancel_booking: real booking times. Only offer times find_slots gave you.

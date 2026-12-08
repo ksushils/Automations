@@ -46,10 +46,14 @@ export function stockEmailText(ctx, text) {
   return ctx.reply({ type: 'text', text: `🔔 Done! I'll email ${v.toLowerCase()} as soon as *${a.title}* is back in stock.` });
 }
 
-function saveAlert(ctx, a) {
-  const exists = getDb().prepare('SELECT 1 FROM stock_alerts WHERE tenant_id = ? AND wa_id = ? AND product_id = ? AND notified_at IS NULL').get(ctx.tenant.id, ctx.conv.waId, String(a.productId));
-  if (!exists) getDb().prepare('INSERT INTO stock_alerts (tenant_id, wa_id, product_id, variant_id, title, email) VALUES (?, ?, ?, ?, ?, ?)').run(ctx.tenant.id, ctx.conv.waId, String(a.productId), a.variantId || null, String(a.title).slice(0, 200), a.email || null);
+function saveAlert(ctx, a) { addStockAlert(ctx.tenant.id, ctx.conv.waId, a); }
+/** One "tell me when it's back" request (the customer asked for it); a second ask for the same item is ignored. */
+export function addStockAlert(tenantId, waId, a) {
+  const exists = getDb().prepare('SELECT 1 FROM stock_alerts WHERE tenant_id = ? AND wa_id = ? AND product_id = ? AND notified_at IS NULL').get(tenantId, waId, String(a.productId));
+  if (!exists) getDb().prepare('INSERT INTO stock_alerts (tenant_id, wa_id, product_id, variant_id, title, email) VALUES (?, ?, ?, ?, ?, ?)').run(tenantId, waId, String(a.productId), a.variantId || null, String(a.title).slice(0, 200), a.email || null);
+  return !exists;
 }
+export { isEmail };
 
 /** Hourly: tell people whose product is back. Alerts older than 90 days lapse. */
 export async function runStockAlerts() {

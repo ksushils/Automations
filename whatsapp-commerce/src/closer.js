@@ -84,6 +84,43 @@ export function boughtTogether(db, tenantId, cartIds = [], { min = 2 } = {}) {
   return best && best[1] >= min ? best[0] : null;
 }
 
+/**
+ * The owner's own "goes well with" pairs (settings.ordering.pairings), one per line in plain words:
+ *   Margherita pizza → Garlic bread, Coke
+ * ("->", "=>", "=", ":" work too). → [{ when, add: [..] }] in lower case.
+ */
+export function parsePairings(text) {
+  return String(text || '').split(/\r?\n/).map((line) => {
+    const m = line.match(/^\s*(.+?)\s*(?:→|->|=>|=|:)\s*(.+?)\s*$/);
+    if (!m) return null;
+    const add = m[2].split(/\s*[,;]\s*|\s+(?:and|or)\s+/i).map((s) => s.trim().toLowerCase()).filter(Boolean).slice(0, 5);
+    return add.length ? { when: m[1].trim().toLowerCase(), add } : null;
+  }).filter(Boolean).slice(0, 100);
+}
+
+const sameish = (a, b) => { a = String(a || '').toLowerCase(); b = String(b || '').toLowerCase(); return !!a && !!b && (a.includes(b) || b.includes(a)); };
+
+/**
+ * The add-on the owner chose for what's in the basket (the item added last counts first), as a product that is in
+ * stock and not in the basket yet – or null. Owner pairs come before the order-history guess.
+ */
+export async function pairedAddOn(S, store, cart = []) {
+  const rules = parsePairings(S?.ordering?.pairings);
+  if (!rules.length || !cart.length || !store?.searchProducts) return null;
+  const titles = cart.map((i) => String(i.title || '').replace(/\s*\([^)]*\)\s*$/, '')); // "Classic Tee (Large)" → "Classic Tee"
+  for (const title of [...titles].reverse()) {
+    for (const r of rules.filter((x) => sameish(title, x.when))) {
+      for (const want of r.add) {
+        if (titles.some((t) => sameish(t, want))) continue; // already in the basket
+        const found = await store.searchProducts(want, { limit: 5 }).catch(() => []);
+        const p = (found || []).find((x) => sameish(x.title, want) && x.available !== false && !cart.some((i) => String(i.productId) === String(x.id)));
+        if (p) return p;
+      }
+    }
+  }
+  return null;
+}
+
 export function thinkingButtons(topic = 'general', { web = false } = {}) {
   return [
     { id: `lead:email:${String(topic).slice(0, 40)}`, title: '📩 Email me details' },

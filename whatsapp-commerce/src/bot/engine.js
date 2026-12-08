@@ -22,7 +22,7 @@ import { applyWho, loginHello, orderProof, tameName, chatLinkToken } from '../id
 import { RETURN_INTENT, returnsOn, returnAction, returnText } from '../returns.js';
 import { groupsFor, groupMessage, pickExtra, typedExtras, extrasTotal, extrasLabel } from './addons.js';
 import { promoteAfterAnswer } from '../promote.js';
-import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether } from '../closer.js';
+import { contactIn, WANTS_TO_PROCEED, THINKING, proceedButtons, thinkingButtons, boughtTogether, pairedAddOn } from '../closer.js';
 import { captureLead } from '../leads.js';
 import { readSourceTag } from '../printKit.js';
 import { voucherSettings, referralValue, referralCode, findVoucher } from '../rewards.js';
@@ -388,9 +388,12 @@ async function addPending(ctx, qty) {
   ctx.conv.data.reminded = false;
   ctx.conv.state = 'idle';
   const sym = ctx.S.business.currencySymbol || '£';
-  // one add-on, only from what this shop's customers really buy together (no suggestion when there's no history)
-  const addOnId = ctx.S.ordering?.addOns === false ? null : boughtTogether(getDb(), ctx.tenant.id, ctx.conv.cart.map((i) => i.productId));
-  const addOn = addOnId ? await ctx.store.getProduct(addOnId).catch(() => null) : null;
+  // one add-on: the owner's own "goes well with" pick first, else what this shop's customers really buy together
+  // (no suggestion when there's neither)
+  const addOnsOn = ctx.S.ordering?.addOns !== false;
+  const owned = addOnsOn ? await pairedAddOn(ctx.S, ctx.store, ctx.conv.cart).catch(() => null) : null;
+  const addOnId = owned || !addOnsOn ? null : boughtTogether(getDb(), ctx.tenant.id, ctx.conv.cart.map((i) => i.productId));
+  const addOn = owned || (addOnId ? await ctx.store.getProduct(addOnId).catch(() => null) : null);
   const offer = addOn && addOn.available !== false ? addOn : null;
   // "no onions?" – told once per chat, the first time something goes in the basket
   const noteHint = itemNotesOn(ctx.S) && !ctx.conv.data.noteHint ? (foodShop(ctx.S) ? '\n_📝 Any changes, like *no onions*? Just type *note* and your request._' : '\n_📝 A request for this item? Just type *note* and your request._') : '';
@@ -1500,7 +1503,8 @@ async function handleText(ctx, raw) {
     const contact = contactIn(text);
     // the agent is in the middle of a booking or an order (it just offered times / filled the basket): "the first one,
     // I'm Sam 07700 900123" is the name for THAT – let the agent book it, don't turn it into a call-back request
-    const agentBusy = S_agent(ctx) && Date.now() - Number(ctx.conv.data.agentTask?.at || 0) < 15 * 60 * 1000;
+    // "let me know when it's back, sam@x.com" is a back-in-stock request the agent can save (notify_when_back), not a call-back
+    const agentBusy = S_agent(ctx) && (Date.now() - Number(ctx.conv.data.agentTask?.at || 0) < 15 * 60 * 1000 || RESTOCK_ASK.test(text));
     if (contact && (contact.phone || contact.email) && !agentBusy) {
       // what they asked for goes with the lead (the details line alone – "Tom, tom@x.com" – tells the team nothing)
       const asked = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'in' AND created_at >= datetime('now', '-2 hours') ORDER BY id DESC LIMIT 6").all(ctx.tenant.id, ctx.conv.waId)
@@ -1802,7 +1806,9 @@ async function namedProducts(ctx, out, candidates) {
 }
 /** How many orders this customer has (to tell whether one was really placed during an AI turn). */
 const ordersOf = (ctx) => getDb().prepare('SELECT COUNT(*) AS n FROM orders WHERE tenant_id = ? AND wa_id = ?').get(ctx.tenant.id, ctx.conv.waId).n;
-export const FAKE_ORDER = /\b(your order|order (number |ref(erence)? |no\.? )?\*?#?(WA-?\d+|\d{3,}))\*?\b[^.\n]{0,60}\b(is|has been|was|'s)\s+(now\s+)?(placed|confirmed|submitted|on its way|being prepared|received|booked in)\b|\bi('ve| have) (placed|submitted|put through|confirmed|sent through) (your|the|this) order\b|\border (has been |is )?(placed|confirmed|submitted)\b/i;
+/** "Let me know when it's back", "notify me when it's in stock" – a back-in-stock request. */
+export const RESTOCK_ASK = /\b(back in stock|in stock again|available again|restock(ed)?|when (it'?s|it is|they'?re|they are|that'?s|this is) back|(let me know|tell me|notify me|message me|email me|text me) (when|if|once) (it|they|that|this|the \w+)\b[^.?!]{0,30}\b(back|in stock|available|arrives?|comes? in))/i;
+export const FAKE_ORDER =/\b(your order|order (number |ref(erence)? |no\.? )?\*?#?(WA-?\d+|\d{3,}))\*?\b[^.\n]{0,60}\b(is|has been|was|'s)\s+(now\s+)?(placed|confirmed|submitted|on its way|being prepared|received|booked in)\b|\bi('ve| have) (placed|submitted|put through|confirmed|sent through) (your|the|this) order\b|\border (has been |is )?(placed|confirmed|submitted)\b/i;
 /** An order-status answer about one of THEIR orders: the number it cites is theirs, or (no number) they ordered this week. */
 function aboutRealOrder(ctx, text) {
   const refs = [...String(text).matchAll(/\b(WA-?\d+|#\d{3,})\b/gi)].map((m) => m[1].toUpperCase().replace(/^#/, '').replace(/^WA(\d)/, 'WA-$1'));
