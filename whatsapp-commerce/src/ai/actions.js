@@ -120,3 +120,17 @@ async function sendPaymentLink(ctx, orderId) {
   if (!url) return ctx.reply({ type: 'buttons', text: "Sorry, I couldn't make a payment link just now. Our team will send you one.", buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
   return ctx.reply({ type: 'cta', text: `💳 Order *${o.store_order_name}* – ${money(o.subtotal, S.business.currencySymbol || '£')}\nPay securely here:`, buttonText: 'Pay now', url });
 }
+/** They asked for a person in so many words, or an order went wrong – a handover with no extra question (engine.js, storeTools.js). */
+export const asksForPerson = (s) => /\b(human|real person|a person|some(one|body) (from|on|at)|member of (staff|the team)|staff|your team|the team|an? agent|manager|owner|speak (to|with)|talk (to|with)|call me|ring me|call ?back|never arrived|not arrived|hasn'?t arrived|missing|damaged|broken|wrong order)\b/i.test(String(s || ''));
+/**
+ * May the assistant hand this chat to a person now? Yes when they asked for one, or said yes to our offer of one
+ * ("Would you like me to pass this to the team?" → "yes please"). Reads this chat's last message each way.
+ */
+export function handoverAsked(tenantId, waId, text) {
+  if (asksForPerson(text)) return true;
+  if (!isYes(text)) return false;
+  const row = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1").get(tenantId, waId);
+  let said = '';
+  try { const b = JSON.parse(row?.body || '{}'); said = b.text || b.body || b.interactive?.body?.text || ''; } catch { /* not JSON */ }
+  return /\b(team|someone|person|colleague|staff|human)\b/i.test(said) && /\?/.test(said);
+}

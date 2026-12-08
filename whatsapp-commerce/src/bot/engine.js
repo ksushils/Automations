@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getStore } from '../stores/index.js';
-import { emergencyNotice, shouldSendNotice } from '../safety.js';
+import { emergencyNotice, shouldSendNotice, hasCardNumber, CARD_WARNING } from '../safety.js';
 import { LEAD_STATES, leadAction, leadText, leadOffer, leadSettings, topicSummary } from '../leads.js';
 import { reorderOffer, reorder, claimHandoff, forgetMemory, rememberFacts } from '../continuity.js';
 import { siteCartFor, siteCartMessage } from '../siteCart.js';
@@ -40,7 +40,7 @@ import { alert } from '../ops.js';
 import { emailShop } from '../email.js';
 import { searchKnowledge, topicOf, topicDoc } from '../knowledge.js';
 import { recordConsent, defaultWording } from '../consent.js';
-import { pendingAction, pendingMessage, runPending, declinePending, isYes, isNo } from '../ai/actions.js';
+import { pendingAction, pendingMessage, runPending, declinePending, isYes, isNo, handoverAsked } from '../ai/actions.js';
 import { directConfigured, directTurn, suggestChoices, summarizeTopic, extractMemory } from '../ai/direct.js';
 import { isUnsure, recordUnanswered } from '../insights.js';
 import { voiceConfigured, transcribe } from '../ai/voice.js';
@@ -1017,9 +1017,7 @@ async function askAi(ctx, text) {
   noteGap(ctx, text, answer);
   if (/\[HANDOVER\]/i.test(answer)) {
     const said = answer.replace(/\[HANDOVER\]/gi, '').replace(/\[CHOICES?:[^\]]*\]/gi, '').trim();
-    if (offersPerson(said) && !wantsPerson(text)) return ctx.reply({ type: 'buttons', text: said, buttons: [{ id: 'human', title: '🙋 Yes, please' }, { id: 'menu', title: 'No, thanks' }] });
-    ctx.reply({ type: 'text', text: said || 'Let me get a team member for you.' });
-    return handover(ctx);
+    return aiHandover(ctx, said, text);
   }
   // Agent mode: if the agent searched the catalogue this turn, attach those products as a tappable list.
   const searched = ctx.conv.data.lastSearch;
@@ -1049,6 +1047,22 @@ export const offersPerson = (s) => /\b(would you like|shall i|should i|do you wa
   || /\b(get|ask|pass (?:this|it|you) to|put you in touch with|connect you (?:with|to))\b[^.?!]{0,40}\b(team|someone|person|colleague|staff)\b[^?]{0,80}\b(would you like|shall i|do you want|want me to)\b[^?]{0,40}\?\s*\S{0,4}\s*$/i.test(String(s));
 /** The customer asked for a person, complained, or reported a problem – a handover needs no extra yes. */
 export const wantsPerson = (s) => /\b(human|real person|a person|someone|staff|team|agent|manager|speak|talk to|call me|ring me|complain|complaint|refund|wrong|broken|damaged|late|missing|never arrived|not arrived|unhappy|angry|terrible|awful)\b/i.test(String(s));
+
+// "A member of our team will be with you shortly." / "I've passed this to our team" – a promise the AI can't keep by itself
+const TEAM_PROMISE = /[^.!?\n]*\b(team|someone|colleague|staff|member|person)\b[^.!?\n]*\b(will|'ll|shall)\b[^.!?\n]*[.!?]?|[^.!?\n]*\b(i'?ve|i have) (passed|forwarded|sent|handed)\b[^.!?\n]*[.!?]?/gi;
+/**
+ * The AI ended its reply with [HANDOVER]. Only a plain ask for a person (or an order gone wrong) hands over at once;
+ * otherwise the customer is ASKED (Grok QA, Dec 2026: 50 a's, a 1-star review threat, "Sorry I meant WA-2" and a nut
+ * allergy question were all handed over unasked, with "the team will reply shortly" and no way to reach them).
+ */
+function aiHandover(ctx, said, text) {
+  if (handoverAsked(ctx.tenant.id, ctx.conv.waId, text)) {
+    ctx.reply({ type: 'text', text: said || 'Let me get a team member for you.' });
+    return handover(ctx);
+  }
+  const offer = offersPerson(said) ? said : `${said.replace(TEAM_PROMISE, '').replace(/\s{2,}/g, ' ').trim() || "Sorry – I can't sort that out here myself."}\n\nWould you like me to pass this to a member of the team?`;
+  return ctx.reply({ type: 'buttons', text: offer, buttons: [{ id: 'human', title: '🙋 Yes, please' }, { id: 'menu', title: 'No, thanks' }] });
+}
 
 function handover(ctx, text) {
   // outside team hours: don't promise a quick reply – the assistant keeps helping and the team gets their details
@@ -1247,6 +1261,9 @@ function staffAlert(tenant, staffWaId, text, send) {
   return notify(tenant, staffWaId, { type: 'text', text }, tpl ? { name: tpl, params: [text.slice(0, 900)] } : null, send).catch((e) => console.warn('[staff alert]', e.message));
 }
 
+/** One to three characters repeated over and over ("aaaaaaaaaaaaaaa", "asdasdasdasdasd"), 15+ characters. */
+export const isMash = (s) => { const t = String(s || '').toLowerCase().replace(/\s+/g, ''); return t.length >= 15 && /^(.{1,3})\1+.{0,2}$/u.test(t); };
+
 async function handleText(ctx, raw) {
   const text = String(raw || '').trim();
   const t = norm(text);
@@ -1266,6 +1283,17 @@ async function handleText(ctx, raw) {
     return ctx.reply({ type: 'text', text: "Done – I've forgotten what I'd remembered about you (likes, sizes and so on). To have all your data deleted, type *human* and our team will do it." });
   }
 
+  // "aaaaaaaa…" / "asdasdasd…": nothing to answer – no AI call, no hand-over (Grok QA, Dec 2026: 50 a's were handed to the team)
+  if (isMash(text)) return ctx.reply(mainMenu(ctx, "Sorry, I didn't catch that 🙂 What can I help you with?"));
+  // "Cancel order WA-31? This can't be undone." answered by typing "yes" instead of tapping (Grok QA, Dec 2026: the AI
+  // got the "yes" and said it can't cancel orders). Anything else drops the question.
+  const cx = ctx.conv.data.cancelAsk;
+  if (cx) {
+    delete ctx.conv.data.cancelAsk;
+    const fresh = Date.now() - Number(cx.at || 0) < 15 * 60000;
+    if (fresh && isYes(text)) return orderAction(ctx, 'ocxlyes', String(cx.id));
+    if (fresh && isNo(text)) return ctx.reply({ type: 'text', text: 'No problem – your order stays as it is. 👍' });
+  }
   // An order / booking / enquiry the AI prepared waits for a plain yes; anything else drops it (nothing happens)
   if (pendingAction(ctx.conv)) {
     if (isYes(text)) return runPending(ctx);
@@ -1449,7 +1477,8 @@ async function handleText(ctx, raw) {
   if (['stop', 'unsubscribe', 'opt out'].includes(t)) return handleAction(ctx, 'unsubscribe');
   if (['subscribe', 'start offers', 'offers'].includes(t)) return handleAction(ctx, 'subscribe');
   if (t === 'cancel') return handleAction(ctx, 'cancel');
-  if (['yes', 'confirm', 'place order'].includes(t) && ctx.conv.state === 'checkout_confirm') return handleAction(ctx, 'confirm');
+  // any plain yes places it (Grok QA, Dec 2026: "ok yes, place it" and "yes go ahead" re-showed the summary / a menu)
+  if ((isYes(text) || ['place order', 'place my order', 'confirm order'].includes(t)) && ctx.conv.state === 'checkout_confirm') return handleAction(ctx, 'confirm');
   // "are you any good?" / "what are your reviews like?": the real Google rating and one real review (nothing made up)
   if (asksAboutReviews(text) && !/^(add|note|remove)\b/.test(t)) { const rv = reviewsReply(ctx.S); if (rv) return ctx.reply(rv); }
   const ord = t.match(/^(?:please\s+)?add\s+(?:the\s+)?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|[1-9])(?:\s+one)?(?:\s+(?:to|in)(?:\s+my)?\s+(?:cart|basket))?$/);
@@ -1464,13 +1493,20 @@ async function handleText(ctx, raw) {
   // "order 1042", "track #1042", "order WA-8", "status of wa8", or just "WA-8" / "#1042" (2+ digits alone could be a quantity)
   // (not "how much for a track day m8": a track day isn't tracking, and m8 / gr8 / l8r is slang, not an order)
   const os = t.match(/(?:order|track(?!\s*days?\b)|tracking|status)\D{0,15}?#?\s*\b([a-z]{1,4}-?\d{1,7}|\d{3,})\b/) || t.match(/^#?([a-z]{1,4}-\d{1,7}|\d{3,})$/) || t.match(/^#(\d{1,7})$/);
-  if (os && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]);
+  const cancelWord = /\bcancel/.test(t); // "cancel order WA-31" is a cancel (below), not a status look-up
+  if (os && !cancelWord && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
   // "cancel my order": their latest order – cancel it if it isn't being prepared yet, otherwise a person (src/extras.js)
-  if (/\bcancel (?:my|the|this|our|that) (?:last |latest )?order\b/.test(t)) {
-    const o = ordersFor(ctx.tenant.id, ctx.conv, { limit: 3 }).find((x) => x.status !== 'cancelled');
+  // "cancel WA-31" names it; "cancel it" is the order placed in this chat in the last 2 hours
+  const cxRef = t.match(/\bcancel\b\D{0,20}?#?\b([a-z]{1,4}-?\d{1,7})\b/);
+  const cxIt = /^(?:please )?cancel (?:it|that|that one|the order|order)(?: please)?$/.test(t) && !String(ctx.conv.state || '').startsWith('checkout');
+  if (cxRef || cxIt || /\bcancel (?:my|the|this|our|that) (?:last |latest )?order\b/.test(t)) {
+    const mine = ordersFor(ctx.tenant.id, ctx.conv, { limit: 5 }).filter((x) => x.status !== 'cancelled');
+    const ageMs = (x) => Date.now() - Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(String(x.created_at)) ? x.created_at : `${String(x.created_at).replace(' ', 'T')}Z`);
+    const o = cxRef ? mine.find((x) => sameOrderRef(x.store_order_name || `#${x.id}`, cxRef[1])) : cxIt ? mine.find((x) => ageMs(x) < 2 * 3600000) : mine[0];
     if (o) return orderAction(ctx, 'ocxl', String(o.id));
   }
+  if (os && cancelWord && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]); // not one of theirs: the usual check
 
   // "Any vegan options?" / "dairy free?": only what the owner marked on each product (src/diet.js)
   // (only a short diet question: "three things: delivery, anything vegetarian, cash?" goes to the AI, which answers all three)
@@ -1605,6 +1641,13 @@ export async function handleInbound(tenant, event, send) {
     // gas leak / carbon monoxide / medical emergency: fixed safety advice first, whatever happens next (src/safety.js)
     const notice = emergencyNotice(event.text);
     if (notice && shouldSendNotice(conv.data, notice.key)) await ctx.reply({ type: 'text', text: notice.text });
+    // a card number typed into the chat: never passed to the AI, a staff member or a flow – warn and stop here
+    if (hasCardNumber(event.text)) {
+      replies.push({ type: 'text', text: CARD_WARNING });
+      saveConversation(conv);
+      for (const m of replies) await send(conv.waId, m).catch((e) => console.error(`[send] tenant=${tenant.id}`, e.message));
+      return replies;
+    }
   }
 
   // Coexistence: the owner just replied from the WhatsApp Business app – the AI (direct or Dify) stays quiet until the pause ends
@@ -1845,9 +1888,7 @@ async function askDirect(ctx, text) {
   noteGap(ctx, text, out);
   if (/\[HANDOVER\]/i.test(out)) {
     const said = out.replace(/\[HANDOVER\]/gi, '').replace(/\[CHOICES?:[^\]]*\]/gi, '').trim();
-    if (offersPerson(said) && !wantsPerson(text)) return ctx.reply({ type: 'buttons', text: said, buttons: [{ id: 'human', title: '🙋 Yes, please' }, { id: 'menu', title: 'No, thanks' }] });
-    ctx.reply({ type: 'text', text: said || 'Let me get a team member for you.' });
-    return handover(ctx);
+    return aiHandover(ctx, said, text);
   }
   // The tappable list should be the products the AI talked about: those it named (matched against what it was shown,
   // or looked up by the bolded names it wrote), else — only if it pointed to the list — the search results.

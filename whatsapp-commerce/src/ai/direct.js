@@ -7,7 +7,7 @@ import { memoryOf, memoryNote, SENSITIVE_MEMORY } from '../continuity.js';
 import { config } from '../config.js';
 import { getDb, json } from '../db.js';
 import { bumpUsage } from '../tenants.js';
-import { buildPrompt, buildAgentPrompt } from '../dify/provision.js';
+import { buildPrompt, buildAgentPrompt, zonesText } from '../dify/provision.js';
 import { retrieve } from './rag.js';
 import { TOOL_DEFS, runTool, budgetOf, budgetSearch, checkedFacts } from './storeTools.js';
 import { factSheet } from './factSheet.js';
@@ -377,7 +377,8 @@ ${checkedFacts(ctx.conv)}` : "",
     if (answer && S.ai?.blockUnverifiedPrices !== false) {
       // known amounts: the shop's own fees, the basket, and (for the built-in catalogue) every listed price
       const catalogue = S.store?.type === 'manual' ? (S.store.manual?.products || []).flatMap((p) => [p.price, ...(p.variants || []).map((v) => v.price)]) : [];
-      const extra = [S.ordering?.deliveryFee, S.ordering?.freeDeliveryOver, S.ordering?.minimumOrder, ...(ctx.conv.cart || []).map((i) => i.price), ...catalogue];
+      const hasZones = (S.ordering?.deliveryZones || []).some((z) => z?.postcodes?.length || z?.areas?.length); // then the general fee is never charged
+      const extra = [hasZones ? null : S.ordering?.deliveryFee, S.ordering?.freeDeliveryOver, S.ordering?.minimumOrder, ...(ctx.conv.cart || []).map((i) => i.price), ...catalogue];
       // amounts the assistant already gave earlier in this chat were checked against the shop's information then
       // …and what the shop's own tools returned this turn (delivery fees, slot times, order totals) is checked data too
       const earlier = messages.filter((m) => (m.role === 'assistant' || m.role === 'tool') && typeof m.content === 'string').map((m) => m.content).join(' ');
@@ -412,7 +413,7 @@ ${checkedFacts(ctx.conv)}` : "",
       // short, most relevant sources first (the checker reads the first 7,000 characters): what the customer told us
       // (their own name / address repeated back is not a shop claim), what the tools returned, then the shop's pages
       const said = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => `The customer said: ${m.content.slice(0, 400)}`);
-      const sourcesText = [...said, ...toolOut.map(toolFacts), checkedFacts(ctx.conv), ...toolOut.map((o) => String(o).slice(0, 1500)), sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text)].filter(Boolean).join('\n');
+      const sourcesText = [...said, ...toolOut.map(toolFacts), checkedFacts(ctx.conv), zonesText(S.ordering, S.business?.currencySymbol || '£'), ...toolOut.map((o) => String(o).slice(0, 1500)), sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text)].filter(Boolean).join('\n');
       const ask = async (msgs) => {
         const r = await chatCompletion({ messages: msgs, temperature: 0, maxTokens: 150 });
         bumpUsage(ctx.tenant.id, 'ai_tokens', Number(r.usage?.total_tokens) || 0);

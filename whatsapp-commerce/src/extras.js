@@ -113,8 +113,12 @@ export async function orderAction(ctx, cmd, arg) {
   const name = o?.store_order_name || (o ? `#${o.id}` : '');
   if (!o) return ctx.reply({ type: 'text', text: "I couldn't find that order. Type *human* and our team will help." });
   if (!CHANGEABLE.has(o.status)) return ctx.reply({ type: 'buttons', text: `Order *${name}* is already being prepared, so I can't change it here – our team can help.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
-  if (cmd === 'ocxl') return ctx.reply({ type: 'buttons', text: `Cancel order *${name}*? This can't be undone.`, buttons: [{ id: `ocxlyes:${o.id}`, title: '✅ Yes, cancel it' }, { id: 'menu', title: 'Keep my order' }] });
+  if (cmd === 'ocxl') {
+    ctx.conv.data.cancelAsk = { id: o.id, at: Date.now() }; // a typed "yes" counts as the button too (engine.js handleText)
+    return ctx.reply({ type: 'buttons', text: `Cancel order *${name}*? This can't be undone.`, buttons: [{ id: `ocxlyes:${o.id}`, title: '✅ Yes, cancel it' }, { id: 'menu', title: 'Keep my order' }] });
+  }
   if (cmd === 'ocxlyes') {
+    delete ctx.conv.data.cancelAsk;
     updateOrder(ctx.tenant.id, o.id, { status: 'cancelled', notes: [o.notes, 'Cancelled by the customer in the chat'].filter(Boolean).join(' · ') });
     tellTeam(ctx.tenant, `Order ${name} cancelled by the customer`, `${o.customer_name || ''} (${String(o.wa_id).startsWith('web:') ? 'website chat' : '+' + o.wa_id})${o.payment_status === 'paid' ? '\nIt was PAID – please refund it.' : ''}`, ctx.rawSend);
     return ctx.reply({ type: 'text', text: `Your order *${name}* is cancelled.${o.payment_status === 'paid' ? " As you've already paid, our team will refund you – you'll hear from us soon." : ''}` });

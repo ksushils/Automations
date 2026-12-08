@@ -11,6 +11,7 @@
  * settings.promote = { enabled (default true), featured: [productId], offer: "", gap: 3, max: 2 }
  */
 import { getDb } from './db.js';
+import { emergencyNotice } from './safety.js';
 
 const NO_PROMO = /\b(complain|complaint|refund|wrong|broken|damaged|late|missing|never arrived|not arrived|unhappy|angry|terrible|awful|cancel|allerg|emergency|urgent|leak|injur|bereave|funeral|sorry)\b/i;
 const money = (n, sym) => `${sym}${Number(n).toFixed(2).replace(/\.00$/, '')}`;
@@ -59,7 +60,7 @@ export function promoMoment(conv, S, { text = '', answer = '', unsure = false, s
   if (shown || unsure || conv.humanHandover || (conv.cart || []).length) return false;
   if (NO_PROMO.test(text) || NO_PROMO.test(answer)) return false;
   // dietary / health questions: a random "our pick" may not suit them (a pepperoni pizza after "gluten free?")
-  if (DIET.test(text) || DIET.test(answer)) return false;
+  if (DIET.test(text) || DIET.test(answer) || emergencyNotice(text)) return false;
   // the suggestion is written in English: not in a chat in another language
   if (!looksEnglish(text)) return false;
   return true;

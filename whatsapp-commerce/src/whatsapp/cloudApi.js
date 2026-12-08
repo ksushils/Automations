@@ -3,6 +3,7 @@ import { getDb } from '../db.js';
 import { bumpUsage } from '../tenants.js';
 import { trackMessage } from '../tracking.js';
 import { sendingTenant } from '../sharedNumber.js';
+import { maskCardNumbers } from '../safety.js';
 
 const clip = (s, n) => {
   s = String(s ?? '');
@@ -140,7 +141,7 @@ export function logMessage(tenantId, waId, direction, msg, waMessageId = null, {
   try {
     getDb()
       .prepare('INSERT INTO messages (tenant_id, wa_id, direction, type, body, wa_message_id, processed, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(tenantId, waId, direction, msg.type, JSON.stringify(msg), waMessageId, processed, source);
+      .run(tenantId, waId, direction, msg.type, direction === 'in' ? maskCardNumbers(JSON.stringify(msg)) : JSON.stringify(msg), waMessageId, processed, source); // card numbers never stored (src/safety.js)
     return true;
   } catch (e) {
     if (String(e.message).includes('UNIQUE')) return false; // duplicate inbound webhook delivery

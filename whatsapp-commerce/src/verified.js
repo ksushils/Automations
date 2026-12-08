@@ -160,7 +160,9 @@ export function guardContacts(answer, sources = [], { extra = '', customerText =
   const EMAIL = /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, PHONE = /(\+44\s?\(?0?\)?\s?|\b0)\d[\d\s-]{8,13}\d\b/g;
   const blocked = [];
   for (const e of String(answer).match(EMAIL) || []) if (!knownLower.includes(e.toLowerCase())) blocked.push(e);
-  for (const p of String(answer).match(PHONE) || []) { const d = digitsOf(p); if (d.length >= 10 && !knownDigits.some((k) => k === d)) blocked.push(p.trim()); }
+  // national safety numbers are never "invented" (the gas emergency line was being cut from gas-leak answers)
+  const OFFICIAL = new Set(['0800111999', '08001111', '0800300363', '08000853000']);
+  for (const p of String(answer).match(PHONE) || []) { const d = digitsOf(p); if (d.length >= 10 && !OFFICIAL.has(d) && !knownDigits.some((k) => k === d)) blocked.push(p.trim()); }
   if (!blocked.length) return { answer, blocked };
   let out = String(answer);
   for (const b of blocked) {

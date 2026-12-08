@@ -7,7 +7,7 @@ import { quote, matchZone } from '../bot/pricing.js';
 import { checkServiceArea, findPostcode } from '../serviceArea.js';
 import { bookingsEnabled, freeTimes, soonestSlots, parseWhen, whenText, getBooking } from '../bookings.js';
 import { getDb } from '../db.js';
-import { setPending } from './actions.js';
+import { setPending, handoverAsked } from './actions.js';
 import { pairedAddOn } from '../closer.js';
 import { addStockAlert, isEmail } from '../extras.js';
 
@@ -382,6 +382,12 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       return { orders: listOrders(tenant.id, { waId, limit: 5 }).map((o) => ({ order: o.store_order_name, status: o.status, payment: o.payment_status, total: o.subtotal, created: o.created_at })) };
     }
     case 'handover': {
+      // only when they asked for a person, or said yes to our offer of one (Grok QA, Dec 2026: spam, a review threat and
+      // an allergy question were handed over unasked, with "the team will reply soon")
+      const lastIn = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(tenant.id, waId);
+      let asked = '';
+      try { asked = JSON.parse(lastIn?.body || '{}').text || ''; } catch { /* not JSON */ }
+      if (!handoverAsked(tenant.id, waId, asked)) return { ok: false, note: 'Not handed over: the customer has not asked for a person. Do not say the team will reply or that you have passed anything on. Help with what you can, then ask "Would you like me to pass this to a member of the team?"' };
       const conv = getConversation(tenant.id, waId);
       conv.humanHandover = true;
       saveConversation(conv);

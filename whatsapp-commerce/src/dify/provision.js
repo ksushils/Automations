@@ -39,7 +39,9 @@ export function buildPrompt(tenant) {
     S.business.supportHours && `Team support hours (when a person replies in this chat, NOT the business's opening hours; for opening hours use only the shop's information, and if it doesn't say, offer to check): ${S.business.supportHours}.`,
   ].filter(Boolean) : [
     O.fulfilment?.length && `Fulfilment options: ${O.fulfilment.join(' and ')}.`,
-    Number(O.deliveryFee) > 0 && `Delivery fee ${sym}${Number(O.deliveryFee).toFixed(2)}${Number(O.freeDeliveryOver) > 0 ? `, free over ${sym}${Number(O.freeDeliveryOver).toFixed(2)}` : ''}.`,
+    // with delivery zones the zone's fee is what checkout charges, so the general fee is never quoted (Grok QA, Dec 2026: "£2.50" in chat, £3.50 at checkout)
+    zonesText(O, sym),
+    !zonesText(O, sym) && Number(O.deliveryFee) > 0 && `Delivery fee ${sym}${Number(O.deliveryFee).toFixed(2)}${Number(O.freeDeliveryOver) > 0 ? `, free over ${sym}${Number(O.freeDeliveryOver).toFixed(2)}` : ''}.`,
     Number(O.minOrder) > 0 && `Minimum order ${sym}${Number(O.minOrder).toFixed(2)}.`,
     O.pickupAddress && `Collection address: ${O.pickupAddress}.`,
     O.paymentMethods?.length && `Payment options: ${O.paymentMethods.map((m) => ({ payment_link: 'pay online by card', cod: 'cash on delivery/collection', bank_transfer: 'bank transfer' })[m] || m).join(', ')}.`,
@@ -115,6 +117,15 @@ function bookingLine(S) {
   if (!(B.enabled && (B.times || []).length)) return '\n- This business has no online booking calendar: for appointments, visits or call-backs use create_enquiry.';
   const svc = (B.services || []).filter((x) => x?.name).map((x) => x.name).slice(0, 10);
   return `\n- Online booking is ON${svc.length ? ` for: ${svc.join(', ')}` : ''}. When someone asks when they can come, what's free, or to book one of these, call find_slots (with the service) and offer the times it gives.`;
+}
+
+/** Delivery zones in words, or '' when the shop has none: "Delivery by postcode – Central London (SW1, W1): £3.50, minimum order £15.00, free over £40.00." */
+export function zonesText(O = {}, sym = '£') {
+  const zones = (O.deliveryZones || []).filter((z) => z && (z.postcodes?.length || z.areas?.length));
+  if (!zones.length) return '';
+  const m = (n) => `${sym}${Number(n).toFixed(2)}`;
+  const one = (z) => `${z.name || 'Zone'} (${(z.postcodes || z.areas).join(', ')}): ${Number(z.fee) > 0 ? m(z.fee) : 'free'}${Number(z.minOrder) > 0 ? `, minimum order ${m(z.minOrder)}` : ''}${Number(z.freeOver ?? O.freeDeliveryOver) > 0 ? `, free over ${m(z.freeOver ?? O.freeDeliveryOver)}` : ''}`;
+  return `Delivery by postcode – ${zones.map(one).join('; ')}. No delivery outside these areas. Quote only these fees; for a customer's postcode use check_delivery.`;
 }
 
 export function buildAgentPrompt(tenant) {
