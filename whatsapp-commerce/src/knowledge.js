@@ -278,6 +278,76 @@ export function pageLinks(html, origin) {
   return [...new Set(out)];
 }
 
+// ---------- menus and price lists posted as files (Phase 2: deeper first read) ----------
+const FILE_HINT = /menu|price|pricing|tariff|fees?\b|rates?\b|brochure|services|treatments?|takeaway|carte|drinks|catering|wine|list/i;
+
+/** Menu / price-list PDFs and menu photos linked from a page (same site only). → { pdfs: [url], images: [url] } */
+export function menuFileLinks(html, origin) {
+  const host = new URL(origin).host.replace(/^www\./, '');
+  const same = (u) => { const h = u.host.replace(/^www\./, ''); return h === host || h.endsWith(`.${host}`); };
+  const pdfs = new Set(), images = new Set();
+  for (const m of String(html).matchAll(/<a\b[^>]*href=["']([^"'#]+?\.pdf(?:\?[^"'#]*)?)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi)) {
+    try { const u = new URL(decodeEntities(m[1]), origin); if (/^https?:$/.test(u.protocol) && same(u) && FILE_HINT.test(`${decodeURIComponent(u.pathname)} ${stripHtml(m[2])}`)) pdfs.add(u.toString()); } catch {}
+  }
+  for (const m of String(html).matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    const src = (tag.match(/\b(?:data-src|src)=["']([^"']+)["']/i) || [])[1];
+    const alt = (tag.match(/\balt=["']([^"']*)["']/i) || [])[1] || '';
+    if (!src || !/menu|price[\s_-]?list/i.test(`${src} ${alt}`)) continue;
+    try { const u = new URL(decodeEntities(src), origin); if (/^https?:$/.test(u.protocol) && same(u) && /\.(jpe?g|png|webp)(\?|$)/i.test(u.pathname + u.search)) images.add(u.toString()); } catch {}
+  }
+  return { pdfs: [...pdfs], images: [...images] };
+}
+
+/** A catalogue read from a menu photo / scanned PDF as plain text for the knowledge base. */
+function menuText(cat, sym) {
+  const byCat = new Map((cat.categories || []).map((c) => [c.id, { title: c.title, lines: [] }]));
+  for (const p of cat.products || []) {
+    const opts = p.variants?.length ? ` (${p.variants.map((v) => `${v.title} ${sym}${Number(v.price).toFixed(2)}`).join(', ')})` : '';
+    (byCat.get(p.category) || byCat.values().next().value)?.lines.push(`${p.title} – ${sym}${Number(p.price).toFixed(2)}${opts}${p.description ? `: ${p.description}` : ''}`);
+  }
+  return [...byCat.values()].filter((c) => c.lines.length).map((c) => `${c.title}\n${c.lines.join('\n')}`).join('\n\n');
+}
+
+/**
+ * Learn the menus / price lists a site posts as files: PDFs with text are added as documents; scanned PDFs and
+ * menu photos are read by the AI (only when vision is allowed) and added as text with the page they came from.
+ * Never throws; returns what was added.
+ */
+export async function importMenuFiles(tenantId, origin, htmls = [], { maxPdfs = 3, maxImages = 2, vision = true } = {}) {
+  const pdfs = new Set(), images = new Set();
+  for (const h of htmls) { const l = menuFileLinks(h, origin); l.pdfs.forEach((u) => pdfs.add(u)); l.images.forEach((u) => images.add(u)); }
+  const added = [];
+  const sym = getTenant(tenantId)?.settings?.business?.currencySymbol || '£';
+  const viaAi = async (url, buffer, mime) => {
+    const { readMenu } = await import('./menuImport.js');
+    const cat = await readMenu(tenantId, buffer, mime);
+    const text = menuText(cat, sym);
+    if (text.length < 40) return null;
+    return addTextDoc(tenantId, { name: `Menu / price list (${decodeURIComponent(new URL(url).pathname.split('/').pop() || 'file')})`.slice(0, 120), text: `Source: ${url}\n\nRead from the menu/price list file on the website:\n\n${text}`, source: 'url', url });
+  };
+  for (const url of [...pdfs].slice(0, maxPdfs)) {
+    try {
+      const r = await safeFetch(url, { maxBytes: 8 * 1024 * 1024 });
+      if (r.status !== 200 || !r.buffer?.length) continue;
+      const name = (decodeURIComponent(new URL(r.url).pathname.split('/').pop() || 'menu.pdf').replace(/[^\w .()-]/g, '') || 'menu.pdf').replace(/(\.pdf)?$/i, '.pdf');
+      const text = extractText(name, r.buffer);
+      if (text && text.replace(/\s/g, '').length > 60) added.push(addTextDoc(tenantId, { name: `PDF: ${name}`.slice(0, 120), text: `Source: ${r.url}\n\n${text}`, source: 'url', url: r.url }));
+      else if (vision) { const d = await viaAi(r.url, r.buffer, 'application/pdf'); if (d) added.push(d); }
+    } catch (e) { console.warn('[menu file]', url, e.message); }
+  }
+  if (vision) for (const url of [...images].slice(0, maxImages)) {
+    try {
+      const r = await safeFetch(url, { maxBytes: 8 * 1024 * 1024 });
+      const mime = (r.contentType.split(';')[0] || '').toLowerCase();
+      if (r.status !== 200 || !/^image\/(jpe?g|png|webp)$/.test(mime)) continue;
+      const d = await viaAi(r.url, r.buffer, mime);
+      if (d) added.push(d);
+    } catch (e) { console.warn('[menu photo]', url, e.message); }
+  }
+  return added;
+}
+
 export function isPrivateIp(ip) {
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split('.').map(Number);
@@ -308,7 +378,8 @@ export async function safeFetch(url, { maxBytes = 2 * 1024 * 1024, redirects = 3
       if (size > maxBytes) { reader.cancel(); break; }
       chunks.push(value);
     }
-    return { status: res.status, url: u.toString(), contentType: res.headers.get('content-type') || '', body: Buffer.concat(chunks).toString('utf8') };
+    const buffer = Buffer.concat(chunks);
+    return { status: res.status, url: u.toString(), contentType: res.headers.get('content-type') || '', body: buffer.toString('utf8'), buffer };
   }
   throw new Error('Too many redirects');
 }
@@ -404,6 +475,8 @@ export async function sitemapPages(origin, { limit = 25, catalogue = false } = {
   return rankPaths([...byPath.keys()]).map((p) => byPath.get(p)).slice(0, limit);
 }
 
+export const ONBOARD_PAGES = 40;
+
 export async function onboardFromWebsite(tenantId, url) {
   const site = await detectWebsite(url);
   const t = getTenant(tenantId);
@@ -424,15 +497,27 @@ export async function onboardFromWebsite(tenantId, url) {
     : ['/', '/about', '/about-us', '/faq', '/faqs', '/delivery', '/shipping', '/returns', '/refund-policy', '/contact', '/terms'];
   const imported = [];
   const skipped = [];
-  const fromSitemap = (await sitemapPages(site.origin).catch(() => [])).map((u) => new URL(u).pathname);
-  for (const path of [...new Set([...pages, ...fromSitemap])]) {
-    try {
-      const d = await importUrl(tenantId, site.origin + path);
-      imported.push({ path, name: d.name });
-    } catch (e) {
-      skipped.push({ path, reason: e.message });
-    }
+  // Deeper first read (up to ONBOARD_PAGES): the usual pages, then the pages the site's own menu links to and its
+  // sitemap (ranked: prices, services, contact… first; blog and near-identical area pages last), four at a time
+  const home = await safeFetch(site.origin).catch(() => null);
+  const fromMenu = pageLinks(home?.body || '', site.origin);
+  const fromSitemap = (await sitemapPages(site.origin, { limit: 60 }).catch(() => [])).map((u) => { try { return new URL(u).pathname; } catch { return null; } }).filter(Boolean);
+  const ranked = rankPaths([...fromMenu, ...fromSitemap]);
+  const later = new Set(lastResortPaths(ranked));
+  const seen = new Set();
+  const queue = [...pages, ...ranked.filter((p) => !later.has(p)), ...later].filter((p) => { const k = p.toLowerCase().replace(/\/+$/, '') || '/'; if (seen.has(k)) return false; seen.add(k); return true; });
+  for (let i = 0; i < queue.length && imported.length < ONBOARD_PAGES;) {
+    const batch = queue.slice(i, i + Math.min(4, ONBOARD_PAGES - imported.length));
+    i += batch.length;
+    const res = await Promise.allSettled(batch.map((path) => importUrl(tenantId, site.origin + path)));
+    res.forEach((r, n) => (r.status === 'fulfilled' ? imported.push({ path: batch[n], name: r.value.name }) : skipped.push({ path: batch[n], reason: r.reason?.message })));
   }
+  // menus and price lists posted as PDFs or photos (home page and the menu/price pages we read)
+  try {
+    const menuPages = imported.filter((x) => FILE_HINT.test(x.path)).slice(0, 3);
+    const htmls = [home?.body || '', ...(await Promise.all(menuPages.map((x) => safeFetch(site.origin + x.path).then((r) => r.body).catch(() => ''))))];
+    for (const d of await importMenuFiles(tenantId, site.origin, htmls)) imported.push({ path: d.url || d.name, name: d.name });
+  } catch (e) { console.warn('[onboard menu files]', e.message); }
   // AI auto-setup: welcome menu, greetings and lead question from what we just read (never overwrites owner edits)
   const auto = imported.length ? await import('./autoSetup.js').then(({ autoSetup }) => autoSetup(tenantId)).catch((e) => ({ applied: [], reason: e.message })) : null;
   return { site, store, imported, skipped: skipped.length, autoSetup: auto };

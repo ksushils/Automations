@@ -9,7 +9,9 @@ import { getDb, json } from '../db.js';
 import { bumpUsage } from '../tenants.js';
 import { buildPrompt, buildAgentPrompt } from '../dify/provision.js';
 import { retrieve } from './rag.js';
-import { TOOL_DEFS, runTool } from './storeTools.js';
+import { TOOL_DEFS, runTool, budgetOf, budgetSearch } from './storeTools.js';
+import { factSheet } from './factSheet.js';
+import { checkClaims } from './claims.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
 import { orderingState, upcomingClosures, preorderActive, hoursState } from '../bot/ordering.js';
@@ -64,8 +66,16 @@ export function costMicro(usage = {}) {
   return Math.round(inT * config.aiPriceInPerMTok + outT * config.aiPriceOutPerMTok);
 }
 
-/** The model for a shop's customer replies: its own choice, else the Managed plan's better model, else the default. */
-export const replyModel = (tenant) => tenant?.settings?.ai?.directModel || (tenant?.plan === 'pro' && config.aiModelPremium) || undefined;
+/** Complaints, comparisons and many-part or long questions: worth the stronger model (simple ones stay on the cheap one). */
+const HARD = /\b(complain(t|ts|ing)?|refund|unhappy|disappointed|terrible|awful|worst|angry|furious|disgusted|unacceptable|ridiculous|still (haven'?t|not|no)|never (arrived|came|turned up)|broken|faulty|damaged|wrong (item|order|size)|which (is|one is|would be) (better|best)|difference between|compare|versus|vs\.?|pros and cons|recommend)\b/i;
+export function needsStrongModel(text) {
+  const t = String(text || '');
+  return HARD.test(t) || (t.match(/\?/g) || []).length >= 2 || t.length > 280;
+}
+
+/** The model for a shop's customer replies: its own choice, else the better model (Managed plan always; other plans
+ *  for the hard questions, unless settings.ai.smartModel is false), else the default. */
+export const replyModel = (tenant, text = '') => tenant?.settings?.ai?.directModel || (config.aiModelPremium && (tenant?.plan === 'pro' || (tenant?.settings?.ai?.smartModel !== false && needsStrongModel(text))) ? config.aiModelPremium : undefined);
 
 /** Claude models "think" first by default; with our long instructions that used up the reply allowance and cut answers off. */
 export const noThinking = (model) => (/^anthropic\//.test(model || '') ? { reasoning: { enabled: false } } : {});
@@ -272,13 +282,16 @@ export async function directTurn(ctx, text) {
       // Nothing in the search index? Fall back to the keyword search with synonyms (deliver ≈ shipping ≈ postage…),
       // so the AI isn't told "nothing relevant" and left to guess.
       .then(async (hits) => (hits.length ? hits : (await import('../knowledge.js')).searchKnowledge(ctx.tenant.id, text, { limit: 3 }).map((h) => ({ doc: h.doc, url: h.url, text: stripInjections(h.text).text })))),
-    agent || S.store?.type === 'none' ? Promise.resolve([]) : ctx.store.searchProducts(text, { limit: 5 }).catch(() => []),
+    // "something under £50": search wider and keep what fits the budget (Product finder)
+    agent || S.store?.type === 'none' ? Promise.resolve([]) : (budgetOf(text) ? budgetSearch(ctx.store, text, budgetOf(text), { limit: 5 }) : ctx.store.searchProducts(text, { limit: 5 })).catch(() => []),
   ]);
+  const sheet = factSheet(ctx.tenant);
   const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
   const menuText = agent ? '' : catalogueText(S, sym);
   const clock = nowNote(S, new Date(), shopOpenStatus(S, kb));
   const data = [
     clock,
+    sheet ? `Fact sheet – the shop's key facts, found on its own pages (use these for hours, contacts, delivery, returns and prices):\n${sheet}` : '',
     menuText,
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
@@ -300,7 +313,7 @@ export async function directTurn(ctx, text) {
     // small models follow the most recent instruction best: restate the reply format last
     { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above. At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' },
   ];
-  const model = replyModel(ctx.tenant);
+  const model = replyModel(ctx.tenant, text);
   const temperature = Number(S.ai?.temperature ?? 0.4);
   let answer = '';
   const startedAt = Date.now();
@@ -341,7 +354,7 @@ export async function directTurn(ctx, text) {
       // …and what the shop's own tools returned this turn (delivery fees, slot times, order totals) is checked data too
       const earlier = messages.filter((m) => (m.role === 'assistant' || m.role === 'tool') && typeof m.content === 'string').map((m) => m.content).join(' ');
       // what the owner wrote in Settings (about / FAQ) is the shop's own information, like its pages
-      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}`;
+      const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}\n${sheet}`;
       const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, extra, customerText: text });
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –
@@ -364,6 +377,20 @@ export async function directTurn(ctx, text) {
       answer = keepVat(vg.answer, kb).answer; // "from £704.50" → "from £704.50 + VAT" when the site always says +VAT
     } else recordAnswer(ctx.tenant.id, { waId: ctx.conv.waId, question: text, answer, sources: kb, productText, model: model || 'default', latencyMs: Date.now() - startedAt });
   } catch (e) { console.warn('[verified answers]', e.message); }
+  // promises ("free returns", "we deliver to Leeds", "all halal") checked against the shop's own information
+  if (answer && S.ai?.claimCheck !== false && !ctx.preview) {
+    try {
+      const sourcesText = [sheet, S.ai?.about, S.ai?.faq, S.returns?.policy, menuText, liveNote, ...kb.map((c) => c.text), ...messages.filter((m) => m.role === 'tool').map((m) => m.content)].filter(Boolean).join('\n');
+      const ask = async (msgs) => {
+        const r = await chatCompletion({ messages: msgs, temperature: 0, maxTokens: 150 });
+        bumpUsage(ctx.tenant.id, 'ai_tokens', Number(r.usage?.total_tokens) || 0);
+        bumpUsage(ctx.tenant.id, 'ai_cost_micro', costMicro(r.usage));
+        return r.choices?.[0]?.message?.content || '';
+      };
+      const cc = await checkClaims(answer, sourcesText, { ask });
+      if (cc.removed.length) { console.log('[claim guard]', ctx.tenant.id, cc.removed.join(' | ').slice(0, 300)); answer = cc.answer; }
+    } catch (e) { console.warn('[claim guard]', e.message); }
+  }
   let shown = products;
   if (agent) {
     const searched = (await import('../bot/state.js')).getConversation(ctx.tenant.id, ctx.conv.waId).data.lastSearch;

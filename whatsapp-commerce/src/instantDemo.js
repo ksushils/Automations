@@ -2,7 +2,7 @@ import express from 'express';
 import { config } from './config.js';
 import { getDb } from './db.js';
 import { createTenant, getTenant, listTenants, updateTenantSettings, deleteTenant, rotateKeys } from './tenants.js';
-import { addTextDoc, detectWebsite, siteBase, importUrl, sitemapPages, listDocs, rankPaths, lastResortPaths, pageLinks, safeFetch } from './knowledge.js';
+import { addTextDoc, detectWebsite, siteBase, importUrl, sitemapPages, listDocs, rankPaths, lastResortPaths, pageLinks, safeFetch, importMenuFiles } from './knowledge.js';
 import { chatCompletion, directConfigured } from './ai/direct.js';
 import { randomToken } from './crypto.js';
 import { rateLimit } from './routes/web.js';
@@ -14,7 +14,7 @@ import { demoPhoneLink, forgetDemo } from './demoHost.js';
  * The demo is a short-lived shop (settings.demo) deleted after DEMO_HOURS unless they sign up, which keeps it.
  */
 export const DEMO_HOURS = 48;
-const MAX_PAGES = 14;
+const MAX_PAGES = 24; // Phase 2: deeper first read (was 14), still inside the 40-second reading window
 const DAILY_CAP = Number(process.env.INSTANT_DEMO_DAILY || 150);
 export const DEMO_MESSAGE_CAP = 60;
 
@@ -97,7 +97,8 @@ async function buildDemo(tenantId, token, origin) {
     ? ['/', '/policies/shipping-policy', '/policies/refund-policy', '/pages/faq', '/pages/faqs', '/pages/about', '/pages/about-us', '/pages/contact']
     : ['/', '/about', '/about-us', '/faq', '/faqs', '/contact', '/prices', '/pricing', '/fees', '/fee-guide', '/price-list', '/services', '/delivery', '/returns'];
   const fromMap = (await sitemapPages(site.origin, { limit: 60 }).catch(() => [])).map((x) => { try { return new URL(x).pathname; } catch { return null; } }).filter(Boolean);
-  const fromMenu = pageLinks((await safeFetch(site.origin).catch(() => null))?.body || '', site.origin);
+  const homeHtml = (await safeFetch(site.origin).catch(() => null))?.body || '';
+  const fromMenu = pageLinks(homeHtml, site.origin);
   // pages the site really links to come before guessed paths; then the ones customers ask about most (prices, contact...)
   const basePath = new URL(site.origin).pathname.replace(/\/+$/, '');
   const inSite = (p) => (!basePath ? p : p === basePath || p.startsWith(basePath + '/') ? p.slice(basePath.length) || '/' : null);
@@ -105,7 +106,7 @@ async function buildDemo(tenantId, token, origin) {
   // ten near-identical area pages or the blog shouldn't use up the page budget: read those only if pages are left
   const later = new Set(lastResortPaths(ranked));
   const known = ranked.filter((p) => !later.has(p));
-  // "/about-us" and "/about-us/" are one page: read it once (the demo only reads 14)
+  // "/about-us" and "/about-us/" are one page: read it once (the demo reads at most MAX_PAGES)
   const seen = new Set();
   const paths = ['/', ...known.slice(0, 20), ...usual, ...known.slice(20), ...later].filter((p) => { const k = p.toLowerCase().replace(/\/+$/, '') || '/'; if (seen.has(k) || SKIP.test(p)) return false; seen.add(k); return true; });
   let ok = 0;
@@ -121,6 +122,11 @@ async function buildDemo(tenantId, token, origin) {
     // blocked, or built entirely in the browser: ask the visitor for the facts instead of giving up
     setState(token, { status: 'needs_text', step: "We couldn't read your website", name, site: { origin: site.origin, description: site.description || '' }, tenantId });
     return;
+  }
+  // the menu or price list posted as a PDF / photo on the home page (takeaways often have nothing else): 20s at most
+  if (homeHtml) {
+    setState(token, { step: 'Looking for your menu or price list' });
+    await Promise.race([importMenuFiles(tenantId, site.origin, [homeHtml], { maxPdfs: 2, maxImages: 1 }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {});
   }
   return finishDemo(tenantId, token, { name, site, shopify });
 }

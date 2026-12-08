@@ -37,8 +37,42 @@ export const ACTION_TOOL_DEFS = [
   fn('cancel_booking', 'Prepare cancelling an upcoming booking. The customer confirms the summary first.', { booking_id: str('From my_bookings (optional if they have only one)') }),
   fn('create_enquiry', 'Send a quote request, call-back request or question to the team, once you have the details (ask one question at a time). The customer confirms the summary first.', { kind: { type: 'string', enum: ['quote', 'callback', 'question'] }, topic: str('Short topic, e.g. "Boiler repair"'), details: str('What they need, in their words: sizes, dates, quantities, budget…'), name: str('Their name'), phone: str('Phone number'), email: str('Email address') }, ['kind', 'details']),
   fn('send_payment_link', "Prepare a secure payment link for one of the customer's unpaid orders. The customer confirms first.", { order_number: str('Order number, e.g. WA-12 (optional: their latest unpaid order)') }),
+  // Phase 2 product finder: compare two to four products side by side
+  fn('compare_products', 'Side-by-side facts for 2–4 products (from search_products) when the customer asks which is better or the difference. Compare only on what the details say – never invent specs.', { product_ids: { type: 'array', items: { type: 'string' }, description: '2–4 product_id values' } }, ['product_ids']),
 ];
 TOOL_DEFS.push(...ACTION_TOOL_DEFS);
+// search_products gets budget and stock filters ("something under £50")
+{
+  const sp = TOOL_DEFS.find((d) => d.function.name === 'search_products')?.function.parameters;
+  if (sp) Object.assign(sp.properties, { min_price: { type: 'number', description: 'Lowest price, if the customer gave one' }, max_price: { type: 'number', description: 'Highest price / budget, e.g. 50 for "under £50"' }, in_stock_only: { type: 'boolean' }, sort: { type: 'string', enum: ['relevance', 'price_low', 'price_high'] } });
+}
+
+/** A budget in what the customer wrote: "under £50", "£20-£40", "budget of 30 pounds" → { min, max } or null. */
+export function budgetOf(text) {
+  const t = String(text || '').toLowerCase().replace(/,/g, '');
+  const num = '(\\d+(?:\\.\\d{1,2})?)';
+  const range = t.match(new RegExp(`(?:between\\s*)?£\\s?${num}\\s*(?:-|–|to|and)\\s*£?\\s?${num}`));
+  if (range) { const [a, b] = [Number(range[1]), Number(range[2])].sort((x, y) => x - y); return { min: a, max: b }; }
+  const max = t.match(new RegExp(`\\b(?:under|below|less than|up to|max(?:imum)?|no more than|cheaper than|within|budget(?: is| of)?)\\s*(?:about\\s*|around\\s*)?(?:£\\s?${num}|${num}\\s*(?:pounds|quid|gbp))`));
+  if (max) return { min: 0, max: Number(max[1] || max[2]) };
+  const min = t.match(new RegExp(`\\b(?:over|above|more than|at least)\\s*£\\s?${num}`));
+  if (min) return { min: Number(min[1]), max: Infinity };
+  return null;
+}
+
+const lowest = (p) => Math.min(...[p.price, ...(p.variants || []).filter((v) => v.available !== false).map((v) => v.price)].map(Number).filter((n) => Number.isFinite(n) && n > 0));
+const FILLER = /\b(something|anything|any|some|under|below|less|than|up|to|over|above|more|at|least|between|and|budget|is|of|about|around|max(imum)?|no|cheaper|within|pounds|quid|gbp|for|a|an|the|i|i'm|im|want|need|looking|please|have|you|got|do|can|me|my|show|what|which|is|there|good|nice|best)\b|£\s?\d+(\.\d+)?|\d+(\.\d+)?\s*(pounds|quid)/gi;
+
+/** Search with a price filter: a wider search, keep what fits, cheapest-fitting option counted. */
+export async function budgetSearch(store, text, { min = 0, max = Infinity } = {}, { limit = 5, inStock = false, sort = 'relevance' } = {}) {
+  const q = String(text || '').replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
+  let all = await store.searchProducts(q, { limit: 40 }).catch(() => []);
+  if (!all.length && q) all = await store.searchProducts('', { limit: 40 }).catch(() => []);
+  let fit = all.filter((p) => { const lo = lowest(p); return Number.isFinite(lo) && lo >= min && lo <= max && (!inStock || p.available); });
+  if (sort === 'price_low') fit = fit.sort((a, b) => lowest(a) - lowest(b));
+  if (sort === 'price_high') fit = fit.sort((a, b) => lowest(b) - lowest(a));
+  return fit.slice(0, limit);
+}
 
 const web = (waId) => String(waId).startsWith('web:');
 const tzOf = (S) => S.business?.timezone || 'Europe/London';
@@ -123,12 +157,23 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
   const sym = tenant.settings.business.currencySymbol || '£';
   switch (name) {
     case 'search_products': {
-      const products = await store.searchProducts(String(args.query || ''), { limit: Math.min(Number(args.limit) || 5, 10) });
+      const lim = Math.min(Number(args.limit) || 5, 10);
+      const filtered = Number(args.max_price) > 0 || Number(args.min_price) > 0 || args.in_stock_only || (args.sort && args.sort !== 'relevance');
+      const products = filtered
+        ? await budgetSearch(store, String(args.query || ''), { min: Number(args.min_price) || 0, max: Number(args.max_price) > 0 ? Number(args.max_price) : Infinity }, { limit: lim, inStock: !!args.in_stock_only, sort: args.sort })
+        : await store.searchProducts(String(args.query || ''), { limit: lim });
       // remember results so the WhatsApp reply can include a tappable product list
       const conv = getConversation(tenant.id, waId);
       conv.data.lastSearch = { at: Date.now(), products: products.slice(0, 10).map((p) => ({ id: p.id, title: p.title, price: p.price, available: p.available, description: (p.description || '').slice(0, 60), compareAtPrice: p.compareAtPrice || null })) };
       saveConversation(conv);
       return { products: products.map((p) => brief(p, sym)) };
+    }
+    case 'compare_products': {
+      const ids = (Array.isArray(args.product_ids) ? args.product_ids : String(args.product_ids || '').split(',')).map((x) => String(x).trim()).filter(Boolean).slice(0, 4);
+      if (ids.length < 2) return { error: 'give 2 to 4 product_id values from search_products' };
+      const found = (await Promise.all(ids.map((id) => store.getProduct(id).catch(() => null)))).filter(Boolean);
+      if (found.length < 2) return { error: 'products not found – search first' };
+      return { compare: found.map((p) => ({ ...brief(p, sym), description: String(p.description || '').slice(0, 500), lowest_price: money(lowest(p), sym) })), note: 'Compare only on price, stock, options and what the descriptions say. If they don\'t cover what the customer asked, say so and offer the team.' };
     }
     case 'list_categories':
       return { categories: await store.listCategories() };

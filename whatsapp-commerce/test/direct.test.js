@@ -83,7 +83,7 @@ function fakeLlm(handler) {
 test('direct assist mode: knowledge + products as data, history, disclosure, product list', async () => {
   const llm = await fakeLlm((body) => {
     const data = body.messages.find((m) => m.role === 'system' && m.content.includes('<shop_data>')).content;
-    const kbLine = data.split('\n').find((l) => /30 days/.test(l)) || '';
+    const kbLine = data.split('\n').find((l) => /^You can return.*30 days/.test(l)) || ''; // the page text (the fact sheet lists it too, as "- …")
     return { choices: [{ message: { role: 'assistant', content: `**Yes!** ${kbLine.trim()}` } }], usage: { total_tokens: 321 } };
   });
   const prev = { ...config };
