@@ -46,6 +46,18 @@ export const ACTION_TOOL_DEFS = [
   fn('compare_products', 'Side-by-side facts for 2–4 products (from search_products) when the customer asks which is better or the difference. Compare only on what the details say – never invent specs.', { product_ids: { type: 'array', items: { type: 'string' }, description: '2–4 product_id values' } }, ['product_ids']),
 ];
 TOOL_DEFS.push(...ACTION_TOOL_DEFS);
+
+/** Can this shop send a pay link (Stripe, or orders paid on Shopify / WooCommerce's own checkout)? */
+export function canPayOnline(S) {
+  return !!(S?.payments?.stripe?.secretKey || ['shopify', 'shopify_public', 'woocommerce'].includes(S?.store?.type));
+}
+/**
+ * The tools this shop's AI gets: no send_payment_link where no link can be made, so it never offers one and then says
+ * "this shop doesn't take card payments online" (Grok QA, Dec 2026).
+ */
+export function toolsFor(S) {
+  return canPayOnline(S) ? TOOL_DEFS : TOOL_DEFS.filter((d) => d.function.name !== 'send_payment_link');
+}
 // search_products gets budget and stock filters ("something under £50")
 {
   const sp = TOOL_DEFS.find((d) => d.function.name === 'search_products')?.function.parameters;

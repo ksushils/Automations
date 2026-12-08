@@ -51,16 +51,46 @@ export function teamStatus(S, now = new Date()) {
 const DAY_RE = '(mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thu(?:rs?)?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\b\\.?'; // whole day names only (not "month", "satisfaction")
 const TIME_RE = '\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm)?';
 const DASH = '\\s*(?:-|–|—|to|until|till|through|thru)\\s*';
+// "every day 5pm–11pm", "open 7 days a week" = Monday to Sunday
+const ALL_DAYS = /\b(?:every\s?day|daily|7\s+days(?:\s+a\s+week)?|seven\s+days(?:\s+a\s+week)?)\b/gi;
+const DAY_NC = DAY_RE.replace('(mon', '(?:mon');
+const ITEM = `${DAY_NC}(?:${DASH}${DAY_NC})?`;
+const SEP = '\\s*(?:,|&|\\band\\b|\\/)\\s*';
 export function hoursFromText(text) {
   const out = {};
-  const re = new RegExp(`\\b${DAY_RE}(?:${DASH}${DAY_RE})?\\s*[,:|]?\\s*(?:from\\s+)?(${TIME_RE})${DASH}(${TIME_RE})`, 'gi');
-  for (const m of String(text || '').matchAll(re)) {
-    const a = day(m[1]), b = m[2] ? day(m[2]) : a;
-    let from = mins(m[3].replace(/\s+/g, '')), to = mins(m[4].replace(/\s+/g, ''));
-    if (a < 0 || b < 0 || from == null || to == null) continue;
-    if (to <= from && !/am|pm/i.test(m[4]) && to + 720 > from) to += 720; // "10 – 5" means 10am to 5pm
+  // a list of days or ranges before the times: "Mon, Wed & Fri 10-5", "Mon-Thu, Sun: 5pm-11pm" – every day in it
+  // counts (only the last one used to, so "Monday, Tuesday … Sunday 5pm–11pm" read as Sunday only: Grok QA, Dec 2026)
+  const re = new RegExp(`\\b(${ITEM}(?:${SEP}${ITEM})*)\\s*[,:|]?\\s*(?:from\\s+)?(${TIME_RE})${DASH}(${TIME_RE})`, 'gi');
+  const one = new RegExp(`^${DAY_RE}(?:${DASH}${DAY_RE})?$`, 'i');
+  let src = String(text || '').replace(ALL_DAYS, 'Monday to Sunday').replace(/\bmidnight\b/gi, '11:59pm').replace(/&#8211;|&ndash;/g, '–');
+  // a table read as text: "Monday: Tuesday: … Sunday: 17:00 – 23:00 17:00 – 23:00 …" – the Nth times go with the Nth day
+  // (it used to read as "Sunday 17:00 – 23:00" alone, so a Tuesday chat said "we open again on Sunday": Grok QA, Dec 2026)
+  const RANGE = `(?:${TIME_RE})${DASH}(?:${TIME_RE})`;
+  src = src.replace(new RegExp(`\\b((?:${DAY_NC}\\s*:?\\s*){2,7})((?:${RANGE}\\s*){1,7})`, 'gi'), (all, ds, rs) => {
+    const days = [...ds.matchAll(new RegExp(DAY_RE, 'gi'))].map((x) => day(x[1]));
+    const ranges = [...rs.matchAll(new RegExp(`(${TIME_RE})${DASH}(${TIME_RE})`, 'gi'))];
+    if (ranges.length !== days.length && ranges.length !== 1) return all;
+    days.forEach((d, i) => {
+      const r = ranges[ranges.length === 1 ? 0 : i];
+      let from = mins(r[1].replace(/\s+/g, '')), to = mins(r[2].replace(/\s+/g, ''));
+      if (from == null || to == null || d < 0) return;
+      if (to <= from && !/am|pm/i.test(r[2]) && to + 720 > from) to += 720;
+      if (to > from && !(out[d] ||= []).some(([x, y]) => x === from && y === to)) out[d].push([from, to]);
+    });
+    return ' ';
+  });
+  for (const m of src.matchAll(re)) {
+    let from = mins(m[2].replace(/\s+/g, '')), to = mins(m[3].replace(/\s+/g, ''));
+    if (from == null || to == null) continue;
+    if (to <= from && !/am|pm/i.test(m[3]) && to + 720 > from) to += 720; // "10 – 5" means 10am to 5pm
     if (to <= from) continue;
-    for (let i = a; ; i = (i + 1) % 7) { (out[i] ||= []).push([from, to]); if (i === b) break; }
+    for (const item of m[1].split(new RegExp(SEP, 'i'))) {
+      const d = item.trim().match(one);
+      if (!d) continue;
+      const a = day(d[1]), b = d[2] ? day(d[2]) : a;
+      if (a < 0 || b < 0) continue;
+      for (let i = a; ; i = (i + 1) % 7) { if (!(out[i] ||= []).some(([x, y]) => x === from && y === to)) out[i].push([from, to]); if (i === b) break; }
+    }
   }
   return Object.keys(out).length ? out : null;
 }

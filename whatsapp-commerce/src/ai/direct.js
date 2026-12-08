@@ -9,7 +9,7 @@ import { getDb, json } from '../db.js';
 import { bumpUsage } from '../tenants.js';
 import { buildPrompt, buildAgentPrompt, zonesText } from '../dify/provision.js';
 import { retrieve } from './rag.js';
-import { TOOL_DEFS, runTool, budgetOf, budgetSearch, checkedFacts } from './storeTools.js';
+import { toolsFor, runTool, budgetOf, budgetSearch, checkedFacts } from './storeTools.js';
 import { factSheet } from './factSheet.js';
 import { checkClaims } from './claims.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
@@ -347,7 +347,7 @@ ${checkedFacts(ctx.conv)}` : "",
   const startedAt = Date.now();
   let waiting = false;
   for (let step = 0; step < 6; step++) {
-    const res = await chatCompletion({ messages, model, temperature, tools: agent ? TOOL_DEFS : undefined });
+    const res = await chatCompletion({ messages, model, temperature, tools: agent ? toolsFor(S) : undefined });
     bumpUsage(ctx.tenant.id, 'ai_tokens', Number(res.usage?.total_tokens) || 0);
     bumpUsage(ctx.tenant.id, 'ai_cost_micro', costMicro(res.usage));
     const msg = res.choices?.[0]?.message || {};

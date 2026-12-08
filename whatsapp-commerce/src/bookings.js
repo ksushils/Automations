@@ -28,6 +28,14 @@ import { refreshBusy, isBusy, addBookingEvent } from './gcal.js';
  */
 
 export const bookingsEnabled = (S) => !!(S.bookings?.enabled && (S.bookings.times || []).length);
+/**
+ * Does this business take bookings at all (in the chat, on a booking page, or by its own words)? A takeaway that never
+ * mentions tables shouldn't answer "book a table Saturday at 10" with "I'll pass your request to the team" (Grok QA, Dec 2026).
+ */
+export function takesBookings(S) {
+  if (bookingsEnabled(S) || S.business?.bookingUrl || S.business?.bookingInfo || S.store?.type === 'none') return true;
+  return /\b(book(ing|ings|ed)?|appointments?|reserv(e|ation|ations)|table for)\b/i.test(`${S.ai?.about || ''}\n${S.ai?.faq || ''}`);
+}
 const tz = (S) => S.business?.timezone || 'Europe/London';
 const sym = (S) => S.business?.currencySymbol || '£';
 const money = (n, s) => `${s}${Number(n || 0).toFixed(Number(n) % 1 ? 2 : 0)}`;

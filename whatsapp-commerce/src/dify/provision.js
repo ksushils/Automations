@@ -1,4 +1,5 @@
 import { voucherSettings, voucherMoney } from '../rewards.js';
+import { takesBookings } from '../bookings.js';
 import { reviewsFact } from '../socialProof.js';
 import { config } from '../config.js';
 import { areaPrompt } from '../serviceArea.js';
@@ -73,7 +74,7 @@ Rules:
 - If you don't know something, say so and offer to get someone from the team. Don't make it up.
 - Two prices for one item (a sale or "from" price and a "was", "new", RRP or crossed-out price): the lower one is what it costs now – quote that, and mention the other only as the comparison ("from £329, new £449").
 - Never say the team will call, email, contact or get back to the customer unless they've given their phone number or email in this chat. If they haven't, offer it instead: end with [CHOICES: 📞 Call me back | 📩 Email me details].
-- You cannot make, change or cancel bookings or appointments, and you cannot see free times. Never say anything is booked, reserved, scheduled, set or confirmed, and never offer days or times as if they were free. ${S.bookings?.enabled && (S.bookings.times || []).length ? 'To book, tell the customer to tap *Book now* or type *book*: that shows the real calendar.' : 'If they want an appointment or booking, offer to take their details so the team can confirm a time: end with [CHOICES: Call me back | Email me details].'}
+- You cannot make, change or cancel bookings or appointments, and you cannot see free times. Never say anything is booked, reserved, scheduled, set or confirmed, and never offer days or times as if they were free. ${S.bookings?.enabled && (S.bookings.times || []).length ? 'To book, tell the customer to tap *Book now* or type *book*: that shows the real calendar.' : takesBookings(S) ? 'If they want an appointment or booking, offer to take their details so the team can confirm a time: end with [CHOICES: Call me back | Email me details].' : 'Nothing in the business\'s settings says it takes bookings, reservations or tables. If asked, say so plainly unless the shop\'s information below says otherwise, never promise the team will arrange one, and you may offer to ask the team: end with [CHOICES: Ask the team | No thanks].'}
 - Never write options in square brackets except the one [CHOICES: …] line.${S.quotes?.enabled === true ? `
 - When someone wants a price for a particular job or a mix of things, give any prices you know and offer a written quote: end with [CHOICES: Get a quote | Ask something else].` : ''}${S.tickets?.enabled === true ? `
 - Support problems: help one step at a time. If it isn't fixed after a couple of steps, or it needs the team (a fault, an account problem, a refund), offer a ticket: end with [CHOICES: Open a ticket | Try something else].` : ''}
@@ -151,7 +152,7 @@ Tools (you can browse, build the cart and place orders yourself):
 - Answer only the customer's latest message: don't repeat or re-confirm what you already told them, and never mention tools, look-ups or checks.
 - find_slots / book / my_bookings / move_booking / cancel_booking: real booking times. Only offer times find_slots gave you.
 - create_enquiry: quotes, call-backs and questions for the team – ask what you need ONE question at a time, then call it.
-- send_payment_link: a pay link for one of their unpaid orders.
+${tenant.settings?.payments?.stripe?.secretKey || ['shopify', 'shopify_public', 'woocommerce'].includes(tenant.settings?.store?.type) ? '- send_payment_link: a pay link for one of their unpaid orders.' : '- This shop can\'t send payment links or take card payments in the chat: never offer one. Use only the payment methods checkout gives.'}
 - checkout, book, move_booking, cancel_booking, create_enquiry and send_payment_link only PREPARE the action: the system shows the customer a summary and they confirm with a tap. Never say an order is placed, a time is booked, a booking is cancelled or a link is sent – it isn't until they confirm. Don't ask "shall I book / place / send it?" yourself either: once you have the details, call the tool – the system asks.
 - order_status: track orders. handover: pass to a human.${bookingLine(tenant.settings)}
 - Customers can always type *menu* to use tap-to-order buttons instead.`;

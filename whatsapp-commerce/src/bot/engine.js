@@ -44,7 +44,7 @@ import { pendingAction, pendingMessage, runPending, declinePending, isYes, isNo,
 import { directConfigured, directTurn, suggestChoices, summarizeTopic, extractMemory } from '../ai/direct.js';
 import { isUnsure, recordUnanswered } from '../insights.js';
 import { voiceConfigured, transcribe } from '../ai/voice.js';
-import { bookingsEnabled, bookingAction, bookingText, bookingFromText } from '../bookings.js';
+import { bookingsEnabled, takesBookings, bookingAction, bookingText, bookingFromText } from '../bookings.js';
 import { saveRating, addRatingComment } from '../ratings.js';
 import { teamStatus } from '../hours.js';
 import { pushTeam } from '../push.js';
@@ -793,7 +793,10 @@ function appointmentRequest(ctx, intro) {
     ctx.reply({ type: 'cta', text: intro || 'You can pick a time and book online here.', buttonText: String(ctx.S.business.bookingLinkText || 'Book online').slice(0, 20), url });
     return ctx.reply(leadOffer(ctx, 'Appointment request', 'Or would you like our team to arrange it with you?'));
   }
-  ctx.reply({ type: 'text', text: intro || "I can't confirm appointments in this chat myself, but I'll pass your request to the team and they'll confirm a time with you. 🙂" });
+  // an offer, not a promise: nothing goes to the team until they tap (Grok QA, Dec 2026: "I'll pass your request to the
+  // team" for a table at a takeaway that takes no bookings, at a time it's closed)
+  if (!takesBookings(ctx.S)) return ctx.reply(leadOffer(ctx, 'Booking question', intro || "I can't make bookings in this chat, and I can't see that we take bookings or reservations. Would you like me to ask the team for you?"));
+  ctx.reply({ type: 'text', text: intro || "I can't confirm appointments in this chat myself, but I can pass your request to the team so they can confirm a time with you. 🙂" });
   return leadAction(ctx, 'call:Appointment request');
 }
 
@@ -1401,7 +1404,7 @@ async function handleText(ctx, raw) {
   }
   if (bookingsEnabled(ctx.S) && /^(book|booking|book now|make a booking|i want to book|i'?d like to book|reserve|book a (slot|table|session|appointment))[.!]?$/.test(t)) return bookingAction(ctx, 'bstart');
   if (/^(my|see my|change my|check my|cancel my|reschedule( my)?) (booking|bookings|appointment|reservation)s?\b|^my bookings?$/.test(t)) return bookingAction(ctx, 'bmine');
-  if (!bookingsEnabled(ctx.S) && WANTS_BOOKING.test(t) && !/\b(how much|price|cost|fee|need to book|do i have to)\b/.test(t) && leadSettings(ctx.S).enabled && !LEAD_STATES.has(ctx.conv.state)) return appointmentRequest(ctx);
+  if (!bookingsEnabled(ctx.S) && takesBookings(ctx.S) && WANTS_BOOKING.test(t) && !/\b(how much|price|cost|fee|need to book|do i have to)\b/.test(t) && leadSettings(ctx.S).enabled && !LEAD_STATES.has(ctx.conv.state)) return appointmentRequest(ctx);
   // a day/time typed while choosing ("Friday afternoon"), or "book … next Tuesday at 2"
   if (bookingsEnabled(ctx.S) && ((ctx.conv.data.booking && !ctx.conv.data.booking.time && 'service' in ctx.conv.data.booking) || /\b(book|booking|appointment|reserve|slot)\b/.test(t))) {
     const r = await bookingFromText(ctx, text);
@@ -1417,7 +1420,14 @@ async function handleText(ctx, raw) {
   if (/^(add (a )?)?notes?\b/.test(t) && !['return_note', ...VOUCHER_STATES].includes(ctx.conv.state)) { const r = itemNote(ctx, text); if (r !== false) return r; }
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
-  if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) return extrasStep(ctx, null, text);
+  if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) {
+    // a question or something else entirely ("who won the football?", "what's in my basket?") leaves the step and is
+    // answered; the option buttons above still work (Grok QA, Dec 2026: stuck on "didn't catch that" twice)
+    const g = ctx.conv.data.pending.groups[ctx.conv.data.pending.gi];
+    const other = g && !typedExtras(g, text) && (asksQuestion(text) || t.split(/\s+/).length >= 4 || /\b(basket|cart|menu|order status|track)\b/.test(t));
+    if (other) ctx.conv.state = 'idle';
+    else return extrasStep(ctx, null, text);
+  }
   // returns: the steps that need typing (order number, what's wrong), then "I want to return…" from anywhere
   if (['return_ref', 'return_note'].includes(ctx.conv.state) && !COMMANDS.has(t) && !['menu', 'cancel'].includes(t)) return returnText(ctx, text);
   // gift vouchers: the typed steps (amount, names, message, email), then "I'd like to buy a gift voucher" from anywhere
@@ -1572,14 +1582,22 @@ async function handleText(ctx, raw) {
     // I'm Sam 07700 900123" is the name for THAT – let the agent book it, don't turn it into a call-back request
     // "let me know when it's back, sam@x.com" is a back-in-stock request the agent can save (notify_when_back), not a call-back
     const agentBusy = S_agent(ctx) && (Date.now() - Number(ctx.conv.data.agentTask?.at || 0) < 15 * 60 * 1000 || RESTOCK_ASK.test(text));
-    if (contact && (contact.phone || contact.email) && !agentBusy) {
+    // details typed while ordering ("cash on delivery, phone 07700 900125", a delivery address with a phone) are for the
+    // order, not a call-back request (Grok QA, Dec 2026: four call-backs logged mid-checkout)
+    const forOrder = ctx.conv.cart.length > 0 || /\b(cash|card|deliver(y|ed)?|collect(ion)?|pick ?up|checkout|order|pay(ment)?)\b/i.test(text)
+      || /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(text) || /\b\d+[a-z]?\s+[\p{L}' -]{2,30}\b(street|st|road|rd|lane|ln|avenue|ave|close|drive|way|place|crescent|grove|court)\b/iu.test(text);
+    if (contact && (contact.phone || contact.email) && !agentBusy && !forOrder) {
       // what they asked for goes with the lead (the details line alone – "Tom, tom@x.com" – tells the team nothing)
       const asked = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'in' AND created_at >= datetime('now', '-2 hours') ORDER BY id DESC LIMIT 6").all(ctx.tenant.id, ctx.conv.waId)
         .map((r) => String(json(r.body, {}).text || '').trim()).filter((x) => x && x !== text && !/^\[/.test(x) && x.length > 8).slice(0, 4).reverse();
       return captureLead(ctx, { kind: contact.phone || !isWebChat(ctx) ? 'call' : 'email', topic, name: contact.name || ctx.customer?.name || '', phone: contact.phone, email: contact.email, message: asked.length ? `${asked.join('\n')}\n${text}` : text });
     }
-    if (WANTS_TO_PROCEED.test(text) && t.split(/\s+/).length <= 16) {
-      const buttons = proceedButtons({ cart: ctx.conv.cart.length > 0, bookings: bookingsEnabled(ctx.S), shop: !bookingsOnly(ctx), quotes: quotesOn(ctx.S) }, topic);
+    const proceed = WANTS_TO_PROCEED.test(text) && t.split(/\s+/).length <= 16
+      && proceedButtons({ cart: ctx.conv.cart.length > 0, bookings: bookingsEnabled(ctx.S), shop: !bookingsOnly(ctx), quotes: quotesOn(ctx.S) }, topic);
+    // with nothing to tap but "Call me back", "how do I book?" is a question the site answers (its booking page, order
+    // link or phone): leave it to the AI instead of a canned reply that explains nothing (Grok QA, Dec 2026)
+    if (proceed && proceed.length > 1) {
+      const buttons = proceed;
       return ctx.reply({ type: 'buttons', text: `Great – let's get you sorted! 🙌 Pick how you'd like to go ahead:${ctx.conv.cart.length ? `\n🛒 Your basket: ${money(subtotal(ctx.conv.cart), ctx.S.business.currencySymbol || '£')}` : ''}`, buttons });
     }
     if (THINKING.test(text) && t.split(/\s+/).length <= 14) {

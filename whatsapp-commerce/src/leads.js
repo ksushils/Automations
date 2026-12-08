@@ -32,7 +32,7 @@ export function leadSettings(S) {
     enabled: L.enabled !== false,
     brochureUrl: /^https?:\/\/\S+$/i.test(String(L.brochureUrl || '')) ? String(L.brochureUrl) : '',
     requirementPrompt: String(L.requirementPrompt || 'Is there anything in particular you\'d like to discuss? For example what you\'re looking for, dates, or how many people.').slice(0, 300),
-    callbackPromise: String(L.callbackPromise || 'Our team will be in touch within one working day.').slice(0, 200),
+    callbackPromise: String(L.callbackPromise || 'Our team will get back to you as soon as they can.').slice(0, 200),
     privacyUrl: String(L.privacyUrl || S.business?.privacyUrl || '').slice(0, 300),
   };
 }

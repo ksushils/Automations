@@ -166,7 +166,9 @@ async function finishDemo(tenantId, token, { name, site, shopify }) {
     if (T?.bookings && t.settings.store?.type === 'none' && !t.settings.bookings?.enabled) {
       // only the trade's sample services the site itself mentions (no "Personal training taster" at a gym that has none)
       const text = getDb().prepare("SELECT GROUP_CONCAT(c.text, ' ') AS t FROM knowledge_chunks c JOIN knowledge_docs k ON k.id = c.doc_id WHERE c.tenant_id = ? AND k.status NOT IN ('deleted', 'to_delete')").get(tenantId)?.t || '';
-      updateTenantSettings(tenantId, { bookings: { enabled: true, days: 14, perSlot: 1, autoConfirm: false, reminderHours: 0, ...T.bookings, services: siteServices(T.bookings.services, text) }, demo: { bookings: true } });
+      // only if the site itself talks about booking: a barber with just a phone number got "type *book* and pick a
+      // time", a booking method it doesn't have (Grok QA, Dec 2026)
+      if (/\b(book(ing|ings)?|appointments?|reserv(e|ation|ations))\b/i.test(text)) updateTenantSettings(tenantId, { bookings: { enabled: true, days: 14, perSlot: 1, autoConfirm: false, reminderHours: 0, ...T.bookings, services: siteServices(T.bookings.services, text) }, demo: { bookings: true } });
     }
     return r;
   }).catch(() => null);
