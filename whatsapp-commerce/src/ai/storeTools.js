@@ -4,6 +4,7 @@ import { getConversation, saveConversation, upsertCustomer, updateCustomer } fro
 import { addToCart, removeFromCart, subtotal, money, formatCart } from '../bot/cart.js';
 import { placeOrder, listOrders, paymentLabel } from '../bot/orders.js';
 import { quote, matchZone } from '../bot/pricing.js';
+import { closedNowNote } from '../bot/ordering.js';
 import { checkServiceArea, findPostcode } from '../serviceArea.js';
 import { bookingsEnabled, freeTimes, soonestSlots, parseWhen, whenText, getBooking } from '../bookings.js';
 import { getDb } from '../db.js';
@@ -154,6 +155,8 @@ function prepareCheckout(tenant, store, conv, customer, args) {
   else if (fulfilment === 'pickup') lines.push('🏪 Collection');
   if (name) lines.push(`👤 ${name}`);
   lines.push(`💳 ${online ? 'Secure checkout link' : paymentLabel(paymentMethod)}`);
+  const closed = online ? '' : closedNowNote(tenant.settings); // closed by the hours in their About/FAQ: say so before the yes
+  if (closed) lines.push(closed);
   return { args: { fulfilment: args.fulfilment, payment_method: paymentMethod, customer_name: name, address }, summary: lines.join('\n') };
 }
 

@@ -126,3 +126,49 @@ test('zone fees given without a £ sign still count as known amounts for the pri
   assert.deepEqual(r.blocked, []);
   assert.deepEqual(guardPrices('Delivery is £2.50.', [], { extra: [3.5, 15, 40] }).blocked, ['£2.5']);
 });
+
+test('real and made-up order numbers get the same reply; a question leaves the check', async () => {
+  const t = makeTenant();
+  getDb().prepare("INSERT INTO orders (tenant_id, wa_id, store_order_name, status, payment_status, fulfilment, items, subtotal) VALUES (?, '447700905199', 'WA-15', 'new', 'unpaid', 'pickup', '[]', 10)").run(t.id);
+  const real = await say(t, '447700905100', 'order WA-15');
+  const fake = await say(t, '447700905101', 'order WA-16');
+  assert.equal(real[0].text.replace('WA-15', 'X'), fake[0].text.replace('WA-16', 'X'));
+  assert.match(fake[0].text, /mobile number/);
+  // a wrong number for a made-up order: the same "doesn't match" as for a real one
+  const r = await say(t, '447700905101', '07700 900555');
+  assert.match(r[0].text, /doesn't match/);
+  // "can I speak to a person?" is not treated as a wrong number
+  const p = await say(t, '447700905101', 'Can I speak to a person please?');
+  assert.doesNotMatch(p.map((m) => m.text).join(' '), /doesn't match/);
+});
+
+test('hours written only in the FAQ: the order summary says the shop is closed now (orders are not blocked)', async () => {
+  const { closedNowNote } = await import('../src/bot/ordering.js');
+  const S = { ai: { faq: 'Opening hours: Tuesday to Sunday 5pm to 10pm, closed Monday.' } };
+  assert.match(closedNowNote(S, { now: new Date('2026-12-08T11:05:00Z') }), /closed right now – we open today at 5pm/);
+  assert.equal(closedNowNote(S, { now: new Date('2026-12-08T18:05:00Z') }), '');
+  assert.equal(closedNowNote({ ...S, ordering: { hours: { enabled: true } } }, { now: new Date('2026-12-08T11:05:00Z') }), '', 'real ordering hours are handled by orderingState');
+  assert.equal(closedNowNote({}), '');
+});
+
+test('a burst of the same message gets two replies at most', async () => {
+  const t = makeTenant();
+  let replies = 0;
+  for (let i = 0; i < 10; i++) replies += (await say(t, '447700905300', 'hello?')).length > 0 ? 1 : 0;
+  assert.equal(replies, 2);
+  // short answers are never skipped
+  const t2 = makeTenant();
+  for (let i = 0; i < 3; i++) assert.ok((await say(t2, '447700905301', '2')).length > 0);
+});
+
+test('a question typed at the "order number?" step of a return is answered, not met with "type the order number"', async () => {
+  const { asksQuestion: isQuestion } = await import('../src/bot/engine.js');
+  for (const s of ['Can I pay by typing my card number here?', 'how long does delivery take', 'do you open on sundays?']) assert.ok(isQuestion(s), s);
+  for (const s of ['WA-12', 'WA-12?', 'order 1042', '22 New Street, Leeds LS2 7EW']) assert.equal(isQuestion(s), false, s);
+  const t = makeTenant();
+  const wa = '447700905400';
+  await say(t, wa, { action: 'ret' });
+  await say(t, wa, { action: 'rto:other' });
+  const r = await say(t, wa, 'Can I pay by typing my card number here?');
+  assert.doesNotMatch(r.map((m) => m.text).join(' '), /Please type the order number/);
+});

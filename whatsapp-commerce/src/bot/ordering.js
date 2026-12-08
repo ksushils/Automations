@@ -1,3 +1,4 @@
+import { hoursFromText, openStatus } from '../hours.js';
 /*
  * Ordering on/off, busy mode, opening hours, prep time, tips, service charge and checkout questions.
  *
@@ -244,4 +245,24 @@ export function payTrustLine({ stripe = false, store = '' } = {}) {
   if (stripe) return '🔒 Secure card payment by Stripe – Apple Pay and Google Pay work too. We never see your card details.';
   if (store === 'shopify' || store === 'woocommerce') return '🔒 You pay on our own website\'s secure checkout.';
   return '🔒 You pay on a secure payment page.';
+}
+
+/**
+ * Opening hours the owner only wrote in words (About / FAQ: "Tue–Sun 5pm–10pm"), not as ordering hours. Orders are
+ * not blocked on hours read from text, but the customer is told before placing one (Grok QA, Dec 2026: an order was
+ * taken at 11:05 with no word that the pizzeria opens at 17:00). '' when open, unknown, or ordering hours are set.
+ */
+export function closedNowNote(S, { now = new Date() } = {}) {
+  if (S.ordering?.hours?.enabled) return ''; // real ordering hours: orderingState already handles it
+  const tz = S.business?.timezone || 'Europe/London';
+  try {
+    for (const text of [S.ai?.about, S.ai?.faq]) {
+      if (!/\bhours\b|\bopen(?:ing)?\b|\bclosed?\b/i.test(text || '')) continue;
+      const days = hoursFromText(text);
+      if (!days) continue;
+      const st = openStatus(days, tz, now);
+      return st.open ? '' : `⏰ Heads up: we're closed right now${st.next ? ` – we open ${st.next}` : ''}. You can still place your order and we'll start on it when we open.`;
+    }
+  } catch { /* unreadable hours: say nothing */ }
+  return '';
 }

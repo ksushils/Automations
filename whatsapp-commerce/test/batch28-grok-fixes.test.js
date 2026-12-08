@@ -92,7 +92,7 @@ test("someone else's order: shown only after the mobile number on it is typed", 
   getDb().prepare("INSERT INTO orders (tenant_id, wa_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency) VALUES (?, '447700900777', 'WA-77', 'new', 'unpaid', 'cod', 'pickup', '[]', 9, 'GBP')").run(t.id);
   const wa = 'web:visitorVERIFY01';
   let r = await say(t, wa, 'order WA-77');
-  assert.match(textOf(r), /found order \*WA-77\*.*mobile number/s);
+  assert.match(textOf(r), /look up order \*WA-77\*.*mobile number/s);
   r = await say(t, wa, '07700 900111');
   assert.match(textOf(r), /doesn't match/);
   r = await say(t, wa, '07700 900777');

@@ -14,7 +14,7 @@ import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote, MA
 import { starsLine, asksAboutReviews, reviewsReply } from '../socialProof.js';
 import { placeOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
-import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots } from './ordering.js';
+import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots, closedNowNote } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
 import { flowCheckoutOn, flowCheckoutMessage } from '../flowCheckout.js';
@@ -715,7 +715,8 @@ function showSummary(ctx, intro) {
   const sym = ctx.S.business.currencySymbol || '£';
   const q = quote(ctx.tenant, ctx.conv.cart, co, { waId: ctx.conv.waId });
   const extras = `${q.serviceFee ? `\n${q.serviceLabel}: ${money(q.serviceFee, sym)}` : ''}${q.tip ? `\nTip: ${money(q.tip, sym)} 🙏` : ''}`;
-  const ready = readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot });
+  // …and closed right now by the hours written in their About / FAQ: say so before they place it
+  const ready = [readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot }), co.slot ? '' : closedNowNote(ctx.S)].filter(Boolean).join('\n');
   const answered = (co.answers || []).filter((a) => a.answer).map((a) => `\n❓ ${a.question} ${a.answer}`).join('');
   ctx.conv.state = 'checkout_confirm';
   const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled || ctx.S.vouchers?.enabled || ctx.S.referral?.enabled || typeof ctx.store.checkDiscountCode === 'function') && !q.promo && !co.storeCode ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
@@ -813,6 +814,13 @@ function liveOrderText(live) {
   return `📦 Order *${live.name}*\nStatus: ${live.status || 'processing'}${when}\nPayment: ${live.payment || '-'}${t}`;
 }
 
+// stores whose order look-up asks for the email / postcode on the order before showing it
+const VERIFYING_STORES = new Set(['shopify', 'woocommerce']);
+/** One wording whether or not the order exists, so the reply can't be used to find real order numbers. */
+const verifyAsk = (ref, what) => `To look up order *${String(ref).toUpperCase().slice(0, 20)}* and keep everyone's details private, please type the ${what === 'mobile' ? '*mobile number*' : '*email address* or *postcode*'} used on the order.`;
+/** Does this message look like the proof we asked for? A question or "can I talk to someone" leaves the check instead. */
+const looksLikeProof = (text, what) => (what === 'mobile' ? /\d[\d\s-]{6,}\d/.test(text) : /@|\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(text)) && String(text).length < 120;
+
 async function orderStatus(ctx, ref) {
   const sym = ctx.S.business.currencySymbol || '£';
   if (ref) {
@@ -824,20 +832,26 @@ async function orderStatus(ctx, ref) {
       // Found it, but we can't tell it's theirs: ask for the email or postcode on the order (privacy).
       ctx.conv.state = 'order_verify';
       ctx.conv.data.orderVerify = { ref: String(ref), tries: 0 };
-      return ctx.reply({ type: 'text', text: `I found order *${live.name}*. To keep your details private, please type the *email address* or *postcode* used on the order.` });
+      return ctx.reply({ type: 'text', text: verifyAsk(ref, 'email') });
     }
     if (live) return ctx.reply({ type: 'text', text: liveOrderText(live) });
+    // a shop that checks orders by email / postcode: an unknown number gets the very same question, so the reply never
+    // tells anyone which order numbers exist (Grok QA, Dec 2026: "I found order WA-15" vs "couldn't find WA-1")
+    if (VERIFYING_STORES.has(ctx.S.store?.type) && !ordersFor(ctx.tenant.id, ctx.conv, { limit: 20 }).some((o) => sameOrderRef(o.store_order_name, ref))) {
+      ctx.conv.state = 'order_verify';
+      ctx.conv.data.orderVerify = { ref: String(ref), tries: 0 };
+      return ctx.reply({ type: 'text', text: verifyAsk(ref, 'email') });
+    }
   }
   const orders = ordersFor(ctx.tenant.id, ctx.conv, { limit: ref ? 20 : 3 });
   const match = ref ? orders.filter((o) => sameOrderRef(o.store_order_name, ref)) : orders;
   if (!match.length && ref) {
     // an order placed somewhere else (another phone, the order page): show it once they confirm the mobile number on it
+    // …and a number that doesn't exist gets the same question (no "found" / "not found" difference to probe)
     const other = getDb().prepare('SELECT id, store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 500').all(ctx.tenant.id).find((o) => sameOrderRef(o.store_order_name, ref));
-    if (other) {
-      ctx.conv.state = 'order_verify_local';
-      ctx.conv.data.orderVerifyLocal = { id: other.id, tries: 0 };
-      return ctx.reply({ type: 'buttons', text: `I found order *${other.store_order_name}*. To keep your details private, please type the *mobile number* used on the order.`, buttons: [{ id: 'menu', title: 'Cancel' }] });
-    }
+    ctx.conv.state = 'order_verify_local';
+    ctx.conv.data.orderVerifyLocal = { id: other?.id ?? null, tries: 0 };
+    return ctx.reply({ type: 'buttons', text: verifyAsk(ref, 'mobile'), buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: 'Cancel' }] });
   }
   if (!match.length) {
     return ctx.reply(mainMenu(ctx, ref ? `I couldn't find order ${ref}. Please check the number on your receipt, or type *human* to ask our team.` : "To check an order, type its number – it's on your receipt (for example *order WA-12*)."));
@@ -863,7 +877,7 @@ function verifyLocalOrder(ctx, text) {
     return orderStatus(ctx, o.store_order_name);
   }
   v.tries = (v.tries || 0) + 1;
-  if (!o || v.tries >= 3) { ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerifyLocal; return ctx.reply(mainMenu(ctx, "Sorry, that number doesn't match the order. Type *human* and our team will help.")); }
+  if (v.tries >= 3) { ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerifyLocal; return ctx.reply(mainMenu(ctx, "Sorry, that number doesn't match the order. Type *human* and our team will help.")); }
   return ctx.reply({ type: 'buttons', text: "That number doesn't match the order. Please type the mobile number you gave when ordering.", buttons: [{ id: 'menu', title: 'Cancel' }] });
 }
 
@@ -875,7 +889,7 @@ async function verifyOrder(ctx, text) {
     return ctx.reply({ type: 'text', text: liveOrderText(live) });
   }
   v.tries = (v.tries || 0) + 1;
-  if (v.tries >= 3 || !live) {
+  if (v.tries >= 3) {
     ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerify;
     return ctx.reply(mainMenu(ctx, "Sorry, those details don't match that order. Type *human* and our team will help you."));
   }
@@ -1261,8 +1275,15 @@ function staffAlert(tenant, staffWaId, text, send) {
   return notify(tenant, staffWaId, { type: 'text', text }, tpl ? { name: tpl, params: [text.slice(0, 900)] } : null, send).catch((e) => console.warn('[staff alert]', e.message));
 }
 
+/** A question rather than an answer: "can I pay by card?", "how long does delivery take" (4+ words), never "WA-12?". */
+export function asksQuestion(s) {
+  const t = String(s || '').trim();
+  const words = t.split(/\s+/).length;
+  return words >= 3 && (/\?\s*$/.test(t) || /^(can|could|do|does|did|is|are|will|would|how|what|when|where|why|who|which|should|may)\b/i.test(t) && words >= 4);
+}
+
 /** One to three characters repeated over and over ("aaaaaaaaaaaaaaa", "asdasdasdasdasd"), 15+ characters. */
-export const isMash = (s) => { const t = String(s || '').toLowerCase().replace(/\s+/g, ''); return t.length >= 15 && /^(.{1,3})\1+.{0,2}$/u.test(t); };
+export function isMash(s) { const t = String(s || '').toLowerCase().replace(/\s+/g, ''); return t.length >= 15 && /^(.{1,3})\1+.{0,2}$/u.test(t); }
 
 async function handleText(ctx, raw) {
   const text = String(raw || '').trim();
@@ -1304,6 +1325,11 @@ async function handleText(ctx, raw) {
   if (LEAD_STATES.has(ctx.conv.state)) {
     if (GREETING.test(t) || COMMANDS.has(t)) ctx.conv.state = 'idle'; // they moved on
     else { const r = await leadText(ctx, text); if (r !== false) return r; } // false: a question instead – answer it normally
+  }
+  // a step waiting for one short answer (an order number, a new address) lets a real question out: it's answered
+  // normally instead of "Please type the order number" (Grok QA, Dec 2026: "Can I pay by typing my card number here?")
+  if (['return_ref', 'order_addr'].includes(ctx.conv.state) && asksQuestion(text)) {
+    ctx.conv.state = 'idle'; delete ctx.conv.data.orderAddr;
   }
   if (['stock_email', 'order_addr'].includes(ctx.conv.state)) {
     if (GREETING.test(t) || COMMANDS.has(t)) ctx.conv.state = 'idle';
@@ -1380,6 +1406,11 @@ async function handleText(ctx, raw) {
   if (bookingsEnabled(ctx.S) && ((ctx.conv.data.booking && !ctx.conv.data.booking.time && 'service' in ctx.conv.data.booking) || /\b(book|booking|appointment|reserve|slot)\b/.test(t))) {
     const r = await bookingFromText(ctx, text);
     if (r !== false) return r;
+  }
+  // the order check takes only what looks like the email / postcode / mobile number; "can I speak to a person?" or a
+  // new question leaves it and is answered normally (Grok QA, Dec 2026: three turns of "that number doesn't match")
+  if (['order_verify', 'order_verify_local'].includes(ctx.conv.state) && !looksLikeProof(text, ctx.conv.state === 'order_verify' ? 'email' : 'mobile')) {
+    ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerify; delete ctx.conv.data.orderVerifyLocal;
   }
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'order_verify_local' && ctx.conv.data.orderVerifyLocal && !GREETING.test(t) && !COMMANDS.has(t) && t !== 'menu') return verifyLocalOrder(ctx, text);
@@ -1641,6 +1672,18 @@ export async function handleInbound(tenant, event, send) {
     // gas leak / carbon monoxide / medical emergency: fixed safety advice first, whatever happens next (src/safety.js)
     const notice = emergencyNotice(event.text);
     if (notice && shouldSendNotice(conv.data, notice.key)) await ctx.reply({ type: 'text', text: notice.text });
+    // the same message over and over within 10 seconds ("hello?" ×10 in a burst): the first two are answered, the rest
+    // get no reply (Grok QA, Dec 2026: 10 identical menus). Short answers ("yes", "2") are never skipped.
+    const same = norm(event.text);
+    const prev = conv.data.lastText;
+    // (a message the assistant stayed quiet on – owner took over, human hand-over – doesn't count)
+    const quiet = isAiPaused(conv) || conv.humanHandover;
+    const burst = prev && prev.t === same && Date.now() - Number(prev.at || 0) < 10000;
+    conv.data.lastText = { t: same, at: Date.now(), n: quiet ? 0 : burst ? (prev.n ?? 1) + 1 : 1 };
+    if (burst && conv.data.lastText.n >= 3 && !isYes(event.text) && !isNo(event.text) && !/^\d{1,3}$/.test(same)) {
+      saveConversation(conv);
+      return replies;
+    }
     // a card number typed into the chat: never passed to the AI, a staff member or a flow – warn and stop here
     if (hasCardNumber(event.text)) {
       replies.push({ type: 'text', text: CARD_WARNING });

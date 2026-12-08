@@ -112,7 +112,7 @@ test('Shopify order status: phone match, or email/postcode proof; website chat m
     // in the chat: website visitor asks, is asked for proof, then sees status + tracking
     const t = makeTenant({ store: { type: 'shopify_public', shopify: { domain: 'rcshop.example', adminToken: 'shpat_test', myshopifyDomain: 'rc-test.myshopify.com' } } });
     let r = await say(t, 'web:abc123', 'check order number - #1001-F1');
-    assert.match(r[0].text, /found order \*#1001\*.*email address\* or \*postcode/s);
+    assert.match(r[0].text, /look up order \*#?1001.*email address\* or \*postcode/s);
     r = await say(t, 'web:abc123', 'someone@else.com');
     assert.match(r[0].text, /doesn't match/);
     r = await say(t, 'web:abc123', 'N8 9DJ');
