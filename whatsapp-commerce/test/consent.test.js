@@ -219,4 +219,7 @@ test('AI hard spend cap blocks AI even with replies left', async () => {
   const { costMicro } = await import('../src/ai/direct.js');
   assert.equal(costMicro({ cost: 0.0012 }), 1200);
   assert.equal(costMicro({ prompt_tokens: 1000000, completion_tokens: 0 }), 150000);
+  // own model key via OpenRouter: cost is only the (often zero) fee, the real model cost comes separately
+  assert.equal(costMicro({ cost: 0, is_byok: true, cost_details: { upstream_inference_cost: 0.0037 } }), 3700);
+  assert.equal(costMicro({ cost: 0.0002, is_byok: true, cost_details: { upstream_inference_cost: 0.004 } }), 4200);
 });

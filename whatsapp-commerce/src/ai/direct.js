@@ -61,7 +61,10 @@ export function providerPrefs() {
 
 /** Cost of one call in micro-USD: provider-reported (OpenRouter usage.cost) or tokens x configured prices. */
 export function costMicro(usage = {}) {
-  if (Number.isFinite(Number(usage.cost))) return Math.round(Number(usage.cost) * 1e6);
+  // with the platform's own model key (OpenRouter "BYOK") `cost` is only OpenRouter's fee – often 0 – and the model's
+  // real cost comes separately as cost_details.upstream_inference_cost: count both, or budgets and reports read near 0
+  const upstream = usage.is_byok ? Number(usage.cost_details?.upstream_inference_cost) : NaN;
+  if (Number.isFinite(Number(usage.cost))) return Math.round((Number(usage.cost) + (Number.isFinite(upstream) ? upstream : 0)) * 1e6);
   const inT = Number(usage.prompt_tokens) || 0, outT = Number(usage.completion_tokens) || 0;
   return Math.round(inT * config.aiPriceInPerMTok + outT * config.aiPriceOutPerMTok);
 }
