@@ -1499,7 +1499,10 @@ async function handleText(ctx, raw) {
     const topic = String(ctx.conv.data.lastTopic || 'general').replace(/[\r\n]+/g, ' ').slice(0, 60); // what they were asking about, not this sentence
     const contact = contactIn(text);
     if (contact && (contact.phone || contact.email)) {
-      return captureLead(ctx, { kind: contact.phone || !isWebChat(ctx) ? 'call' : 'email', topic, name: contact.name || ctx.customer?.name || '', phone: contact.phone, email: contact.email, message: text });
+      // what they asked for goes with the lead (the details line alone – "Tom, tom@x.com" – tells the team nothing)
+      const asked = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'in' AND created_at >= datetime('now', '-2 hours') ORDER BY id DESC LIMIT 6").all(ctx.tenant.id, ctx.conv.waId)
+        .map((r) => String(json(r.body, {}).text || '').trim()).filter((x) => x && x !== text && !/^\[/.test(x) && x.length > 8).slice(0, 4).reverse();
+      return captureLead(ctx, { kind: contact.phone || !isWebChat(ctx) ? 'call' : 'email', topic, name: contact.name || ctx.customer?.name || '', phone: contact.phone, email: contact.email, message: asked.length ? `${asked.join('\n')}\n${text}` : text });
     }
     if (WANTS_TO_PROCEED.test(text) && t.split(/\s+/).length <= 16) {
       const buttons = proceedButtons({ cart: ctx.conv.cart.length > 0, bookings: bookingsEnabled(ctx.S), shop: !bookingsOnly(ctx), quotes: quotesOn(ctx.S) }, topic);

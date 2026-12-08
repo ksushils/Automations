@@ -220,3 +220,21 @@ test('direct agent: a model that claims "you are booked" still shows our summary
     assert.equal(llm.calls.length, 2, 'the yes never goes to the model');
   } finally { Object.assign(config, prev); llm.srv.close(); }
 });
+
+test('a lead from typed-in details keeps what the customer asked for', async () => {
+  const t = makeTenant({ ai: { enabled: false } });
+  const wa = 'web:leadask1';
+  const { logMessage } = await import('../src/whatsapp/cloudApi.js');
+  const chat = async (text) => { logMessage(t.id, wa, 'in', { type: 'text', text }); await say(t, wa, text); }; // the chat route logs each message first
+  await chat('I need a quote for party food for 40 people next Saturday');
+  await chat('Tom, tom@example.com');
+  const lead = getDb().prepare('SELECT * FROM chat_leads WHERE tenant_id = ?').get(t.id);
+  assert.ok(lead, 'lead saved');
+  assert.match(JSON.stringify(lead), /40 people/);
+});
+
+test('the agent prompt says what can be booked online, or to take an enquiry', async () => {
+  const { buildAgentPrompt } = await import('../src/dify/provision.js');
+  assert.match(buildAgentPrompt(tenants.getTenant(bookingShop().id)), /Online booking is ON for: Haircut[\s\S]*find_slots/);
+  assert.match(buildAgentPrompt(tenants.getTenant(makeTenant().id)), /no online booking calendar[\s\S]*create_enquiry/);
+});

@@ -338,7 +338,8 @@ export async function directTurn(ctx, text) {
       const catalogue = S.store?.type === 'manual' ? (S.store.manual?.products || []).flatMap((p) => [p.price, ...(p.variants || []).map((v) => v.price)]) : [];
       const extra = [S.ordering?.deliveryFee, S.ordering?.freeDeliveryOver, S.ordering?.minimumOrder, ...(ctx.conv.cart || []).map((i) => i.price), ...catalogue];
       // amounts the assistant already gave earlier in this chat were checked against the shop's information then
-      const earlier = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join(' ');
+      // …and what the shop's own tools returned this turn (delivery fees, slot times, order totals) is checked data too
+      const earlier = messages.filter((m) => (m.role === 'assistant' || m.role === 'tool') && typeof m.content === 'string').map((m) => m.content).join(' ');
       // what the owner wrote in Settings (about / FAQ) is the shop's own information, like its pages
       const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}`;
       const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, extra, customerText: text });

@@ -109,7 +109,14 @@ ${tenant.settings.dify?.datasetId ? '\nThe shop\'s knowledge base (policies, FAQ
 
 const input = (variable, label) => ({ 'text-input': { label, variable, required: false, max_length: 256, default: '' } });
 
-/** Agent-mode instructions: the model drives the order itself through our store tools. */
+/** The booking tools line of the agent prompt: what can be booked online, or that nothing can. */
+function bookingLine(S) {
+  const B = S.bookings || {};
+  if (!(B.enabled && (B.times || []).length)) return '\n- This business has no online booking calendar: for appointments, visits or call-backs use create_enquiry.';
+  const svc = (B.services || []).filter((x) => x?.name).map((x) => x.name).slice(0, 10);
+  return `\n- Online booking is ON${svc.length ? ` for: ${svc.join(', ')}` : ''}. When someone asks when they can come, what's free, or to book one of these, call find_slots (with the service) and offer the times it gives.`;
+}
+
 export function buildAgentPrompt(tenant) {
   const base = buildPrompt(tenant)
     .replace(/Each customer message may start[\s\S]*?never quote or mention it\.\n/, '')
@@ -129,7 +136,7 @@ Tools (you can browse, build the cart and place orders yourself):
 - create_enquiry: quotes, call-backs and questions for the team – ask what you need ONE question at a time, then call it.
 - send_payment_link: a pay link for one of their unpaid orders.
 - checkout, book, move_booking, cancel_booking, create_enquiry and send_payment_link only PREPARE the action: the system shows the customer a summary and they confirm with a tap. Never say an order is placed, a time is booked, a booking is cancelled or a link is sent – it isn't until they confirm.
-- order_status: track orders. handover: pass to a human.
+- order_status: track orders. handover: pass to a human.${bookingLine(tenant.settings)}
 - Customers can always type *menu* to use tap-to-order buttons instead.`;
 }
 
