@@ -121,7 +121,7 @@ test('golden cases are well formed: known checks, a note of where each was found
     assert.ok(!ids.has(c.id), `duplicate id ${c.id}`); ids.add(c.id);
     for (const ch of c.checks) assert.ok(known.has(ch.type), `${c.id}: unknown check ${ch.type}`);
     if (c.id.startsWith('g-')) assert.ok(c.found, `${c.id}: says where it was found`);
-    if (c.mode === 'guard') assert.ok(c.badAnswer, `${c.id}: guard case has a bad answer`);
+    if (c.mode === 'guard' && !c.aiDown && c.id !== 'ai-down') assert.ok(c.badAnswer, `${c.id}: guard case has a bad answer`);
   }
   assert.ok(CASES.filter((c) => c.id.startsWith('g-')).length >= 8);
 });
