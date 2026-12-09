@@ -38,7 +38,13 @@ export function catalogueText(S, sym = '£', { max = 60 } = {}) {
     const ex = groupsFor(S, { id: String(p.id) }).map((g) => `${g.name}${g.min ? ' (must choose)' : ''}: ${g.options.map((o) => `${o.name}${o.price ? ` +${m(o.price)}` : ''}`).join(', ')}`).join('; ');
     return `- ${p.title}${cats.get(String(p.category)) ? ` | ${cats.get(String(p.category))}` : ''} | ${(p.variants || []).length > 1 ? 'from ' : ''}${m(Math.min(...prices))}${vs}${out}${diet}${allergens}${p.description ? ` | ${String(p.description).slice(0, 120)}` : ''}${ex ? ` | extras: ${ex}` : ''}`;
   };
-  return `Full menu / catalogue (every item this shop sells in this chat):\n${list.map(line).join('\n')}`;
+  // "the most expensive pizza?": worked out here, per category, not left to the model – it read "from £9.00" as the price
+  // and named the £11 Pepperoni over the £12 Large Margherita (Grok round 9)
+  const priced = list.flatMap((p) => ((p.variants || []).length > 1 ? p.variants.map((v) => ({ name: `${p.title} (${v.title})`, price: Number(v.price ?? p.price), cat: p.category })) : [{ name: p.title, price: Number(p.price), cat: p.category }])).filter((x) => Number.isFinite(x.price) && x.price > 0);
+  const ends = (arr) => { const s = [...arr].sort((a, b) => a.price - b.price); return s.length > 1 ? `cheapest ${s[0].name} ${m(s[0].price)}, most expensive ${s.at(-1).name} ${m(s.at(-1).price)}` : ''; };
+  const byCat = [...new Set(priced.map((x) => String(x.cat ?? '')))].map((c) => { const e = ends(priced.filter((x) => String(x.cat ?? '') === c)); return e && cats.get(c) ? `${cats.get(c)}: ${e}` : ''; }).filter(Boolean);
+  const range = ends(priced) ? `\nPrice range (every size counted): overall ${ends(priced)}${byCat.length && cats.size > 1 ? `; ${byCat.join('; ')}` : ''}.` : '';
+  return `Full menu / catalogue (every item this shop sells in this chat):\n${list.map(line).join('\n')}${range}`;
 }
 
 /*

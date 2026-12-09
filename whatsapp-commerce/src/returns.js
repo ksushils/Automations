@@ -96,6 +96,9 @@ export function startReturn(ctx) {
   const orders = ordersFor(ctx.tenant.id, ctx.conv, { limit: 8 }).filter((o) => o.status !== 'cancelled').slice(0, 5);
   ctx.conv.data.ret = {};
   const policy = ctx.S.returns?.policy ? `${String(ctx.S.returns.policy).slice(0, 300)}\n\n` : '';
+  // "I want to return order WA-1": the number is already there – go straight to it (Grok round 9: it asked again)
+  const given = String(ctx.event?.text || '').match(/\b([a-z]{1,4}-\d{1,7})\b|#(\d{2,7})\b/i);
+  if (given && ctx.event?.kind === 'text') { ctx.conv.state = 'return_ref'; returnText(ctx, given[1] || `#${given[2]}`); return true; }
   if (!orders.length) {
     ctx.conv.state = 'return_ref';
     ctx.reply({ type: 'buttons', text: `${policy}↩️ Happy to help with a return. What's your order number? It's on your receipt (for example *WA-12*).`, buttons: [{ id: 'menu', title: 'Cancel' }] });
@@ -164,7 +167,12 @@ export function returnText(ctx, text) {
     if (!/\d/.test(ref)) return ctx.reply({ type: 'buttons', text: "Please type the order number – it's on your receipt (for example *WA-12*).", buttons: [{ id: 'menu', title: 'Cancel' }] });
     // someone else's order here – never a return request (unknown numbers still go to the team, flagged as typed)
     // and never a hint whose it is (QA round 3: a stranger's "WA-4" was sent to the team as a return)
-    const known = getDb().prepare('SELECT store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 2000').all(ctx.tenant.id).some((o) => sameOrderRef(o.store_order_name, ref));
+    let known = getDb().prepare('SELECT store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 2000').all(ctx.tenant.id).some((o) => sameOrderRef(o.store_order_name, ref));
+    // a number in this shop's own style ("WA-1") that isn't in its orders: made up or mistyped – every order of the
+    // built-in shop is here, so it can't be returned (Grok round 9). Other styles ("#2051") may be from elsewhere.
+    const own = getDb().prepare('SELECT store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 1').get(ctx.tenant.id)?.store_order_name || 'WA-1';
+    const prefix = (s) => String(s).toLowerCase().replace(/[^a-z]/g, '');
+    if (!known && ctx.S.store?.type === 'manual' && prefix(ref) && prefix(ref) === prefix(own)) known = true;
     if (known) {
       return ctx.reply({ type: 'buttons', text: `I can't find order *${ref}* for this number. Please check the number on your receipt, or talk to our team.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: 'Cancel' }] });
     }

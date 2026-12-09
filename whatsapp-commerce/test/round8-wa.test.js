@@ -144,3 +144,24 @@ test('owner days off close bookings; a "yes" long after the booking question boo
   const last = r.at(-1);
   assert.ok(!(last.type === 'buttons' && !(last.buttons || []).length), 'never a buttons message with no buttons');
 });
+
+// Grok round 9 (live website chat), Dec 2026
+test('Grok 9: return of a made-up WA number is refused straight away; "same again" repeats a website order; "2️⃣ pepperoni" adds 2', async () => {
+  const shop = { store: { type: 'manual', manual: { products: [{ id: 'pp', title: 'Pepperoni pizza', price: 11, category: 'x' }], categories: [{ id: 'x', title: 'Pizzas' }] } } };
+  const t = makeTenant(shop);
+  getDb().prepare("INSERT INTO orders (tenant_id, wa_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency) VALUES (?, '447700900999', 'WA-8', 'delivered', 'paid', 'cod', 'pickup', '[]', 5, 'GBP')").run(t.id);
+  const wa = 'web:visitorGROK9a';
+  let r = await say(t, wa, 'I want to return order WA-1');
+  assert.match(textOf(r), /can't find order \*WA-1\*/);
+
+  const wb = 'web:visitorGROK9b';
+  const id = Number(getDb().prepare("INSERT INTO orders (tenant_id, wa_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency) VALUES (?, '447700900123', 'WA-34', 'completed', 'unpaid', 'cod', 'pickup', ?, 33, 'GBP')")
+    .run(t.id, JSON.stringify([{ productId: 'pp', variantId: 'pp', title: 'Pepperoni pizza', price: 11, quantity: 3 }])).lastInsertRowid);
+  const conv = getConversation(t.id, wb); conv.data.webOrders = [id]; saveConversation(conv);
+  await say(t, wb, 'same again');
+  assert.equal(getConversation(t.id, wb).cart.map((i) => `${i.quantity} ${i.title}`).join(), '3 Pepperoni pizza');
+
+  const wc = '447700963050';
+  await say(t, wc, '2️⃣ pepperoni');
+  assert.equal(getConversation(t.id, wc).cart[0]?.quantity, 2);
+});

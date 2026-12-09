@@ -57,7 +57,9 @@ export function usualOrder(tenantId, waId, { now = new Date(), timeZone = 'Europ
 
 /** Rebuild the order from today's catalogue (price and stock now), then go to checkout. */
 export async function reorder(ctx, orderId, { checkout }) {
-  const o = getDb().prepare('SELECT * FROM orders WHERE tenant_id = ? AND id = ? AND wa_id = ?').get(ctx.tenant.id, Number(orderId), ctx.conv.waId);
+  // this chat's own order, or one placed from this website chat (webOrders) – never someone else's
+  const row = getDb().prepare('SELECT * FROM orders WHERE tenant_id = ? AND id = ?').get(ctx.tenant.id, Number(orderId));
+  const o = row && (row.wa_id === ctx.conv.waId || (ctx.conv.data?.webOrders || []).map(Number).includes(Number(row.id))) ? row : null;
   if (!o) return ctx.reply({ type: 'text', text: "I couldn't find that order. Type *menu* to start a new one." });
   const items = json(o.items, []);
   const missing = [];

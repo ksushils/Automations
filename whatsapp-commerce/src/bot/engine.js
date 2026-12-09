@@ -1456,11 +1456,20 @@ export function asksQuestion(s) {
 export function isMash(s) { const t = String(s || '').toLowerCase().replace(/\s+/g, ''); return t.length >= 15 && /^(.{1,3})\1+.{0,2}$/u.test(t); }
 
 async function handleText(ctx, raw) {
-  const text = String(raw || '').trim();
+  // keycap numbers are numbers: "2️⃣ pepperoni" is "2 pepperoni", "🔟" is 10 (Grok round 9: the AI said "coming up" and added nothing)
+  const text = String(raw || '').replace(/🔟/g, '10').replace(/([0-9])️?⃣/g, '$1').trim();
   const t = norm(text);
   if (!t) return ctx.reply(mainMenu(ctx));
   // an opt-out wins at any step ("unsubscribe me", "stop sending me messages" – not a product search or an address)
   if (OPT_OUT.test(t)) return handleAction(ctx, 'unsubscribe');
+  // "same again", "the usual": the last order back in the basket – never left to the AI, which can't see orders from
+  // the website checkout and denied one (Grok round 9: "I can't see that I've placed an order for you")
+  if (/^(?:(?:can i (?:have|get) |i'?ll have |i want )?(?:the )?same (?:again|as (?:last time|before))|(?:the |my )usual|repeat (?:my )?(?:last |previous )?order|reorder|order (?:the )?same again)(?: please| pls)?[.!]?$/.test(t)
+    && ctx.S.store?.type !== 'none' && !String(ctx.conv.state || '').startsWith('checkout')) {
+    const last = ordersFor(ctx.tenant.id, ctx.conv, { limit: 5 }).find((o) => o.status !== 'cancelled' && (o.items || []).length);
+    if (last) return handleAction(ctx, `reorder:${last.id}`);
+    return ctx.reply(mainMenu(ctx, "I can't see an earlier order from you in this chat, so there's nothing to repeat yet. Tell me what you'd like, or browse the menu."));
+  }
   // Scanned from the print kit ("Hi! [src:poster]", "… table 5 [src:table-5]"): remember where they came from
   const tag = readSourceTag(text);
   if (tag) {
