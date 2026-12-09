@@ -341,6 +341,11 @@ export async function directTurn(ctx, text) {
     clock,
     sheet ? `Fact sheet – the shop's key facts, found on its own pages (use these for hours, contacts, delivery, returns and prices):\n${sheet}` : '',
     menuText,
+    // with the menu in full, a shop that also takes appointments must say so – or "a haircut?" gets "we only sell mugs"
+    // (eval g-booking-first-one, Dec 2026, after small menus started going in whole)
+    S.bookings?.enabled && (S.bookings.services || []).length
+      ? `Appointments: this business also takes bookings (use the booking tools to find free times and book). Services: ${(S.bookings.services || []).slice(0, 30).map((x) => `${x.name}${x.minutes ? ` (${x.minutes} min)` : ''}${Number(x.price) ? ` ${money(Number(x.price), sym)}` : ''}`).join(', ')}.`
+      : '',
     kb.length ? `Knowledge base:\n${kb.map((c, i) => `[${i + 1}] (${c.doc}${c.url ? ` – ${c.url}` : ''})\n${c.text}`).join('\n\n')}` : 'Knowledge base: (nothing relevant found)',
     agent ? '' : `Matching products:\n${products.length ? products.map((p) => `- ${p.title} | ${money(p.price, sym)} | ${p.available ? 'in stock' : 'out of stock'}${p.variants.length > 1 ? ` | options: ${p.variants.map((v) => v.title).join(', ')}` : ''}`).join('\n') : '(none)'}`,
     `Customer cart: ${ctx.conv.cart.length ? ctx.conv.cart.map((i) => `${i.title} x${i.quantity}`).join(', ') : 'empty'}`,
