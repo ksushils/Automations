@@ -33,6 +33,8 @@ test('options the model writes as "[ a | b ]" become buttons, not text', () => {
   assert.deepEqual(r2.choices, ['Compare plans', 'Book a demo', 'Start free trial']);
   assert.deepEqual(extractChoices('Pick one\n[CHOICES: A | B]').choices, ['A', 'B'], 'the normal form still works');
   assert.equal(extractChoices('The price is [approx] £20.').choices.length, 0);
+  assert.deepEqual(extractChoices('Purpose of your trip?
+[CHOICES: Tourist]').choices, [], 'one lone button is dropped');
 });
 
 test('"Would you like to book this?" after a price question keeps the answer and adds Book now, not the booking flow', async () => {

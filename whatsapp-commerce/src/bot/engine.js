@@ -923,7 +923,7 @@ export function extractChoices(answer) {
   const m = String(answer || '').match(/\n*\s*\[CHOICES?:\s*([^\]]*)\]\s*$/i);
   if (!m) return { text: String(answer || '').replace(/\[CHOICES?:[^\]]*\]/gi, '').trim(), choices: [] };
   let choices = [...new Set(m[1].split('|').map((c) => c.replace(/\s+/g, ' ').trim()).filter((c) => c && c.length <= 40))].slice(0, 3);
-  if (senselessChoices(choices)) choices = [];
+  if (senselessChoices(choices) || choices.length < 2) choices = []; // one lone button ("[Tourist]") is not a choice
   return { text: String(answer).slice(0, m.index).trim(), choices };
 }
 /**
