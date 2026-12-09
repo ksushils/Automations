@@ -523,7 +523,7 @@ function cartEdit(ctx, text) {
 function showCart(ctx) {
   const sym = ctx.S.business.currencySymbol || '£';
   if (!ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, 'Your cart is empty. Let\'s find something you\'ll love!'));
-  ctx.reply({ type: 'buttons', text: `🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}\n\n_Type "remove 2" to remove item 2${itemNotesOn(ctx.S) ? `, or "note 2 ${foodShop(ctx.S) ? 'no onions' : 'your request'}" to add a request` : ''}._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
+  return replyFitting(ctx, formatCart(ctx.conv.cart, sym), { type: 'buttons', text: `🛒 *Your cart*\n\n${formatCart(ctx.conv.cart, sym)}\n\n_Type "remove 2" to remove item 2${itemNotesOn(ctx.S) ? `, or "note 2 ${foodShop(ctx.S) ? 'no onions' : 'your request'}" to add a request` : ''}._`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }, { id: 'clear', title: '🗑️ Empty cart' }] });
 }
 
 // ---------- checkout ----------
@@ -728,6 +728,18 @@ function answerQuestion(ctx, text) {
   return nextCheckoutStep(ctx);
 }
 
+/**
+ * WhatsApp cuts a button message's text at 1024 characters – a big basket lost the Total, address and payment
+ * (WhatsApp QA, Dec 2026). Too long: the item lines go first as their own text message, the buttons keep the rest.
+ */
+export function replyFitting(ctx, itemsText, msg) {
+  if (String(msg.text || '').length <= 1000 || !itemsText || !msg.text.includes(itemsText)) return ctx.reply(msg);
+  ctx.reply({ type: 'text', text: `🧾 *Your items*\n${itemsText}` });
+  let text = msg.text.replace(itemsText, '🧾 Items: see the message above');
+  if (text.length > 1000) text = text.replace(/\n*(🏷️ Have a promo code\?[^\n]*|📝 Want to add a note[^\n]*)/g, '');
+  return ctx.reply({ ...msg, text: text.slice(0, 1020) });
+}
+
 function showSummary(ctx, intro) {
   const co = ctx.conv.data.checkout;
   const O = ctx.S.ordering;
@@ -739,7 +751,7 @@ function showSummary(ctx, intro) {
   const answered = (co.answers || []).filter((a) => a.answer).map((a) => `\n❓ ${a.question} ${a.answer}`).join('');
   ctx.conv.state = 'checkout_confirm';
   const hints = [((O.promoCodes || []).length || ctx.S.loyalty?.enabled || ctx.S.vouchers?.enabled || ctx.S.referral?.enabled || typeof ctx.store.checkDiscountCode === 'function') && !q.promo && !co.storeCode ? '🏷️ Have a promo code? Type it now.' : '', O.askNote !== false && !co.note ? '📝 Want to add a note (gift message, instructions)? Just type it.' : ''].filter(Boolean).join('\n');
-  ctx.reply({
+  return replyFitting(ctx, formatCart(ctx.conv.cart, sym), {
     type: 'buttons',
     header: 'Order summary',
     text: `${intro ? intro + '\n\n' : ''}${formatCart(ctx.conv.cart, sym)}${q.discount ? `\nDiscount (${q.promo.code}): -${money(q.discount, sym)}` : ''}${co.storeCode ? `\n🏷️ Code ${co.storeCode}: taken off ${co.fulfilment === 'online_checkout' ? 'at checkout' : 'by the shop – the final total is on your confirmation'}` : ''}${co.fulfilment === 'delivery' ? `\nDelivery: ${q.deliveryFee ? money(q.deliveryFee, sym) : 'FREE'}` : ''}${co.fulfilment === 'online_checkout' ? '\n_Delivery is added at checkout._' : `${extras}\n*Total: ${money(q.total, sym)}*`}\n\n${co.fulfilment === 'online_checkout' ? '🚚 You’ll choose delivery and pay securely on our website checkout.' : co.fulfilment === 'delivery' ? `🚚 Deliver to: ${co.address}` : `🏬 Collection${O.pickupAddress ? ` from ${O.pickupAddress}` : ''}`}${co.slot ? `\n🕒 ${co.slot.label}` : ''}${ready ? `\n${ready}` : ''}${co.fulfilment === 'online_checkout' ? '' : `\n💳 Payment: ${paymentLabel(co.paymentMethod)}`}${answered}${co.note ? `\n📝 Note: ${co.note}` : ''}${hints ? `\n\n${hints}` : ''}`,

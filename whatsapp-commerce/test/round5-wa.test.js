@@ -162,3 +162,17 @@ test('typed at the payment and slot steps: "cash", "card", "7pm", "tomorrow at 6
   await say(t, wa, 'cash');
   assert.equal(getConversation(t.id, wa).data.checkout.paymentMethod, 'cod');
 });
+
+test('a very big basket: the summary keeps the Total and buttons inside WhatsApp\'s 1024 characters', async () => {
+  const t = makeTenant({ ordering: { fulfilment: ['pickup'], paymentMethods: ['cod'] } });
+  const wa = '447700960007';
+  const conv = getConversation(t.id, wa);
+  conv.cart = Array.from({ length: 14 }, (_, i) => ({ productId: 'mug', variantId: `v${i}`, title: `White Mug with a very long personalised name number ${i} (Large, gift wrapped)`, baseTitle: 'White Mug', price: 8.5, quantity: 2 }));
+  (await import('../src/bot/state.js')).saveConversation(conv);
+  const r = await say(t, wa, 'checkout');
+  const buttons = r.find((m) => m.type === 'buttons' && (m.buttons || []).some((b) => b.id === 'confirm'));
+  assert.ok(buttons, textOf(r));
+  assert.ok(buttons.text.length <= 1024, `body ${buttons.text.length}`);
+  assert.match(buttons.text, /Total/);
+  assert.ok(r.some((m) => m.type === 'text' && /Your items/.test(m.text)), 'the item lines went first');
+});
