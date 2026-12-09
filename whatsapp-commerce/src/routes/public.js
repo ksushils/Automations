@@ -135,7 +135,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
     function requote(){clearTimeout(qt);qt=setTimeout(function(){fx();if(!cart.length)return;
       fetch('/s/'+C.tenant+'/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())}).then(function(r){return r.json()}).then(function(q){
         if(q.error&&q.error!=='no_zone'){$('#tot').textContent=q.error;return}
-        $('#tot').innerHTML='Subtotal '+m(q.subtotal)+(q.discount?'<br>Discount −'+m(q.discount):'')+(q.deliveryFee||q.zone?'<br>Delivery '+(q.deliveryFee?m(q.deliveryFee):'FREE'):'')+(q.serviceFee?'<br>'+esc(q.serviceLabel)+' '+m(q.serviceFee):'')+(q.tip?'<br>Tip '+m(q.tip):'')+'<br><b>Total '+m(q.total)+'</b>'+(q.error==='no_zone'?'<br>⚠️ We don\\'t deliver to that postcode yet':'')+(q.promoError?'<br>⚠️ '+esc(q.promoError):'');
+        $('#tot').innerHTML='Subtotal '+m(q.subtotal)+(q.discount?'<br>Discount −'+m(q.discount):'')+(q.deliveryFee||q.zone?'<br>Delivery '+(q.deliveryFee?m(q.deliveryFee):'FREE'):'')+(q.serviceFee?'<br>'+esc(q.serviceLabel)+' '+m(q.serviceFee):'')+(q.tip?'<br>Tip '+m(q.tip):'')+'<br><b>Total '+m(q.total)+'</b>'+(q.error==='no_zone'?'<br>⚠️ We don\\'t deliver to that postcode yet'+(document.querySelector('input[value=pickup]')?' – you can choose <b>Collection</b> above instead.':'.'):'')+(q.promoError?'<br>⚠️ '+esc(q.promoError):'');
         var s=$('#slot');if(s&&!s.options.length)s.innerHTML=(q.slots||[]).map(function(x){return '<option value="'+x.id+'">'+x.label+'</option>'}).join('');
       })},300)}
     f.addEventListener('input',requote);f.addEventListener('change',requote);

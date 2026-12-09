@@ -243,7 +243,12 @@ async function showCategories(ctx, { pictures = false } = {}) {
     if (menu || photoCardsOn(ctx.S)) ctx.conv.data.picsShown = Date.now(); // once per chat; "see menu" shows the picture again
   }
   const cats = await ctx.store.listCategories();
-  if (!cats.length) return showSearchResults(ctx, '', 'Here are our products:');
+  if (!cats.length) {
+    // nothing to sell in this chat at all (a sales or info assistant): say so, never an empty search for "" (Grok round 9)
+    const any = await ctx.store.searchProducts('', { limit: 1 }).catch(() => []);
+    if (!any.length) return ctx.reply({ type: 'buttons', text: "There's nothing to order in this chat – but ask me anything and I'll help, or talk to the team.", buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
+    return showSearchResults(ctx, '', 'Here are our products:');
+  }
   if (cats.length === 1) return showCategory(ctx, cats[0].id, cats[0].title);
   ctx.reply({
     type: 'list',
@@ -396,7 +401,8 @@ function qtyList(ctx, intro = '') {
 const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, 'a dozen': 12 };
 /** A quantity typed at "how many?": "3", "3x", "2 please", "ten", "a dozen" → the number; anything else → null. */
 export function typedQty(t) {
-  const m = String(t || '').toLowerCase().trim().match(/^(?:just |only )?(\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|dozen)\s*(?:x|×|of them|please|pls|thanks|thank you)?[.!]?$/);
+  // "make it 3", "I'll have 3", "3 please", "can I get 2" (Grok round 9: "make it 3" at "How many?" went to the AI)
+  const m = String(t || '').toLowerCase().trim().replace(/^(?:make (?:it|that)|i'?ll (?:have|take)|i want|i'?d like|can i (?:have|get)|let'?s (?:do|go with)|go with)\s+/, '').match(/^(?:just |only )?(\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|dozen)\s*(?:x|×|of them|please|pls|thanks|thank you)?[.!]?$/);
   if (!m) return null;
   return NUM_WORDS[m[1]] ?? Number(m[1]);
 }

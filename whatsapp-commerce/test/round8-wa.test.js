@@ -165,3 +165,14 @@ test('Grok 9: return of a made-up WA number is refused straight away; "same agai
   await say(t, wc, '2️⃣ pepperoni');
   assert.equal(getConversation(t.id, wc).cart[0]?.quantity, 2);
 });
+
+test('Grok 9: "make it 3" at How many? sets 3; Browse with nothing to sell says so', async () => {
+  const { typedQty } = await import('../src/bot/engine.js');
+  assert.equal(typedQty('make it 3'), 3);
+  assert.equal(typedQty("I'll have two"), 2);
+  assert.equal(typedQty('make it large'), null);
+  const t = makeTenant({ store: { type: 'manual', manual: { products: [], categories: [] } } });
+  const r = await say(t, 'web:visitorGROK9e', { action: 'browse' });
+  assert.match(textOf(r), /nothing to order in this chat/);
+  assert.doesNotMatch(textOf(r), /couldn't find anything for “”/);
+});
