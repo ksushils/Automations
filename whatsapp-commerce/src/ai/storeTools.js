@@ -211,9 +211,20 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
     case 'search_products': {
       const lim = Math.min(Number(args.limit) || 5, 10);
       const filtered = Number(args.max_price) > 0 || Number(args.min_price) > 0 || args.in_stock_only || (args.sort && args.sort !== 'relevance');
-      const products = filtered
+      let products = filtered
         ? await budgetSearch(store, String(args.query || ''), { min: Number(args.min_price) || 0, max: Number(args.max_price) > 0 ? Number(args.max_price) : Infinity }, { limit: lim, inStock: !!args.in_stock_only, sort: args.sort })
         : await store.searchProducts(String(args.query || ''), { limit: lim });
+      // nothing for "£119 desk drifter bundle"? try again without prices and filler words, then word by word – the
+      // shop's own search wants the product's name (live test, Dec 2026: the AI couldn't find what it had just suggested)
+      if (!products.length && !filtered && String(args.query || '').trim().split(/\s+/).length > 1) {
+        const words = String(args.query).toLowerCase().replace(/[£$€]\s?\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s?(?:pounds?|quid|aed)\b/g, ' ')
+          .split(/[^\p{L}\p{N}/'-]+/u).filter((w) => w && !/^(the|a|an|and|or|for|with|of|to|in|on|my|your|that|this|one|bundle|kit|set|pack|package|deal|offer|item|product|thing|it)$/.test(w));
+        if (words.length) products = await store.searchProducts(words.join(' '), { limit: lim }).catch(() => []);
+        for (const w of words.filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)) {
+          if (products.length) break;
+          products = await store.searchProducts(w, { limit: lim }).catch(() => []);
+        }
+      }
       // remember results so the WhatsApp reply can include a tappable product list
       const conv = getConversation(tenant.id, waId);
       conv.data.lastSearch = { at: Date.now(), products: products.slice(0, 10).map((p) => ({ id: p.id, title: p.title, price: p.price, available: p.available, description: (p.description || '').slice(0, 60), compareAtPrice: p.compareAtPrice || null })) };

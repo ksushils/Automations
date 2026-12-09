@@ -2206,7 +2206,7 @@ async function askDirect(ctx, text) {
   // "I can't see gift vouchers" with search hits for "card" (servo program cards): an unsure answer shows no products
   // unless it named them (live check, Dec 2026)
   const shown = named.length ? named : (/view products/i.test(plain) || S_agent(ctx)) && !isUnsure(plain) ? products : [];
-  const say = shown.length ? plain : plain.replace(/\n*\s*Tap \*?View products\*? below to order\s*👇?[.!]?/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+  const say = shown.length ? plain : plain.replace(/\n*\s*Tap \*?View products\*? below(?: to [a-z ]{2,30})?\s*👇?[.!]?/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
   if (!shown.length && !ctx.conv.humanHandover && (offersPerson(say) || /\b(check|ask|confirm) (this |that |it )?with (the|our) team\b/i.test(say))) {
     ctx.conv.data.unsureRun = 0;
     const topic = leadTopic(ctx, text);
@@ -2255,7 +2255,7 @@ export async function previewReply(tenant, { message, history = [], operatorRule
       const marked = /\[HANDOVER\]/i.test(out);
       const { text: noShow } = extractShow(out.replace(/\[HANDOVER\]/gi, ''));
       const { text: plain } = extractChoices(noShow);
-      const say = plain.replace(/\n*\s*Tap \*?View products\*? below to order\s*👇?[.!]?/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+      const say = plain.replace(/\n*\s*Tap \*?View products\*? below(?: to [a-z ]{2,30})?\s*👇?[.!]?/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
       const seen = new Set();
       const src = sources.filter((x) => { const k = `${x.doc}|${x.url}`; if (!x.doc || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5);
       if (say) return { reply: say, sources: src, handover: marked || offersPerson(say), engine: 'direct' };

@@ -332,7 +332,10 @@ export async function directTurn(ctx, text) {
   ]);
   const sheet = factSheet(ctx.tenant);
   const liveNote = S.store?.type === 'none' ? '' : liveOrderingNote(S);
-  const menuText = agent ? '' : catalogueText(S, sym);
+  // agent mode searches with tools – but a small menu goes in whole, so "the most expensive?", "anything vegan?" are
+  // answered from every item (live test, Dec 2026: "I don't have a full menu in front of me" with only 4 items)
+  const small = (S.store?.manual?.products || []).filter((p) => p && p.available !== false).length <= 30;
+  const menuText = agent && !small ? '' : catalogueText(S, sym);
   const clock = nowNote(S, new Date(), shopOpenStatus(S, kb));
   const data = [
     clock,
