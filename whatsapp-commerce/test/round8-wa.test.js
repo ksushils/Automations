@@ -99,3 +99,20 @@ test('no payment reminder once the transfer screenshot is in', async () => {
   try { await runPaymentReminders(); } finally { globalThis.fetch = realFetch; }
   assert.equal(sent.filter((m) => m.to === '447700963020').length, 0);
 });
+
+test('a slot that passed at Place order asks for a new time; tapping Place order again never places an ASAP order', async () => {
+  const t = makeTenant({ ordering: { fulfilment: ['pickup'], paymentMethods: ['cod'], slots: { enabled: true, days: 3, times: ['00:00-23:59'], leadHours: 0, closedDays: [] } }, store: { type: 'manual', manual: { products: [{ id: 'pz', title: 'Pizza', price: 10, category: 'x' }], categories: [{ id: 'x', title: 'Food' }] } } });
+  const wa = '447700963030';
+  await say(t, wa, 'hi');
+  const conv = getConversation(t.id, wa);
+  conv.cart = [{ productId: 'pz', variantId: 'pz', title: 'Pizza', price: 10, quantity: 1 }];
+  conv.state = 'checkout_confirm';
+  conv.data.checkout = { fulfilment: 'pickup', paymentMethod: 'cod', slot: { id: '2020-01-01|00:00-23:59', label: 'Today · 00:00–23:59' } };
+  saveConversation(conv);
+  let r = await say(t, wa, { action: 'confirm' });
+  assert.match(textOf(r), /time slot has passed/);
+  assert.equal(r.at(-1).type, 'list'); // the slot picker
+  assert.equal(orders(t).length, 0);
+  r = await say(t, wa, { action: 'confirm' });
+  assert.equal(orders(t).length, 0, 'no order without a new time');
+});

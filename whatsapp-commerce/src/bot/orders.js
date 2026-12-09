@@ -127,7 +127,7 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
       const sid = typeof slot === 'object' ? slot?.id : slot;
       if (sid && /^\d{4}-\d{2}-\d{2}\|/.test(sid) && !live.some((x) => x.id === sid)) {
         if (conv.data?.checkout) delete conv.data.checkout.slot;
-        throw Object.assign(new Error('Slot gone'), { userMessage: 'Sorry – that time slot has passed or is no longer available. Tap *View cart* and checkout again to pick a new time.' });
+        throw Object.assign(new Error('Slot gone'), { slotGone: true, userMessage: 'Sorry – that time slot has passed or is no longer available. Please pick a new time.' });
       }
     } catch (e) { if (e.userMessage) throw e; }
   }

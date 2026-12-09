@@ -798,12 +798,19 @@ async function confirmOrder(ctx) {
   const co = ctx.conv.data.checkout;
   if (ctx.conv.state !== 'checkout_confirm' || !co?.paymentMethod) return startCheckout(ctx);
   if (!ctx.conv.cart.length) return ctx.reply(mainMenu(ctx, 'Your cart is empty.'));
+  // the last Place order was refused (slot passed, price changed, code gone): the old summary is stale – show it again
+  // first, never place on a second tap (QA round 4: the second tap placed an ASAP order after the slot expired)
+  if (co.mustReview) { delete co.mustReview; return showSummary(ctx); }
   try {
     const { messages } = await placeOrder({ tenant: ctx.tenant, store: ctx.store, conv: ctx.conv, customer: ctx.customer, fulfilment: co.fulfilment, paymentMethod: co.paymentMethod, address: co.address, send: ctx.rawSend });
     messages.forEach((m) => ctx.reply(m));
   } catch (e) {
     console.error(`[order] tenant=${ctx.tenant.id}`, e.message);
-    if (e.userMessage) return ctx.reply({ type: 'buttons', text: e.userMessage, buttons: [{ id: 'cart', title: '🛒 View cart' }, { id: 'human', title: '🙋 Talk to us' }] });
+    if (e.userMessage) {
+      if (e.slotGone) { ctx.reply({ type: 'text', text: e.userMessage }); return nextCheckoutStep(ctx); }
+      if (ctx.conv.data.checkout) ctx.conv.data.checkout.mustReview = true;
+      return ctx.reply({ type: 'buttons', text: e.userMessage, buttons: [{ id: 'confirm', title: '🧾 See summary' }, { id: 'cart', title: '🛒 View cart' }, { id: 'human', title: '🙋 Talk to us' }] });
+    }
     ctx.reply({ type: 'buttons', text: 'Sorry, something went wrong while placing your order. Please try again, or talk to our team.', buttons: [{ id: 'confirm', title: '🔁 Try again' }, { id: 'human', title: '🙋 Talk to us' }] });
   }
 }
