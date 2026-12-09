@@ -784,6 +784,39 @@ function setAddress(ctx, text) {
 // "I've removed the Rhino arms", "I've updated your basket", "your cart now has 1 pepperoni" – the AI claiming a basket change
 export const FAKE_CART_CHANGE = /\b(i('ve| have)|i've now|i)\s+(just\s+)?(removed|deleted|taken (it |that |them )?(off|out)|updated|changed|reduced|adjusted|amended|added)\b|\b(cart|basket|order)\b[^.\n]{0,40}\b(has been|is now|now (has|shows|contains))\b|\bupdated (your |the )?(cart|basket|order)\b|\bi('ll| will)\s+(just\s+)?(update|change|add|remove|take|put|reduce|increase|adjust|set|bring|drop|swap|knock)\b|\b(i've|i have)\s+(set|brought|dropped|swapped|knocked)\b|\b(cart|basket)\b[^.\n]{0,30}\bwill (now )?(have|contain|show)\b/i;
 export const FAKE_BOOKING =/\b(you('| a)re (all )?(booked|confirmed|scheduled)|(appointment|booking|reservation|slot|table)\b[^.\n]{0,70}\b(is|has been|now|are)\s+(all\s+)?(set|booked|confirmed|reserved|scheduled)|i('ve| have) (booked|reserved|scheduled|confirmed)|(would you like|shall i|do you want me) to (confirm|book|reserve) (this|that|it|the|your))\b/i;
+/** Payment typed instead of tapped → 'cod' | 'payment_link' | 'bank_transfer' | null. */
+export function typedPayment(t) {
+  if (/\?\s*$/.test(t) || t.length > 50) return null;
+  if (/\b(bank|transfer|bacs)\b/.test(t)) return 'bank_transfer';
+  if (/\b(cash|cod)\b/.test(t)) return 'cod';
+  if (/\b(card|online|link|stripe|apple pay|google pay|debit|credit)\b/.test(t)) return 'payment_link';
+  return null;
+}
+/**
+ * A time typed at the slot step → the slot it falls in (today unless "tomorrow"), or the first one for "asap".
+ * slots: [{ id: 'YYYY-MM-DD|17:30-18:00', label }] in date order. null if nothing fits (the list stays up).
+ */
+export function typedSlot(slots, t) {
+  if (!slots.length || t.length > 40) return null;
+  if (/^(asap|as soon as possible|soonest|earliest|first( one)?|now)\b/.test(t)) return slots[0];
+  const m = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\b/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  if (m[3] === 'pm' && h < 12) h += 12;
+  if (m[3] === 'am' && h === 12) h = 0;
+  if (!m[3] && h >= 1 && h <= 9) h += 12; // "at 7" for a takeaway means the evening
+  const want = h * 60 + Number(m[2] || 0);
+  const firstDay = slots[0].id.split('|')[0];
+  const pool = /\btomorrow\b/.test(t) ? slots.filter((s) => /^Tomorrow/.test(s.label))
+    : slots.some((s) => /^Today/.test(s.label)) ? slots.filter((s) => /^Today/.test(s.label)) : slots.filter((s) => s.id.startsWith(`${firstDay}|`));
+  const toMin = (x) => { const [hh, mm] = String(x || '').split(':').map(Number); return hh * 60 + (mm || 0); };
+  return pool.find((s) => {
+    const [a, b] = String(s.id.split('|')[1]).split('-');
+    const start = toMin(a);
+    const end = b ? toMin(b) : start + 1;
+    return want >= start && want < Math.max(end, start + 1);
+  }) || null;
+}
 /** Starts like a question even without a "?" ("what time do you close", "do you deliver to Croydon"). */
 const ASKS_SOMETHING = /^(how|what|whats|what's|when|where|why|do|does|did|is|are|can|could|will|would|which|who|have you|has)\b/;
 /** Delivery or collection, from what the shop offers (one or both). */
@@ -1481,6 +1514,16 @@ async function handleText(ctx, raw) {
       ctx.conv.data.checkout.fulfilment = f;
       if (f === 'pickup') delete ctx.conv.data.checkout.address;
       return nextCheckoutStep(ctx);
+    }
+    // "cash" / "card" / "bank transfer" typed at the payment step
+    if (ctx.conv.state === 'checkout_payment') {
+      const pm = typedPayment(t);
+      if (pm && availablePaymentMethods(ctx.tenant, ctx.store).includes(pm)) return handleAction(ctx, `pay:${pm}`);
+    }
+    // "7pm", "tomorrow at 6", "asap" typed at the time-slot step
+    if (ctx.conv.state === 'checkout_slot') {
+      const slot = typedSlot(ctx.conv.data.slotOptions || [], t);
+      if (slot) return handleAction(ctx, `slot:${slot.id}`);
     }
   }
   // the address step takes an address – a question ("how much is delivery?", "do you deliver to Croydon?") or "talk to a

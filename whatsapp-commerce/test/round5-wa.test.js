@@ -135,3 +135,30 @@ test('cancelling an order puts the built-in catalogue stock back; placing one ke
   await say(t, wa, { action: `ocxlyes:${o.id}` });
   assert.equal(stock(), 5);
 });
+
+test('typed at the payment and slot steps: "cash", "card", "7pm", "tomorrow at 6", "asap"', async () => {
+  const { typedPayment, typedSlot } = await import('../src/bot/engine.js');
+  assert.equal(typedPayment('cash please'), 'cod');
+  assert.equal(typedPayment('by card'), 'payment_link');
+  assert.equal(typedPayment('bank transfer'), 'bank_transfer');
+  assert.equal(typedPayment('can I pay by cash?'), null);
+  const slots = [
+    { id: '2026-12-09|17:00-18:00', label: 'Today · 17:00–18:00' }, { id: '2026-12-09|19:00-20:00', label: 'Today · 19:00–20:00' },
+    { id: '2026-12-10|18:00-19:00', label: 'Tomorrow · 18:00–19:00' },
+  ];
+  assert.equal(typedSlot(slots, '7pm')?.id, '2026-12-09|19:00-20:00');
+  assert.equal(typedSlot(slots, '7:30 pm please')?.id, '2026-12-09|19:00-20:00');
+  assert.equal(typedSlot(slots, 'tomorrow at 6')?.id, '2026-12-10|18:00-19:00');
+  assert.equal(typedSlot(slots, 'asap')?.id, '2026-12-09|17:00-18:00');
+  assert.equal(typedSlot(slots, '3am'), null);
+  // end to end: "cash" at the payment step picks it
+  const t = makeTenant({ ordering: { fulfilment: ['pickup'], paymentMethods: ['cod', 'bank_transfer'] } });
+  const wa = '447700960006';
+  await say(t, wa, { action: 'v:mug|mug' });
+  const q = await say(t, wa, { action: 'v:mug|mug' });
+  await say(t, wa, { action: qtyId(q) });
+  await say(t, wa, 'checkout');
+  assert.equal(getConversation(t.id, wa).state, 'checkout_payment');
+  await say(t, wa, 'cash');
+  assert.equal(getConversation(t.id, wa).data.checkout.paymentMethod, 'cod');
+});
