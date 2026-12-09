@@ -111,3 +111,17 @@ test('emoji only and huge messages: no whole catalogue, no 4000-character quote'
   r = await say(t, wa, 'zzqx '.repeat(800));
   assert.ok(r.every((m) => String(m.text || '').length <= 1024), 'every reply fits');
 });
+
+test('order again keeps paid toppings and their price; a takeaway with no bookings says so to "book a table"', async () => {
+  const t = makeTenant();
+  const wa = '447700961007';
+  await say(t, wa, 'hi');
+  const items = [{ productId: 'mug', variantId: 'mug', title: 'White Mug + Gift box', price: 10.5, quantity: 1, extras: [{ group: 'Wrap', name: 'Gift box', price: 2 }] }];
+  const id = Number(getDb().prepare("INSERT INTO orders (tenant_id, wa_id, items, status) VALUES (?, ?, ?, 'completed')").run(t.id, wa, JSON.stringify(items)).lastInsertRowid);
+  await say(t, wa, { action: `reorder:${id}` });
+  const line = getConversation(t.id, wa).cart[0];
+  assert.equal(line.price, 10.5);
+  assert.equal(line.extras?.[0]?.name, 'Gift box');
+  const r = await say(t, '447700961008', 'can I book a table for 4 at 7pm tonight?');
+  assert.match(textOf(r), /can't take bookings in this chat|can't make bookings/);
+});

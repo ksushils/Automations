@@ -1547,6 +1547,11 @@ async function handleText(ctx, raw) {
     if (isNo(text) || /^(cancel|stop|never mind|nevermind|forget it)$/.test(t)) { delete ctx.conv.data.booking; return ctx.reply(mainMenu(ctx, 'No problem – I haven’t booked anything. Type *book* any time to start again.')); }
   }
   if (!bookingsEnabled(ctx.S) && takesBookings(ctx.S) && WANTS_BOOKING.test(t) && !/\b(how much|price|cost|fee|need to book|do i have to)\b/.test(t) && leadSettings(ctx.S).enabled && !LEAD_STATES.has(ctx.conv.state)) return appointmentRequest(ctx);
+  // "can I book a table for 4 at 7pm" where nothing says the business takes bookings: say so honestly, not a product
+  // list of water and brownies (WhatsApp QA round 2) – the AI, when on, answers from the shop's own pages instead
+  if (!takesBookings(ctx.S) && !aiAvailable(ctx) && WANTS_BOOKING.test(t) && !String(ctx.conv.state || '').startsWith('checkout')) {
+    return ctx.reply({ type: 'buttons', text: "I can't take bookings in this chat, I'm afraid – I can help you order, or pass your question to the team.", buttons: [{ id: 'browse', title: '🛍️ Order now' }, { id: 'human', title: '🙋 Ask the team' }] });
+  }
   // a day/time typed while choosing ("Friday afternoon"), or "book … next Tuesday at 2"
   if (bookingsEnabled(ctx.S) && ((ctx.conv.data.booking && !ctx.conv.data.booking.time && 'service' in ctx.conv.data.booking) || /\b(book|booking|appointment|reserve|slot)\b/.test(t))) {
     const r = await bookingFromText(ctx, text);
