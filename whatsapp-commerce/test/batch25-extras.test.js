@@ -24,7 +24,8 @@ test('gift vouchers: paid → code sent; used once, by anyone', async () => {
   assert.equal(ok.ok, true);
   assert.equal(ok.discount, 25);
   assert.equal(validatePromo(tt, v.code, { sub: 18, waId: '447700905099' }).discount, 18, 'up to the order value');
-  getDb().prepare("INSERT INTO orders (tenant_id, wa_id, status, payment_status, payment_method, fulfilment, items, subtotal, currency, promo_code) VALUES (?, 'y', 'new', 'unpaid', 'cod', 'pickup', '[]', 0, 'GBP', ?)").run(t.id, v.code);
+  // (an amount voucher is used up when orders have taken its whole value off – Dec 2026: the rest stays for next time)
+  getDb().prepare("INSERT INTO orders (tenant_id, wa_id, status, payment_status, payment_method, fulfilment, items, subtotal, currency, promo_code, discount) VALUES (?, 'y', 'new', 'unpaid', 'cod', 'pickup', '[]', 0, 'GBP', ?, 25)").run(t.id, v.code);
   assert.match(validatePromo(tt, v.code, { sub: 40, waId: 'z' }).reason, /already been used/);
   const r = await say(t, '447700905002', 'gift voucher');
   assert.deepEqual(ids(r), ['gv:amt:10', 'gv:amt:25']);

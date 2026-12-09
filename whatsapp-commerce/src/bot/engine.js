@@ -250,10 +250,22 @@ async function showCategories(ctx, { pictures = false } = {}) {
   });
 }
 
-async function showCategory(ctx, id, title) {
-  const products = await ctx.store.productsInCategory(id, { limit: 10 });
-  if (!products.length) return ctx.reply(mainMenu(ctx, 'That category is empty right now.'));
-  ctx.reply(productList(ctx, products, title ? `*${title}* — tap a product to see details.` : 'Tap a product to see details.'));
+/**
+ * One category, 9 products a page plus "➡️ More" – a WhatsApp list holds 10 rows, so the 11th pizza on a menu could
+ * never be tapped (WhatsApp QA, Dec 2026).
+ */
+async function showCategory(ctx, id, title, page = 0) {
+  const PER = 9;
+  const all = await ctx.store.productsInCategory(id, { limit: Math.min(62, (page + 1) * PER + 2) });
+  const start = page * PER;
+  // exactly 10 left: all ten fit; more than that: nine and a "More" row
+  const products = all.length - start === PER + 1 ? all.slice(start) : all.slice(start, start + PER);
+  if (!products.length) return ctx.reply(mainMenu(ctx, page ? 'That’s everything in this category.' : 'That category is empty right now.'));
+  const more = all.length > start + products.length;
+  const head = [title ? `*${title}*` : '', page ? `(page ${page + 1})` : ''].filter(Boolean).join(' ');
+  const msg = productList(ctx, products, head ? `${head} — tap a product to see details.` : 'Tap a product to see details.');
+  if (more && msg.type === 'list') msg.sections[0].rows.push({ id: `catm:${page + 1}|${id}`, title: '➡️ More', description: 'See the next items' });
+  ctx.reply(msg);
 }
 
 async function showSearchResults(ctx, query, text) {
@@ -1298,6 +1310,7 @@ async function handleAction(ctx, id) {
       return ctx.reply({ type: 'text', text: Number(arg) === 3 ? 'Thank you! 😊 That made our day.' : 'Thanks for letting us know. 🙂' });
     }
     case 'cat': return showCategory(ctx, arg);
+    case 'catm': { const [pg, ...rest] = String(arg || '').split('|'); return showCategory(ctx, rest.join('|'), null, Math.max(0, Math.min(6, Number(pg) || 0))); }
     case 'p': return showProduct(ctx, arg);
     case 'v': { const [pid, vid] = arg.split('|'); return chooseVariant(ctx, pid, vid); }
     case 'x': return extrasStep(ctx, arg);
@@ -1658,9 +1671,12 @@ async function handleText(ctx, raw) {
     if (candidate && (explicit || local)) {
       const v = validatePromo(ctx.tenant, candidate, { sub: subtotal(ctx.conv.cart), waId: ctx.conv.waId });
       if (!v.ok) return showSummary(ctx, `❌ ${v.reason}`);
-      co.promoCode = v.promo.code;
       delete co.storeCode;
-      return showSummary(ctx, `🎉 Code *${v.promo.code}* applied!`);
+      // a voucher swapped in for another code says so; one bigger than the food keeps the rest for next time (QA round 2)
+      const replaced = co.promoCode && co.promoCode !== v.promo.code ? co.promoCode : null;
+      const left = v.promo.voucher && v.promo.leftAfter > 0 ? ` ${money(v.promo.leftAfter, ctx.S.business.currencySymbol || '£')} stays on your voucher for next time.` : '';
+      co.promoCode = v.promo.code;
+      return showSummary(ctx, `🎉 Code *${v.promo.code}* applied!${replaced ? ` (It replaces *${replaced}* – one code per order.)` : ''}${left}`);
     }
     // a bare code-looking word (letters and digits) that is nobody's code: say so, not a product search (QA round 2)
     if (candidate && !sc && /[a-z]/.test(candidate) && /\d/.test(candidate)) return showSummary(ctx, `❌ Sorry, “${candidate.toUpperCase()}” isn't a valid code.`);

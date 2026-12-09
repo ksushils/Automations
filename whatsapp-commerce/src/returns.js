@@ -167,12 +167,24 @@ function finishReturn(ctx, note) {
   const R = ctx.conv.data.ret || {};
   if (!R.reason) return startReturn(ctx);
   const order = R.orderId ? getOrder(ctx.tenant.id, R.orderId) : null;
+  // the same order asked about again while the first request is still open: point to it, don't make a second one
+  // (WhatsApp QA round 2: R-2 and R-3 for one order)
+  ensureTable();
+  const refKey = String(order?.store_order_name || R.orderRef || '').toLowerCase();
+  const open = getDb().prepare("SELECT id FROM return_requests WHERE tenant_id = ? AND wa_id = ? AND status = 'requested' AND (order_id = ? OR (order_id IS NULL AND lower(order_ref) = ?)) ORDER BY id DESC LIMIT 1")
+    .get(ctx.tenant.id, ctx.conv.waId, order?.id ?? -1, refKey || '\u0000');
+  if (open) {
+    delete ctx.conv.data.ret;
+    ctx.conv.state = 'idle';
+    if (note) getDb().prepare("UPDATE return_requests SET note = TRIM(COALESCE(note, '') || ' · ' || ?), updated_at = datetime('now') WHERE id = ?").run(String(note).slice(0, 300), open.id);
+    return ctx.reply({ type: 'buttons', text: `You already have return request *R-${open.id}* open for this order – the team will reply here.${note ? ' I’ve added your message to it.' : ''}`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: '🏠 Menu' }] });
+  }
   const { ref, outside } = createReturn(ctx.tenant, { waId: ctx.conv.waId, order, orderRef: R.orderRef, items: R.items || [], reason: R.reason, note });
   delete ctx.conv.data.ret;
   ctx.conv.state = 'idle';
   const days = Number(ctx.S.returns?.days || 0);
   const who = ctx.customer?.name || waLabel(ctx.conv.waId, { web: 'Website visitor' });
   const what = (R.items || []).map((i) => `${i.title} × ${i.quantity}`).join(', ') || 'the order';
-  tellTeam(ctx.tenant, `↩️ Return request ${ref}`, `${who} · order ${order?.store_order_name || R.orderRef || '?'}\n${what}\nReason: ${(REASONS.find((x) => x[0] === R.reason) || [, R.reason])[1]}${note ? `\n"${String(note).slice(0, 300)}"` : ''}${outside ? `\n⚠️ Outside your ${days}-day window` : ''}\nDecide on the Orders page.`, ctx.rawSend);
+  tellTeam(ctx.tenant, `↩️ Return request ${ref}`, `${who} · order ${order?.store_order_name || R.orderRef || '?'}\n${what}\nReason: ${(REASONS.find((x) => x[0] === R.reason) || [, R.reason])[1]}${note ? `\n"${String(note).slice(0, 300)}"` : ''}${outside ? `\n⚠️ Outside your ${days}-day window` : ''}${!order && R.orderRef ? '\n⚠️ Order number typed by the customer – it isn’t one of this chat’s orders, so check it before any refund.' : ''}\nDecide on the Orders page.`, ctx.rawSend);
   return ctx.reply({ type: 'buttons', text: `✅ Return request *${ref}* sent to the team.${outside ? `\nThis order is older than our ${days}-day returns window, so the team will check what we can do.` : ''}\nThey'll reply here with what happens next – usually within a working day.`, buttons: [{ id: 'menu', title: '🏠 Menu' }] });
 }

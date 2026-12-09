@@ -399,8 +399,8 @@ export function bookingText(ctx, text) {
 function bookingSummary(ctx) {
   const b = ctx.conv.data.booking;
   const S = ctx.S;
-  const lines = [`📋 *Your booking*`, b.service ? `• ${b.service}` : '', b.staffPref ? `• With: ${b.staffPref}` : '', `• ${whenText(b)}`, `• Name: ${b.name || ctx.customer.name}`, b.phone ? `• Phone: ${b.phone}` : '', b.deposit ? `• Deposit: ${money(b.deposit, sym(S))} (paid now by card, taken off the price)` : ''].filter(Boolean);
-  ctx.reply({ type: 'buttons', text: `${lines.join('\n')}\n\nShall I book it?`, buttons: [{ id: 'bconfirm', title: b.deposit ? '✅ Book & pay' : '✅ Book it' }, { id: 'bstart', title: '🔁 Change' }, { id: 'bstop', title: '❌ Cancel' }] });
+  const lines = [`📋 *Your booking*`, b.service ? `• ${b.service}` : '', b.staffPref ? `• With: ${b.staffPref}` : '', `• ${whenText(b)}`, `• Name: ${b.name || ctx.customer.name}`, b.phone ? `• Phone: ${b.phone}` : '', b.deposit ? `• Deposit: ${money(b.deposit, sym(S))} ${S.payments?.stripe?.secretKey ? '(paid now by card, taken off the price)' : '(the team will tell you how to pay it)'}` : ''].filter(Boolean);
+  ctx.reply({ type: 'buttons', text: `${lines.join('\n')}\n\nShall I book it?`, buttons: [{ id: 'bconfirm', title: b.deposit && S.payments?.stripe?.secretKey ? '✅ Book & pay' : '✅ Book it' }, { id: 'bstart', title: '🔁 Change' }, { id: 'bstop', title: '❌ Cancel' }] });
   return true;
 }
 

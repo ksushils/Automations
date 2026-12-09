@@ -20,6 +20,13 @@ const code = (prefix) => `${prefix}-${crypto.randomBytes(3).toString('hex').toUp
 const kvGet = (k) => getDb().prepare('SELECT value FROM kv WHERE key = ?').get(k)?.value ?? null;
 const kvSet = (k, v) => getDb().prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, String(v));
 const usedOnOrder = (tenantId, c) => !!getDb().prepare("SELECT 1 FROM orders WHERE tenant_id = ? AND UPPER(promo_code) = UPPER(?) AND status != 'cancelled' LIMIT 1").get(tenantId, c);
+/** What's left on an amount voucher: its value less what orders (not cancelled) took off – a £100 voucher on a £31 order
+ * keeps £69 for next time (WhatsApp QA round 2: the rest was lost). Experience vouchers are used once, as before. */
+const voucherLeft = (tenantId, v) => {
+  if (v.kind === 'experience') return usedOnOrder(tenantId, v.code) ? 0 : Number(v.value) || 0;
+  const spent = Number(getDb().prepare("SELECT COALESCE(SUM(discount), 0) s FROM orders WHERE tenant_id = ? AND UPPER(promo_code) = UPPER(?) AND status != 'cancelled'").get(tenantId, v.code).s) || 0;
+  return Math.max(0, Math.round(((Number(v.value) || 0) - spent) * 100) / 100);
+};
 
 // ---------- gift vouchers ----------
 // settings.vouchers = { enabled, amounts: [25, 50, 100], ownAmount: true, min: 10, max: 500,
@@ -117,7 +124,7 @@ export async function voucherPaid(tenant, session, send = createSender(tenant)) 
 
 export function listVouchers(tenantId, { limit = 100 } = {}) {
   return voucherTable().prepare('SELECT id, code, value, status, kind, title, recipient, sender, message, email, expires_at, pay_method, buyer_wa_id, paid_at, created_at FROM gift_vouchers WHERE tenant_id = ? ORDER BY id DESC LIMIT ?').all(tenantId, limit)
-    .map((v) => ({ ...v, used: v.status === 'paid' && usedOnOrder(tenantId, v.code) }));
+    .map((v) => { const left = v.status === 'paid' ? voucherLeft(tenantId, v) : Number(v.value) || 0; return { ...v, left, used: v.status === 'paid' && left < 0.01 }; });
 }
 
 /** The owner cancels an unpaid voucher. */
@@ -130,7 +137,8 @@ export function findVoucher(tenantId, c) {
   const v = voucherTable().prepare("SELECT * FROM gift_vouchers WHERE tenant_id = ? AND UPPER(code) = UPPER(?) AND status = 'paid'").get(tenantId, String(c).trim());
   if (!v) return null;
   const expired = !!v.expires_at && v.expires_at < new Date().toISOString().slice(0, 10);
-  return { code: v.code, value: v.value, used: usedOnOrder(tenantId, v.code), expired, expires_at: v.expires_at, kind: v.kind, title: v.title };
+  const left = voucherLeft(tenantId, v);
+  return { code: v.code, value: v.value, left, used: left < 0.01, expired, expires_at: v.expires_at, kind: v.kind, title: v.title };
 }
 
 // ---------- referrals ----------
