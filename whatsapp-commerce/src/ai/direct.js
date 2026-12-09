@@ -97,7 +97,11 @@ export function needsStrongModel(text) {
  * Only when a real reply follows (live check, Dec 2026).
  */
 const NARRATION = /^(?:(?:okay|ok|so|alright),?\s+)?(?:the (?:customer|user)(?:'s)? (?:has|have|is|was|wants|asked|asks|said|says|gave|gives|seems|didn't|hasn't|is asking|just|now|might|would|wrote|typed|provided|mentioned)\b|(?:they|he|she) (?:have|has|'ve) (?:given|provided|asked)\b|i (?:should|need to|will|'ll|must) (?:ask|check|look|respond|reply|answer|call|use|let them|tell them|confirm)\b|let me (?:check|look|think|ask|figure)\b|(?:thinking|reasoning|analysis|plan)\s*:)/i;
+// "The customer's latest message is in English, so I'll reply in English. The format note mentioned …" – the model
+// talking about its instructions (Grok round 10, 6 replies): cut those sentences from the start of the reply
+const LANG_NARRATION = /^(?:\s*(?:hmm,?\s*|ok(?:ay)?,?\s*)?(?:(?:the customer'?s|your|their|this) (?:latest |last )?message is (?:in|written in) [\p{L} -]{2,30}|i'?m not sure what language (?:that|this) is|(?:the|my) format (?:note|check|instructions?)[^.!?\n]*|(?:i'?ll|i will|i'?m going to|so i'?ll) (?:reply|answer|respond|keep going|continue) in [\p{L} -]{2,30})(?:\([^)\n]*\)|"[^"\n]*"|“[^”\n]*”|[^.!?\n])*[.!?]+(?:\s*[😊🙂])?)+\s*/iu;
 export function stripNarration(answer) {
+  answer = String(answer || '').replace(LANG_NARRATION, '');
   const paras = String(answer || '').split(/\n\s*\n/);
   let i = 0;
   while (i < paras.length - 1 && NARRATION.test(paras[i].trim())) i++;
@@ -349,6 +353,11 @@ export async function directTurn(ctx, text) {
     menuText,
     // with the menu in full, a shop that also takes appointments must say so – or "a haircut?" gets "we only sell mugs"
     // (eval g-booking-first-one, Dec 2026, after small menus started going in whole)
+    // "with WELCOME10, what's the total?" got "I can't see a code called WELCOME10" (Grok round 10) – codes are the
+    // checkout's job: the AI never says one doesn't exist, and works out a total with it only when it's one we know
+    (S.ordering?.promoCodes || []).length
+      ? `Discount codes: they are applied and checked at checkout (the customer types the code at the order summary). Never say a code doesn't exist or isn't valid – say it will be checked at checkout.${(() => { const pub = (S.ordering.promoCodes || []).filter((p) => p.code && p.active !== false && !p.private && p.type === 'percent' && Number(p.value) > 0).slice(0, 5); return pub.length ? ` Known public codes you may use in a worked-out total: ${pub.map((p) => `${String(p.code).toUpperCase()} = ${Number(p.value)}% off the items${Number(p.minSpend) ? ` (on ${money(Number(p.minSpend), sym)}+)` : ''}${p.oncePerCustomer || p.firstOrderOnly ? ' (once per customer)' : ''}`).join('; ')}.` : ''; })()}`
+      : '',
     S.bookings?.enabled && (S.bookings.services || []).length
       ? `Appointments: this business also takes bookings (use the booking tools to find free times and book). Services: ${(S.bookings.services || []).slice(0, 30).map((x) => `${x.name}${x.minutes ? ` (${x.minutes} min)` : ''}${Number(x.price) ? ` ${money(Number(x.price), sym)}` : ''}`).join(', ')}.`
       : '',
@@ -375,7 +384,7 @@ ${checkedFacts(ctx.conv)}` : "",
     ...earlier,
     { role: 'user', content: String(text).slice(0, 2000) },
     // small models follow the most recent instruction best: restate the reply format last
-    { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above (Urdu – Arabic script with letters such as ی ک ے ہ – gets Urdu, not Arabic). At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' + underway },
+    { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above, and never say or explain which language you are using. At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' + underway },
   ];
   const model = replyModel(ctx.tenant, text);
   const temperature = Number(S.ai?.temperature ?? 0.4);

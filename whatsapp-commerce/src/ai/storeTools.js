@@ -11,6 +11,7 @@ import { getDb } from '../db.js';
 import { setPending, handoverAsked } from './actions.js';
 import { pairedAddOn } from '../closer.js';
 import { addStockAlert, isEmail } from '../extras.js';
+import { groupsFor, extrasLabel, extrasTotal } from '../bot/addons.js';
 
 /*
  * The store tools an AI agent can use – shared by the Dify agent (HTTP /tools) and the direct AI agent
@@ -252,8 +253,27 @@ export async function runTool({ tenant, waId, deliver }, name, args = {}) {
       const v = p.variants.find((x) => String(x.id) === String(args.variant_id || '')) || (p.variants.length === 1 ? p.variants[0] : null);
       if (!v) return { error: 'variant_id required', options: p.variants.map((x) => ({ variant_id: x.id, title: x.title })) };
       if (!v.available) return { error: 'out of stock' };
+      // the extras they chose go in with the item, at the menu price, within each group's limit (Grok round 10: the AI
+      // said "with extra cheese, olives and mushrooms, £11.75" and the basket got a plain £9 pizza; a 4th topping
+      // past the max of 3 was accepted in words)
+      const groups = groupsFor(tenant.settings, p);
+      const wanted = (Array.isArray(args.extras) ? args.extras : args.extras ? [args.extras] : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 12);
+      const plain = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+      const chosen = [];
+      for (const w of wanted) {
+        let hit = null;
+        for (const g of groups) for (const o of g.options) if (!hit && (plain(o.name) === plain(w) || plain(o.name).includes(plain(w)) || plain(w).includes(plain(o.name)))) hit = { group: g.name, name: o.name, price: Number(o.price) || 0 };
+        if (!hit) return { error: `"${w}" isn't an option for ${p.title}`, options: groups.map((g) => ({ group: g.name, max: g.max, choose: g.options.map((o) => o.name) })) };
+        if (!chosen.some((c) => c.name === hit.name)) chosen.push(hit);
+      }
+      for (const g of groups) {
+        const n = chosen.filter((c) => c.group === g.name).length;
+        if (n > g.max) return { error: `${g.name}: at most ${g.max} for ${p.title} – ask the customer which ${g.max} to keep`, chosen: chosen.filter((c) => c.group === g.name).map((c) => c.name) };
+        if (n < (g.min || 0)) return { error: `${g.name}: choose ${g.min} for ${p.title}`, options: g.options.map((o) => o.name) };
+      }
       const conv = getConversation(tenant.id, waId);
-      addToCart(conv.cart, { productId: p.id, variantId: v.id, title: v.title === p.title ? p.title : `${p.title} (${v.title})`, price: v.price, quantity: args.quantity || 1 });
+      const base = v.title === p.title ? p.title : `${p.title} (${v.title})`;
+      addToCart(conv.cart, { productId: p.id, variantId: v.id, baseTitle: base, title: chosen.length ? `${base} + ${extrasLabel(chosen)}`.slice(0, 200) : base, price: Math.round((Number(v.price) + extrasTotal(chosen)) * 100) / 100, quantity: args.quantity || 1, ...(chosen.length ? { extras: chosen } : {}) });
       conv.data.reminded = false;
       conv.data.agentTask = { tool: 'add_to_cart', at: Date.now() };
       saveConversation(conv);

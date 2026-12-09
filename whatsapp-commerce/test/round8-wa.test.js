@@ -10,6 +10,7 @@ import { stampsFor } from '../src/loyalty.js';
 // Improvement round 8 – WhatsApp QA round 3 (91 scenarios), Dec 2026
 const textOf = (msgs) => msgs.map((m) => m.text || '').join('\n');
 const orders = (t) => getDb().prepare('SELECT * FROM orders WHERE tenant_id = ?').all(t.id);
+const ids = (msgs) => msgs.flatMap((m) => [...(m.buttons || []), ...(m.sections || []).flatMap((s) => s.rows || [])].map((b) => b.id));
 
 test('removing by name never matches the middle of another word ("cola" is not the Chocolate Brownie)', () => {
   const cart = ['Fries', 'Coca Cola', 'Chocolate Brownie', 'Pancakes'].map((title) => ({ title }));
@@ -175,4 +176,38 @@ test('Grok 9: "make it 3" at How many? sets 3; Browse with nothing to sell says 
   const r = await say(t, 'web:visitorGROK9e', { action: 'browse' });
   assert.match(textOf(r), /nothing to order in this chat/);
   assert.doesNotMatch(textOf(r), /couldn't find anything for “”/);
+});
+
+// Grok round 10 (intelligence round), Dec 2026
+test('Grok 10: language narration is cut; worked-out totals survive the price guard, invented prices do not', async () => {
+  const { stripNarration } = await import('../src/ai/direct.js');
+  const { guardPrices } = await import('../src/verified.js');
+  assert.equal(stripNarration('The customer\'s latest message is in English ("is it spicy?"), so I\'ll reply in English. The format note mentioned Urdu. It is mildly spicy.'), 'It is mildly spicy.');
+  assert.equal(stripNarration("I'm not sure what language that is, so I'll keep going in English! 😊 Try the Margherita."), 'Try the Margherita.');
+  const productText = '- Margherita | from £9.00 (Small £9.00, Large £12.00)\n- Pepperoni | £11.00\n- Coke | £1.50\nExtra cheese +£1.00, Olives +£0.50, Stuffed crust +£2.00';
+  const extra = [3.5, 15, 40];
+  assert.deepEqual(guardPrices('2 Large Margherita and a Pepperoni come to £35.00, plus £3.50 delivery = £38.50.', [], { productText, extra }).blocked, []);
+  assert.deepEqual(guardPrices('With WELCOME10 that is £31.05, plus £3.50 delivery: £34.55.', [], { productText, extra }).blocked, []);
+  assert.deepEqual(guardPrices('Our Calzone is £17.99.', [], { productText, extra }).blocked, ['£17.99']);
+});
+
+test('Grok 10: the AI add tool keeps extras at the menu price and refuses more than the group allows', async () => {
+  const { runTool } = await import('../src/ai/storeTools.js');
+  const t = makeTenant({ store: { type: 'manual', manual: { categories: [{ id: 'p', title: 'Pizza' }], products: [{ id: 'm', title: 'Margherita', price: 9, category: 'p', variants: [{ id: 's', title: 'Small', price: 9 }, { id: 'l', title: 'Large', price: 12 }] }] } }, ordering: { extras: [{ name: 'Toppings', max: 3, options: [{ name: 'Extra cheese', price: 1 }, { name: 'Jalapeños', price: 0.5 }, { name: 'Olives', price: 0.5 }, { name: 'Mushrooms', price: 0.75 }] }] } });
+  const ctx = { tenant: tenants.getTenant(t.id), waId: 'web:visitorGROK10a' };
+  const r1 = await runTool(ctx, 'add_to_cart', { product_id: 'm', variant_id: 's', extras: ['Extra cheese', 'jalapenos', 'Olives', 'Mushrooms'] });
+  assert.match(r1.error, /at most 3/);
+  const r2 = await runTool(ctx, 'add_to_cart', { product_id: 'm', variant_id: 's', extras: ['Extra cheese', 'Olives'] });
+  assert.ok(r2.ok);
+  const cart = getConversation(t.id, 'web:visitorGROK10a').cart;
+  assert.equal(cart.length, 1);
+  assert.equal(cart[0].price, 10.5);
+  assert.match(cart[0].title, /Extra cheese, Olives/);
+});
+
+test('Grok 10: "I ordered an hour ago and nothing\'s come" offers the team instead of an empty promise', async () => {
+  const t = makeTenant();
+  const r = await say(t, 'web:visitorGROK10b', "I ordered an hour ago and nothing's come");
+  assert.match(textOf(r), /can't see an order from this chat/);
+  assert.ok(ids(r).includes('human'));
 });

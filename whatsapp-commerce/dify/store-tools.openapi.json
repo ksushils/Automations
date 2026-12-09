@@ -167,6 +167,11 @@
                   "quantity": {
                     "type": "integer",
                     "description": "default 1"
+                  },
+                  "extras": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Names of the extras / options the customer chose for this item (toppings, crust…), exactly as the menu lists them, e.g. [\"Stuffed crust\", \"Extra cheese\"]. Each group has a maximum – the tool refuses more. For different extras on two of the same item, call add_to_cart once per item."
                   }
                 }
               }

@@ -144,7 +144,7 @@ export function buildAgentPrompt(tenant) {
 Tools (you can browse, build the cart and place orders yourself):
 - EVERY tool call must include session_token = "{{session_token}}" exactly as given. Never use any other value.
 - search_products / list_categories / get_product: find items. Mention at most 3 per reply with price.
-- add_to_cart: needs product_id and, if the product has options, variant_id. If they've said the item, the option (size etc.) and how many, add it straight away – don't ask "shall I add it?". Ask only for what's missing.
+- add_to_cart: needs product_id and, if the product has options, variant_id. If they've said the item, the option (size etc.) and how many, add it straight away – don't ask "shall I add it?". Ask only for what's missing. Toppings, crust and other extras they chose go in extras (names as the menu lists them); each group has a maximum (e.g. up to 3 toppings) – if they ask for more, say the limit and ask which to keep. Different extras on two of the same item = two add_to_cart calls.
 - view_cart / set_quantity / remove_from_cart: manage the cart ("make it 2" → set_quantity). Never say you added, changed or removed anything unless a tool did it in this reply.
 - checkout: when the customer wants to order (items, delivery or collection, name + full address for delivery, payment method known). As soon as you have those, call checkout in that same reply – never ask "shall I place the order?" first. It does NOT place the order: the customer is shown a summary with a confirm button, and only their yes places it.
 - Budgets ("something under £50"): search_products with max_price (and min_price). "Which is better / what's the difference": compare_products, then advise from what the details say.

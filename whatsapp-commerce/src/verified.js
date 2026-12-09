@@ -86,8 +86,33 @@ export function guardPrices(answer, sources = [], { productText = '', extra = []
   for (const f of [...sources.flatMap((s) => [...figures(s.text)]), ...figures(productText), ...extra.filter((x) => Number(x) > 0).map((x) => '£' + Number(x))]) if (/^[£$€]/.test(f)) knownNums.add(Number(f.slice(1)));
   // menus and price lists often print amounts without the currency sign ("Lamb Samosas 8.20"): two decimals count
   for (const s of sources) for (const m of String(s.text || '').matchAll(/(?<![\d.,£$€])(\d{1,4}\.\d{2})(?![\d.%])/g)) knownNums.add(Number(m[1]));
+  // a small menu: any basket total built from its own prices and fees is a real total ("2 large + 1 pepperoni +
+  // £3.50 delivery = £38.50"), and so is it after a 5–50% code. Grok round 10: every worked-out budget total was cut and
+  // replaced with "I don't have a confirmed price". Only the shop's own item prices count here, never page text.
+  const menuCents = [...new Set([...figures(productText), ...extra.filter((x) => Number(x) > 0).map((x) => '£' + Number(x))].filter((f) => /^[£$€]/.test(f)).map((f) => Math.round(Number(f.slice(1)) * 100)).filter((c) => c > 0))];
+  const reach = new Set();
+  if (menuCents.length && menuCents.length <= 40) {
+    let frontier = new Set([0]);
+    for (let step = 0; step < 12; step++) {
+      const next = new Set();
+      for (const s of frontier) for (const c of menuCents) { const v = s + c; if (v <= 40000 && !reach.has(v)) { reach.add(v); next.add(v); } }
+      frontier = next;
+    }
+  }
+  const sentencesOf = String(answer).replace(CHOICES, ' ').split(/(?<=[.!?])\s+|\n+/);
+  const centsIn = (re) => new Set(sentencesOf.filter((s) => re.test(s)).flatMap((s) => money(figures(s))).map((f) => Math.round(Number(f.slice(1)) * 100)));
+  const totalCents = centsIn(/\b(total|come[s]? to|comes out|altogether|in all|all in|=|plus|that'?s|makes|subtotal|delivered|for \d+|budget|under|left over|spend)\b|=/i);
+  const discCents = centsIn(/\b(code|discount|off|%|welcome\d*|saving|save)\b|%/i);
+  // discounted totals (items × 0.9) and the discount itself (items × 0.1), worked out once
+  const disc = new Set();
+  for (const v of reach) for (const p of [0.95, 0.9, 0.85, 0.8, 0.75, 0.5]) { disc.add(Math.round(v * p)); disc.add(Math.round(v * (1 - p))); }
   const ok = (n) => {
     const r = (x) => Math.round(x * 100) / 100;
+    const cents = Math.round(n * 100);
+    // only for amounts said as a total ("comes to", "= £38.50", "in total"), never as one item's price – a made-up
+    // "Calzone £14.50" must still be caught – and discounted ones only where a code or discount is mentioned
+    if (totalCents.has(cents) && reach.has(cents)) return true;
+    if (discCents.has(cents) && (disc.has(cents) || menuCents.some((f) => disc.has(cents - f)))) return true;
     for (const k of knownNums) {
       if (r(k) === r(n)) return true;
       for (let q = 2; q <= 20; q++) if (r(k * q) === r(n)) return true;

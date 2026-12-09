@@ -1797,6 +1797,14 @@ async function handleText(ctx, raw) {
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
   // "where is my food", "how long will it be", "is my order ready", "send me the payment link again" (QA round 3: these got a product list)
   if (/^(?:where(?:'s| is) (?:my |the )?(?:food|delivery|pizza|parcel|stuff|driver|rider)|how long (?:will (?:it|my order|the food) be|until (?:it|my order)|is (?:it|my order) going to take)|is my (?:order|food) (?:ready|on (?:the|its) way|coming)|(?:send|resend|give) me (?:the )?(?:payment|pay) link(?: again)?|(?:payment|pay) link(?: again)?|pay now|i want to pay|how (?:do|can) i pay(?: for my order)?)\??$/.test(t) && ordersFor(ctx.tenant.id, ctx.conv).length) return orderStatus(ctx);
+  // "I ordered an hour ago and nothing's come", "still waiting for my order": its status if we have it, and a person
+  // either way – never "I'll check on it for you now" with nothing behind it (Grok round 10)
+  if (ctx.S.store?.type !== 'none' && /\b(?:order(?:ed)?|food|delivery|pizza)\b/.test(t) && /\b(?:(?:not|nothing|hasn'?t|has not|hasnt|never|still not|isn'?t|not yet)\b[^.?!]{0,25}\b(?:come|came|arrived|turned up|here|delivered|shown up)|still waiting|waiting (?:for|over|more than|an?|ages)|(?:an?|one|two|\d+) (?:hours?|hrs?|mins?|minutes?) ago|late)\b/.test(t)) {
+    const mine = ordersFor(ctx.tenant.id, ctx.conv, { limit: 3 }).filter((o) => !['cancelled', 'completed', 'delivered'].includes(o.status));
+    if (mine.length) { await orderStatus(ctx); return ctx.reply({ type: 'buttons', text: "Sorry it's taking longer than it should. Want me to get the team to check on it now?", buttons: [{ id: 'human', title: '🙋 Ask the team' }] }); }
+    ctx.conv.state = 'idle';
+    return ctx.reply({ type: 'buttons', text: `Sorry your order hasn't arrived 😔 I can't see an order from this chat – type your order number (it's on your receipt, e.g. *WA-12*) and I'll look it up, or ask the team to check it for you now.`, buttons: [{ id: 'human', title: '🙋 Ask the team' }] });
+  }
   // "cancel my order": their latest order – cancel it if it isn't being prepared yet, otherwise a person (src/extras.js)
   // "cancel WA-31" names it; "cancel it" is the order placed in this chat in the last 2 hours
   const cxRef = t.match(/\bcancel\b\D{0,20}?#?\b([a-z]{1,4}-?\d{1,7})\b/);
@@ -2284,7 +2292,10 @@ async function askDirect(ctx, text) {
     if (promo) ctx.reply(promo);
   }
   // no dead ends: after two answers in a row it wasn't sure about, offer a person (Gartner: 87% want one available)
-  ctx.conv.data.unsureRun = isUnsure(say) ? (ctx.conv.data.unsureRun || 0) + 1 : 0;
+  // "I can't see sales data, but here are three good picks: …" did help – a list or a longer answer isn't a dead end
+  // (Grok round 10: "I'm sorry I couldn't answer that properly" after a useful reply)
+  const helped = /\n\s*(?:[-•*]|\d+[.)])\s|£\s?\d/.test(say || '') || String(say || '').length > 260;
+  ctx.conv.data.unsureRun = isUnsure(say) && !helped ? (ctx.conv.data.unsureRun || 0) + 1 : 0;
   if (ctx.conv.data.unsureRun >= 2 && !ctx.conv.humanHandover) {
     ctx.conv.data.unsureRun = 0;
     const topic = leadTopic(ctx, text);
