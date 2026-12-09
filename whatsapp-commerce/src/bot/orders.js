@@ -274,9 +274,10 @@ export function getOrder(tenantId, id) {
  * This chat's orders: the ones placed in it, plus orders placed on the order page it handed over to
  * (website chat → "Checkout ↗" → order saved under the phone number typed there; linked back in conv.data.webOrders).
  */
-export function ordersFor(tenantId, conv, { limit = 5 } = {}) {
+export function ordersFor(tenantId, conv, { limit = 5, view = false } = {}) {
   const own = listOrders(tenantId, { waId: conv.waId, limit });
-  const linked = (conv.data?.webOrders || []).map((id) => getOrder(tenantId, Number(id))).filter((o) => o && !own.some((x) => x.id === o.id));
+  // view: also orders this chat may only LOOK at (shown after the mobile number on them was typed) – never change
+  const linked = [...(conv.data?.webOrders || []), ...(view ? conv.data?.viewOrders || [] : [])].map((id) => getOrder(tenantId, Number(id))).filter((o) => o && !own.some((x) => x.id === o.id));
   return [...own, ...linked].sort((a, b) => b.id - a.id).slice(0, limit);
 }
 export const ownsOrder = (conv, o) => !!o && (o.wa_id === conv.waId || (conv.data?.webOrders || []).map(Number).includes(Number(o.id)));

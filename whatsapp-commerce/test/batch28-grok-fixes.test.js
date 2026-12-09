@@ -97,7 +97,8 @@ test("someone else's order: shown only after the mobile number on it is typed", 
   assert.match(textOf(r), /doesn't match/);
   r = await say(t, wa, '07700 900777');
   assert.match(textOf(r), /WA-77/);
-  assert.equal(getConversation(t.id, wa).data.webOrders.length, 1, 'now linked to this chat');
+  assert.equal(getConversation(t.id, wa).data.viewOrders.length, 1, 'now visible in this chat');
+  assert.ok(!ids(r).some((x) => /^(ocxl|oaddr):/.test(x)), 'view only: no cancel or address change (QA round 4)');
 });
 
 test('returns: "WA-8" is accepted as an order number and goes to the item step', async () => {

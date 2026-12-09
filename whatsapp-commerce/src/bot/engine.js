@@ -12,7 +12,7 @@ import { withinLimit, bumpUsage, aiBudgetUsed } from '../tenants.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from './state.js';
 import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote, MAX_QTY } from './cart.js';
 import { starsLine, asksAboutReviews, reviewsReply } from '../socialProof.js';
-import { placeOrder, refreshManualCart, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
+import { placeOrder, refreshManualCart, ownsOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots, matchZone, outwardCode, partialOutward } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots, closedNowNote } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
@@ -984,13 +984,13 @@ async function orderStatus(ctx, ref) {
     if (live) return ctx.reply({ type: 'text', text: liveOrderText(live) });
     // a shop that checks orders by email / postcode: an unknown number gets the very same question, so the reply never
     // tells anyone which order numbers exist (Grok QA, Dec 2026: "I found order WA-15" vs "couldn't find WA-1")
-    if (VERIFYING_STORES.has(ctx.S.store?.type) && !ordersFor(ctx.tenant.id, ctx.conv, { limit: 20 }).some((o) => sameOrderRef(o.store_order_name, ref))) {
+    if (VERIFYING_STORES.has(ctx.S.store?.type) && !ordersFor(ctx.tenant.id, ctx.conv, { limit: 20, view: true }).some((o) => sameOrderRef(o.store_order_name, ref))) {
       ctx.conv.state = 'order_verify';
       ctx.conv.data.orderVerify = { ref: String(ref), tries: 0 };
       return ctx.reply({ type: 'text', text: verifyAsk(ref, 'email') });
     }
   }
-  const orders = ordersFor(ctx.tenant.id, ctx.conv, { limit: ref ? 20 : 3 });
+  const orders = ordersFor(ctx.tenant.id, ctx.conv, { limit: ref ? 20 : 3, view: true });
   const match = ref ? orders.filter((o) => sameOrderRef(o.store_order_name, ref)) : orders;
   if (!match.length && ref) {
     // an order placed somewhere else (another phone, the order page): show it once they confirm the mobile number on it
@@ -1008,7 +1008,7 @@ async function orderStatus(ctx, ref) {
     text: match.map((o) => `📦 *${o.store_order_name}* — ${STATUS_TEXT[o.status] || o.status}\n${money(o.subtotal, sym)} · ${o.payment_status}${o.checkout_url && o.payment_status !== 'paid' ? `\nPay: ${o.checkout_url}` : ''}`).join('\n\n'),
   });
   // still changeable (not being prepared yet): cancel or a new address, right here
-  const open = match.find((o) => orderChangeButtons(o).length);
+  const open = match.find((o) => ownsOrder(ctx.conv, o) && orderChangeButtons(o).length);
   if (open) ctx.reply({ type: 'buttons', text: `Need to change order *${open.store_order_name || '#' + open.id}*? You can until we start preparing it.`, buttons: orderChangeButtons(open) });
 }
 
@@ -1020,7 +1020,8 @@ function verifyLocalOrder(ctx, text) {
   const typed = d.startsWith('0') ? `44${d.slice(1)}` : d;
   if (o && typed.length >= 9 && String(o.wa_id).replace(/\D/g, '') === typed) {
     ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerifyLocal;
-    ctx.conv.data.webOrders = [...new Set([...(ctx.conv.data.webOrders || []), o.id])].slice(-10);
+    // see only: knowing someone's mobile number must not let you cancel or redirect their order (QA round 4)
+    ctx.conv.data.viewOrders = [...new Set([...(ctx.conv.data.viewOrders || []), o.id])].slice(-10);
     return orderStatus(ctx, o.store_order_name);
   }
   v.tries = (v.tries || 0) + 1;
