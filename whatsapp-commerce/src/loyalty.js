@@ -22,7 +22,9 @@ export function stampsFor(tenant, waId) {
   if (!c.enabled || !c.value || !waId || String(waId).startsWith('web:')) return null;
   const d = getDb();
   const orders = d.prepare(`SELECT COUNT(*) AS n FROM orders WHERE tenant_id = ? AND wa_id = ? AND subtotal >= ? AND ${VERIFIED}`).get(tenant.id, waId, c.minSpend).n;
-  const rewards = d.prepare('SELECT COUNT(*) AS n FROM loyalty_rewards WHERE tenant_id = ? AND wa_id = ?').get(tenant.id, waId).n;
+  // referral thank-you codes share the table but aren't stamp-card rewards (QA round 3: a friend's order emptied Ann's card)
+  const referral = d.prepare("SELECT COUNT(*) AS n FROM kv WHERE key LIKE ? ESCAPE '!'").get(`refreward:${tenant.id}:${String(waId).replace(/[!%_]/g, '!$&')}:%`).n;
+  const rewards = d.prepare('SELECT COUNT(*) AS n FROM loyalty_rewards WHERE tenant_id = ? AND wa_id = ?').get(tenant.id, waId).n - referral;
   return { have: Math.max(0, orders - rewards * c.stamps), needed: c.stamps, value: c.value, due: Math.max(0, Math.floor(orders / c.stamps) - rewards), label: c.label };
 }
 

@@ -177,6 +177,7 @@ export async function rewardReferrer(tenantId, orderId, send) {
   kvSet(`refpaid:${tenantId}:${o.id}`, new Date().toISOString());
   const c = code('THANKS');
   getDb().prepare('INSERT INTO loyalty_rewards (tenant_id, wa_id, code, value) VALUES (?, ?, ?, ?)').run(tenantId, referrer, c, value);
+  kvSet(`refreward:${tenantId}:${referrer}:${c}`, '1'); // a thank-you, not a stamp-card reward: it never empties their card (QA round 3)
   const sym = t.settings.business?.currencySymbol || '£';
   await notify(t, referrer, { type: 'text', text: `🎉 A friend you invited just ordered from ${t.settings.business?.name || 'us'}! Here's ${sym}${value.toFixed(2)} off your next order: code *${c}* 🙏` }, null, send || (sendingTenant(t).settings.whatsapp?.phoneNumberId ? createSender(t) : async () => {})).catch(() => {});
   return c;

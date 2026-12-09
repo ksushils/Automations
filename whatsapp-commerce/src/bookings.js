@@ -511,6 +511,21 @@ export async function bookingDepositPaid(tenant, session) {
   if (!id) return false;
   const b = getBooking(tenant.id, id);
   if (!b || b.deposit_paid) return true;
+  // paid after the hold was released: book it again only if the time is still free, otherwise say so and tell the team
+  // to refund or rebook (QA round 3: "You're booked" for a cancelled booking)
+  if (b.status === 'cancelled') {
+    const stillFree = b.day && b.time && freeTimes(tenant, b.day, new Date(), { service: b.service || null }).includes(b.time);
+    if (stillFree) {
+      getDb().prepare("UPDATE bookings SET deposit_paid = 1, status = 'confirmed', updated_at = datetime('now') WHERE id = ?").run(id);
+      await notify(tenant, b.wa_id, { type: 'text', text: `💳 Deposit received – thank you! ✅ You're booked: *${whenText(b)}*${b.service ? ` – ${b.service}` : ''}.` }, null).catch(() => {});
+      alertTeam(tenant, getBooking(tenant.id, id), 'confirmed – deposit paid after the hold had been released (the time was still free)');
+      return true;
+    }
+    getDb().prepare("UPDATE bookings SET deposit_paid = 1, updated_at = datetime('now') WHERE id = ?").run(id);
+    await notify(tenant, b.wa_id, { type: 'text', text: `💳 We've received your deposit – thank you. Sorry, *${whenText(b)}* was released before it arrived and has since been taken. Our team will contact you here to rebook you or refund the deposit.` }, null).catch(() => {});
+    alertTeam(tenant, getBooking(tenant.id, id), 'DEPOSIT PAID but the hold had expired and the time is gone – please rebook or refund');
+    return true;
+  }
   getDb().prepare("UPDATE bookings SET deposit_paid = 1, status = CASE WHEN status IN ('awaiting_deposit', 'requested') THEN 'confirmed' ELSE status END, updated_at = datetime('now') WHERE id = ?").run(id);
   await notify(tenant, b.wa_id, { type: 'text', text: `💳 Deposit received – thank you! ✅ You're booked: *${whenText(b)}*${b.service ? ` – ${b.service}` : ''}.` }, null).catch(() => {});
   alertTeam(tenant, getBooking(tenant.id, id), 'confirmed – deposit paid');
@@ -523,7 +538,14 @@ export async function bookingDepositPaid(tenant, session) {
 export async function runBookingJobs(now = Date.now()) {
   let sent = 0;
   const d = getDb();
-  d.prepare("UPDATE bookings SET status = 'cancelled', updated_at = datetime('now') WHERE status = 'awaiting_deposit' AND created_at < datetime('now', '-2 hours')").run();
+  // unpaid holds are released after 2h – and the customer is told, not left thinking the time is theirs (QA round 3)
+  const expired = d.prepare("SELECT * FROM bookings WHERE status = 'awaiting_deposit' AND created_at < datetime('now', '-2 hours')").all();
+  for (const b of expired) {
+    if (d.prepare("UPDATE bookings SET status = 'cancelled', notes = TRIM(COALESCE(notes, '') || ' [hold released: deposit not paid in 2h]'), updated_at = datetime('now') WHERE id = ? AND status = 'awaiting_deposit'").run(b.id).changes !== 1) continue;
+    const t = getTenant(b.tenant_id);
+    if (!t?.active || String(b.wa_id).startsWith('web:')) continue;
+    await notify(t, b.wa_id, { type: 'buttons', text: `⏳ We couldn't keep *${whenText(b)}*${b.service ? ` (${b.service})` : ''} for you – the deposit wasn't paid within 2 hours, so the time has been released. Want to book again?`, buttons: [{ id: 'bstart', title: '📅 Book again' }] }, null).catch(() => {});
+  }
   for (const t of listTenants()) {
     const B = t.settings.bookings;
     if (!t.active || !B?.enabled) continue;

@@ -62,7 +62,7 @@ export function promoMoment(conv, S, { text = '', answer = '', unsure = false, s
   // dietary / health questions: a random "our pick" may not suit them (a pepperoni pizza after "gluten free?")
   if (DIET.test(text) || DIET.test(answer) || emergencyNotice(text)) return false;
   // the suggestion is written in English: not in a chat in another language
-  if (!looksEnglish(text)) return false;
+  if (!looksEnglish(text) || !looksEnglish(answer)) return false; // "para recoger" alone looks English – the answer shows the chat's language
   return true;
 }
 

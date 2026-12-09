@@ -12,7 +12,7 @@ import { withinLimit, bumpUsage, aiBudgetUsed } from '../tenants.js';
 import { getConversation, saveConversation, upsertCustomer, updateCustomer } from './state.js';
 import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote, MAX_QTY } from './cart.js';
 import { starsLine, asksAboutReviews, reviewsReply } from '../socialProof.js';
-import { placeOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
+import { placeOrder, refreshManualCart, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
 import { quote, validatePromo, findPromo, upcomingSlots, matchZone, outwardCode, partialOutward } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots, closedNowNote } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
@@ -479,12 +479,17 @@ export function cartLineFor(cart, what) {
   const w = String(what || '').toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/g, ' ').trim();
   const num = w.match(/^(?:item\s*|number\s*|no\.?\s*|#)?(\d{1,2})$/);
   if (num) return Number(num[1]) - 1 < cart.length ? Number(num[1]) - 1 : -1;
-  const words = w.split(' ').filter((x) => x.length > 1 && !CART_WORDS.has(x)).map(sing);
-  if (!words.length) return cart.length === 1 && /^(it|that|this|that one|this one)$/.test(w) ? 0 : -1;
+  const raw = w.split(' ').filter((x) => x.length > 1 && !CART_WORDS.has(x));
+  if (!raw.length) return cart.length === 1 && /^(it|that|this|that one|this one)$/.test(w) ? 0 : -1;
+  // each typed word as written, singular, and without a plain "s" ("brownies" → "brownie", not only "browny")
+  const forms = raw.map((x) => [...new Set([x, sing(x), x.replace(/s$/, '')])]);
   const scores = cart.map((line) => {
     const title = String(line.baseTitle || line.title).toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ');
-    const tw = new Set(title.split(/\s+/).map(sing));
-    return words.filter((x) => tw.has(x) || (x.length >= 4 && title.includes(x))).length;
+    const tw = title.split(/\s+/).filter(Boolean);
+    const tws = new Set([...tw, ...tw.map(sing)]);
+    // a whole word, or the start of one ("pep" no, "pepp" → "pepperoni") – never the middle of a word
+    // (WhatsApp QA round 3: "remove the cola" removed the Chocolate Brownie)
+    return forms.filter((fs) => fs.some((x) => tws.has(x) || (x.length >= 4 && tw.some((t) => t.startsWith(x))))).length;
   });
   const best = Math.max(...scores);
   if (best < 1 || scores.filter((s) => s === best).length > 1) return -1;
@@ -763,6 +768,10 @@ function showSummary(ctx, intro) {
   const co = ctx.conv.data.checkout;
   const O = ctx.S.ordering;
   const sym = ctx.S.business.currencySymbol || '£';
+  // the owner changed a price or hid an item since it went in the basket: the summary shows today's facts (QA round 3)
+  const changed = refreshManualCart(ctx.tenant, ctx.conv.cart);
+  if (!ctx.conv.cart.length) return showCart(ctx);
+  if (changed.length) intro = `⚠️ ${changed.join('\n⚠️ ')}${intro ? `\n\n${intro}` : ''}`;
   let q = quote(ctx.tenant, ctx.conv.cart, co, { waId: ctx.conv.waId });
   // a code that stopped applying (the basket went under its minimum spend…): say why it went, never drop it silently
   if (co.promoCode && !q.promo) {

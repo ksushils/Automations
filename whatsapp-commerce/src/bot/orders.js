@@ -20,6 +20,32 @@ function fillLink(template, { total, order }) {
 }
 
 /** Built-in catalogue stock: check availability, decrement, return low-stock lines. */
+/**
+ * The basket against today's built-in catalogue: lines whose product the owner hid or deleted come out, prices follow
+ * the owner's changes (with any paid extras). Mutates the cart; returns what changed, in words, for the customer.
+ * (WhatsApp QA round 3: a hidden pizza was still ordered, and old prices were charged after a price change.)
+ */
+export function refreshManualCart(tenant, cart) {
+  if (tenant?.settings?.store?.type !== 'manual' || !Array.isArray(cart)) return [];
+  const sym = tenant.settings.business?.currencySymbol || '£';
+  const products = tenant.settings.store?.manual?.products || [];
+  const changes = [];
+  for (let n = cart.length - 1; n >= 0; n--) {
+    const line = cart[n];
+    const p = products.find((x) => String(x.id) === String(line.productId));
+    const v = p && (p.variants || []).length ? p.variants.find((x) => String(x.id) === String(line.variantId)) : null;
+    const gone = !p || p.available === false || ((p.variants || []).length && line.variantId && String(line.variantId) !== String(p.id) && !v);
+    if (gone) { changes.push(`${line.baseTitle || line.title} is no longer available, so I've taken it out`); cart.splice(n, 1); continue; }
+    const extras = (line.extras || []).reduce((s, e) => s + (Number(e.price) || 0), 0);
+    const now = Math.round(((Number(v?.price ?? p.price) || 0) + extras) * 100) / 100;
+    if (Number.isFinite(now) && now > 0 && Math.abs(now - Number(line.price)) >= 0.005) {
+      changes.push(`${line.baseTitle || line.title} is now ${money(now, sym)} (was ${money(line.price, sym)})`);
+      line.price = now;
+    }
+  }
+  return changes.reverse();
+}
+
 function adjustManualStock(tenant, items) {
   const products = structuredClone(tenant.settings.store?.manual?.products || []);
   const low = [];
@@ -28,10 +54,15 @@ function adjustManualStock(tenant, items) {
     const v = p?.variants?.find((x) => String(x.id) === String(i.variantId));
     return { p, holder: v && v.stock !== undefined && v.stock !== '' && v.stock !== null ? v : p };
   };
+  // the same product on two lines (one with a note, one without) counts together (QA round 3: stock 5, ordered 3 + 3)
+  const need = new Map();
   for (const i of items) {
     const { p, holder } = find(i);
     if (!p || holder.stock === undefined || holder.stock === '' || holder.stock === null) continue;
-    if (Number(holder.stock) < i.quantity) throw Object.assign(new Error(`Only ${holder.stock} left of ${i.title}`), { userMessage: `Sorry, we only have ${holder.stock} × ${i.title} left. Please update your cart.` });
+    need.set(holder, { title: i.baseTitle || i.title, qty: (need.get(holder)?.qty || 0) + Number(i.quantity || 0) });
+  }
+  for (const [holder, n] of need) {
+    if (Number(holder.stock) < n.qty) throw Object.assign(new Error(`Only ${holder.stock} left of ${n.title}`), { userMessage: `Sorry, we only have ${Math.max(0, Number(holder.stock))} × ${n.title} left. Please update your cart.` });
   }
   let changed = false;
   for (const i of items) {
@@ -83,6 +114,23 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   tip ??= co.tip;
   answers ??= co.answers;
   if (open.preorder && !slot) throw Object.assign(new Error('Closed, no slot'), { userMessage: open.message });
+  // the basket against today's catalogue (hidden items, new prices): never place it on old facts – say what changed
+  const changed = refreshManualCart(tenant, conv.cart);
+  if (changed.length) {
+    throw Object.assign(new Error('Basket changed'), { userMessage: `Sorry – something changed since you started:\n• ${changed.join('\n• ')}\n\n${conv.cart.length ? 'Tap *View cart* to check the new total, then checkout again.' : 'Your basket is now empty.'}` });
+  }
+  // a time slot from an old summary that has passed ("Today · 20:00–21:00" from yesterday): pick again
+  if (slot && S.ordering?.slots?.enabled) {
+    try {
+      const { upcomingSlots } = await import('./pricing.js');
+      const live = upcomingSlots(S.ordering.slots, { timeZone: S.business.timezone || 'Europe/London', max: 200, ordering: S.ordering });
+      const sid = typeof slot === 'object' ? slot?.id : slot;
+      if (sid && /^\d{4}-\d{2}-\d{2}\|/.test(sid) && !live.some((x) => x.id === sid)) {
+        if (conv.data?.checkout) delete conv.data.checkout.slot;
+        throw Object.assign(new Error('Slot gone'), { userMessage: 'Sorry – that time slot has passed or is no longer available. Tap *View cart* and checkout again to pick a new time.' });
+      }
+    } catch (e) { if (e.userMessage) throw e; }
+  }
   const q = quote(tenant, items, { fulfilment, address, promoCode, tip }, { waId: conv.waId });
   // the code was fine on the summary but not now (a voucher someone else just used, a code's last use): never place it
   // at a higher price without a word (WhatsApp QA round 2, Dec 2026) – say why, drop the code, show the new total
@@ -96,7 +144,9 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   if (q.minOrder && q.subtotal < q.minOrder) throw Object.assign(new Error('Below minimum order'), { userMessage: `Our minimum order${q.zone ? ` for ${q.zone.name}` : ''} is ${money(q.minOrder, sym)}.` });
 
   const lowStock = store.type === 'manual' ? adjustManualStock(tenant, items) : [];
-  const slotLabel = slot?.label || (typeof slot === 'string' ? slot : '');
+  // the real date for staff, not "Tomorrow · 12:00–13:00" (QA round 3: "tomorrow" means nothing on the Orders page later)
+  const sm = String(slot?.id || '').match(/^(\d{4}-\d{2}-\d{2})\|(.+)$/);
+  const slotLabel = sm ? `${new Date(`${sm[1]}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })} · ${sm[2].replace('-', '–')}` : slot?.label || (typeof slot === 'string' ? slot : '');
   const qa = answersText(answers);
   const fullNote = [note && `Note: ${note}`, qa, slotLabel && `${fulfilment === 'pickup' ? 'Collection' : 'Delivery'} slot: ${slotLabel}`, q.promo && `Promo: ${q.promo.code} (-${money(q.discount, sym)})`, storeCode && `Shop discount code: ${storeCode}`, q.tip && `Tip: ${money(q.tip, sym)}`].filter(Boolean).join('\n');
   const fees = [q.serviceFee && { name: q.serviceLabel, amount: q.serviceFee }, q.tip && { name: 'Tip', amount: q.tip }].filter(Boolean);
