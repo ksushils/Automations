@@ -257,12 +257,19 @@ async function showCategory(ctx, id, title) {
 }
 
 async function showSearchResults(ctx, query, text) {
-  const products = await ctx.store.searchProducts(query, { limit: 10 });
-  if (!products.length) {
-    ctx.reply(mainMenu(ctx, `Sorry, I couldn't find anything for “${query}”. Try another word or browse our categories.`));
+  // emoji only / invisible characters ("👍", "🍕🍕"): no words to search, so not the whole catalogue (QA round 2)
+  if (query && !/[\p{L}\p{N}]/u.test(query)) {
+    ctx.reply(mainMenu(ctx, /👍|👌|🙏|❤️|😊|🙂/u.test(query) ? '😊 Anything else I can help with?' : 'What can I help you with?'));
     return [];
   }
-  ctx.reply(productList(ctx, products, text || `Here's what I found for “${query}”:`));
+  const products = await ctx.store.searchProducts(query, { limit: 10 });
+  // a long message is never quoted back whole (QA round 2: a 4000-character message made a 4087-character reply)
+  const shown = String(query || '').length > 60 ? `${String(query).slice(0, 57).trim()}…` : query;
+  if (!products.length) {
+    ctx.reply(mainMenu(ctx, `Sorry, I couldn't find anything for “${shown}”. Try another word or browse our categories.`));
+    return [];
+  }
+  ctx.reply(productList(ctx, products, text || `Here's what I found for “${shown}”:`));
   return products;
 }
 
@@ -744,7 +751,14 @@ function showSummary(ctx, intro) {
   const co = ctx.conv.data.checkout;
   const O = ctx.S.ordering;
   const sym = ctx.S.business.currencySymbol || '£';
-  const q = quote(ctx.tenant, ctx.conv.cart, co, { waId: ctx.conv.waId });
+  let q = quote(ctx.tenant, ctx.conv.cart, co, { waId: ctx.conv.waId });
+  // a code that stopped applying (the basket went under its minimum spend…): say why it went, never drop it silently
+  if (co.promoCode && !q.promo) {
+    const v = validatePromo(ctx.tenant, co.promoCode, { sub: subtotal(ctx.conv.cart), waId: ctx.conv.waId });
+    intro = `⚠️ Code *${co.promoCode}* has been removed${v.reason ? ` – ${v.reason.replace(/\.$/, '')}` : ''}.${intro ? `\n${intro}` : ''}`;
+    delete co.promoCode;
+    q = quote(ctx.tenant, ctx.conv.cart, co, { waId: ctx.conv.waId });
+  }
   const extras = `${q.serviceFee ? `\n${q.serviceLabel}: ${money(q.serviceFee, sym)}` : ''}${q.tip ? `\nTip: ${money(q.tip, sym)} 🙏` : ''}`;
   // …and closed right now by the hours written in their About / FAQ: say so before they place it
   const ready = [readyText(ctx.S, { fulfilment: co.fulfilment, slot: co.slot }), co.slot ? '' : closedNowNote(ctx.S)].filter(Boolean).join('\n');
@@ -774,12 +788,20 @@ async function confirmOrder(ctx) {
 }
 
 function setAddress(ctx, text) {
-  const address = String(text).trim().slice(0, 500);
+  let address = String(text).trim().slice(0, 500);
+  // the postcode we asked for after a shared location / an address without one: put the two together (QA round 2:
+  // "E8 3RH" alone was "too short")
+  const pendingAddr = ctx.conv.data.checkout?.addrNoPostcode;
+  if (pendingAddr) {
+    delete ctx.conv.data.checkout.addrNoPostcode;
+    if (outwardCode(address) && address.length <= 10) address = `${pendingAddr}\n${address.toUpperCase()}`.slice(0, 500);
+  }
   if (address.length < 8) return ctx.reply({ type: 'text', text: 'That address looks too short — please include your name, street, town and postcode.' });
   const zones = ctx.S.ordering?.deliveryZones || [];
   // zones by UK postcode and no postcode at all: ask for it, rather than "we don't deliver there"
   const ukZones = zones.some((z) => (z.postcodes || []).some((p) => /^[A-Z]{1,2}\d?[A-Z\d]?$/i.test(String(p).replace(/\s+/g, ''))));
   if (ukZones && !outwardCode(address) && !partialOutward(address) && !matchZone(zones, address)) {
+    ctx.conv.data.checkout.addrNoPostcode = address;
     return ctx.reply({ type: 'text', text: "📍 Thanks! Could you add the *postcode* (e.g. E8 1AB)? I need it to check we deliver there." });
   }
   ctx.conv.data.checkout.address = address;
@@ -829,6 +851,8 @@ export function typedSlot(slots, t) {
     return want >= start && want < Math.max(end, start + 1);
   }) || null;
 }
+/** "STOP", "unsubscribe me", "stop sending me messages", "please stop" – an opt-out, not a search. */
+export const OPT_OUT = /^(?:please\s+)?(?:stop|unsubscribe|opt\s?out)(?:\s+(?:me|sending|messaging|messages?|texts?|offers?|promotions?|marketing|please|now|it|these|them|all|from|this|list|thanks|thank you))*[\s.!]*$/;
 /** Starts like a question even without a "?" ("what time do you close", "do you deliver to Croydon"). */
 const ASKS_SOMETHING = /^(how|what|whats|what's|when|where|why|do|does|did|is|are|can|could|will|would|which|who|have you|has)\b/;
 /** Delivery or collection, from what the shop offers (one or both). */
@@ -882,6 +906,14 @@ function appointmentRequest(ctx, intro) {
   if (!takesBookings(ctx.S)) return ctx.reply(leadOffer(ctx, 'Booking question', intro || "I can't make bookings in this chat, and I can't see that we take bookings or reservations. Would you like me to ask the team for you?"));
   ctx.reply({ type: 'text', text: intro || "I can't confirm appointments in this chat myself, but I can pass your request to the team so they can confirm a time with you. 🙂" });
   return leadAction(ctx, 'call:Appointment request');
+}
+
+function servicesReply(ctx) {
+  const sym = ctx.S.business.currencySymbol || '£';
+  const list = (ctx.S.bookings?.services || []).filter((s) => s?.name).slice(0, 10);
+  const lines = list.map((s) => `• ${s.name}${Number(s.price) ? ` – ${money(Number(s.price), sym)}` : ''}${Number(s.minutes) ? ` (${s.minutes} min)` : ''}`);
+  const buttons = [bookingsEnabled(ctx.S) ? { id: 'bstart', title: '📅 Book now' } : null, { id: 'bmine', title: '🗓️ My booking' }, { id: 'human', title: '🙋 Talk to a person' }].filter(Boolean);
+  return ctx.reply({ type: 'buttons', text: `${lines.length ? `Here's what we offer:\n${lines.join('\n')}\n\n` : ''}I can book you in, show your booking, or pass your question to the team.`, buttons });
 }
 
 function bookInfo(ctx) {
@@ -1225,7 +1257,7 @@ async function handleAction(ctx, id) {
     case 'cats': return showCategories(ctx);
     case 'seemenu': { const m = menuFileMessage(ctx.S); if (m) ctx.reply(m); return showCategories(ctx); }
     case 'book': return bookingsEnabled(ctx.S) ? bookingAction(ctx, 'bstart') : bookInfo(ctx);
-    case 'bstart': case 'bsvc': case 'bday': case 'btime': case 'bconfirm': case 'bcxl': case 'bdays': case 'bslot': case 'bmine': case 'bcal': case 'bresch': case 'bstaff': case 'bsoon':
+    case 'bstart': case 'bsvc': case 'bday': case 'btime': case 'bconfirm': case 'bstop': case 'bcxl': case 'bdays': case 'bslot': case 'bmine': case 'bcal': case 'bresch': case 'bstaff': case 'bsoon':
       if (!bookingsEnabled(ctx.S) && !['bcxl', 'bmine', 'bcal'].includes(cmd)) return bookInfo(ctx);
       return bookingAction(ctx, cmd, arg);
     case 'ask': return ctx.reply({ type: 'text', text: 'Sure, type your question and I\'ll answer from our information. 🙂' });
@@ -1393,6 +1425,8 @@ async function handleText(ctx, raw) {
   const text = String(raw || '').trim();
   const t = norm(text);
   if (!t) return ctx.reply(mainMenu(ctx));
+  // an opt-out wins at any step ("unsubscribe me", "stop sending me messages" – not a product search or an address)
+  if (OPT_OUT.test(t)) return handleAction(ctx, 'unsubscribe');
   // Scanned from the print kit ("Hi! [src:poster]", "… table 5 [src:table-5]"): remember where they came from
   const tag = readSourceTag(text);
   if (tag) {
@@ -1504,7 +1538,14 @@ async function handleText(ctx, raw) {
     if (done) return done;
   }
   if (bookingsEnabled(ctx.S) && /^(book|booking|book now|make a booking|i want to book|i'?d like to book|reserve|book a (slot|table|session|appointment))[.!]?$/.test(t)) return bookingAction(ctx, 'bstart');
-  if (/^(my|see my|change my|check my|cancel my|reschedule( my)?) (booking|bookings|appointment|reservation)s?\b|^my bookings?$/.test(t)) return bookingAction(ctx, 'bmine');
+  if (/^(my|see my|change my|check my|cancel my|reschedule( my)?) (booking|bookings|appointment|reservation)s?\b|^my bookings?$/.test(t)
+    || /\b(is|when'?s|when is|what time is|where is|status of|confirm(ed)?)\b.*\bmy (booking|appointment|reservation)s?\b/.test(t)) return bookingAction(ctx, 'bmine');
+  // "Shall I book it?" answered in words (WhatsApp QA round 2: "yes" / "no" got "couldn't find anything")
+  const draft = ctx.conv.data.booking;
+  if (draft?.day && draft?.time && draft?.name && ctx.conv.state === 'idle') {
+    if (isYes(text)) return bookingAction(ctx, 'bconfirm');
+    if (isNo(text) || /^(cancel|stop|never mind|nevermind|forget it)$/.test(t)) { delete ctx.conv.data.booking; return ctx.reply(mainMenu(ctx, 'No problem – I haven’t booked anything. Type *book* any time to start again.')); }
+  }
   if (!bookingsEnabled(ctx.S) && takesBookings(ctx.S) && WANTS_BOOKING.test(t) && !/\b(how much|price|cost|fee|need to book|do i have to)\b/.test(t) && leadSettings(ctx.S).enabled && !LEAD_STATES.has(ctx.conv.state)) return appointmentRequest(ctx);
   // a day/time typed while choosing ("Friday afternoon"), or "book … next Tuesday at 2"
   if (bookingsEnabled(ctx.S) && ((ctx.conv.data.booking && !ctx.conv.data.booking.time && 'service' in ctx.conv.data.booking) || /\b(book|booking|appointment|reserve|slot)\b/.test(t))) {
@@ -1588,6 +1629,11 @@ async function handleText(ctx, raw) {
       return nextCheckoutStep(ctx);
     }
   }
+  if (ctx.conv.state === 'checkout_question' && ctx.conv.data.checkout && /^(skip|n\/a)$/.test(t)) {
+    // "skip" is not an answer to a question the shop needs answered (QA round 2: the note read "Any allergies? skip")
+    const q = checkoutQuestions(ctx.S.ordering)[(ctx.conv.data.checkout.answers || []).length];
+    if (q?.required) return ctx.reply({ type: 'text', text: `Sorry, we need an answer to this one before we can take the order:\n❓ ${q.question || q.text || q.label || ''}`.trim() });
+  }
   if (ctx.conv.state === 'checkout_question' && ctx.conv.data.checkout && !COMMANDS.has(t) && !(GREETING.test(t) && t.split(/\s+/).length <= 2)) return answerQuestion(ctx, /^(skip|no|none|n\/a|nothing)$/.test(t) && !checkoutQuestions(ctx.S.ordering)[(ctx.conv.data.checkout.answers || []).length]?.required ? null : text);
   if (ctx.conv.state === 'checkout_confirm' && ctx.conv.data.checkout) {
     const co = ctx.conv.data.checkout;
@@ -1597,6 +1643,7 @@ async function handleText(ctx, raw) {
     const local = candidate && (findPromo(O, candidate) || findReward(ctx.tenant.id, candidate, ctx.conv.waId) || findVoucher(ctx.tenant.id, candidate) || /^ref-[0-9a-f]{6}$/i.test(candidate));
     // not one of ours: maybe a code the shop made in Shopify / WooCommerce – the store checks it and applies it
     const sc = candidate && !local && typeof ctx.store.checkDiscountCode === 'function' ? await ctx.store.checkDiscountCode(candidate).catch(() => ({ unknown: true })) : null;
+    if (sc?.valid && sc.minSpend && subtotal(ctx.conv.cart) < sc.minSpend) return showSummary(ctx, `❌ Code *${candidate.toUpperCase()}* needs a spend of ${money(sc.minSpend, ctx.S.business.currencySymbol || '£')} or more.`);
     if (sc?.valid || (sc?.unknown && (explicit || /\d/.test(candidate)))) {
       co.storeCode = candidate.toUpperCase();
       delete co.promoCode;
@@ -1610,6 +1657,8 @@ async function handleText(ctx, raw) {
       delete co.storeCode;
       return showSummary(ctx, `🎉 Code *${v.promo.code}* applied!`);
     }
+    // a bare code-looking word (letters and digits) that is nobody's code: say so, not a product search (QA round 2)
+    if (candidate && !sc && /[a-z]/.test(candidate) && /\d/.test(candidate)) return showSummary(ctx, `❌ Sorry, “${candidate.toUpperCase()}” isn't a valid code.`);
     // basket edits, questions and "thanks" are not the order note (WhatsApp QA, Dec 2026: "remove the coke" became
     // the note and the order went out with the coke)
     const rmLine = t.match(/^(remove|delete)\s+(\d+)$/);
@@ -1620,12 +1669,12 @@ async function handleText(ctx, raw) {
       if (!ctx.conv.cart.length) return showCart(ctx);
       return showSummary(ctx, '🗑️ Removed.');
     }
-    if (cartEdit(ctx, text)) return;
+    if (cartEdit(ctx, text) || cartEdit(ctx, text.replace(/^(actually|sorry|oh|wait|hmm)[\s,]+/i, ''))) return;
     const notNote = asksQuestion(text) || /\?\s*$/.test(t) || ASKS_SOMETHING.test(t)
       || /\b(speak|talk|chat) (to|with)\b|\b(human|person|agent)\b/.test(t);
     if (/^(great|thanks|thank you|cheers|cool|nice|perfect|lovely|brilliant|ok|okay|sounds good|all good)\b[\s!.]*(thanks|thank you|cheers)?[\s!.]*$/.test(t)) return showSummary(ctx, "👍 Tap *✅ Place order* when you're ready.");
-    if (/^(change|make|add|swap|replace|switch|remove|delete|take off|no\b)/.test(t) && !/^(no onions?|no sauce|no salt|no ice|no mayo|no cheese)\b/.test(t)) return showSummary(ctx, "I couldn't change that from here – type for example *remove 2* or *make the fries 3*, or tap *✏️ Edit cart* below.");
-    if (!notNote && O.askNote !== false && !COMMANDS.has(t) && !GREETING.test(t) && text.split(/\s+/).length >= 2 && !/^(yes|no|ok|confirm|place order)\b/.test(t)) {
+    if (/^(change|make|add|swap|replace|switch|remove|delete|take off|actually)\b/.test(t) && !/^make sure\b/.test(t)) return showSummary(ctx, "I couldn't change that from here – type for example *remove 2* or *make the fries 3*, or tap *✏️ Edit cart* below.");
+    if (!notNote && O.askNote !== false && !COMMANDS.has(t) && !GREETING.test(t) && text.split(/\s+/).length >= 2 && (!/^(yes|no|ok|confirm|place order)\b/.test(t) || (/^no [a-z]{3,}/.test(t) && !/^no (thanks|thank|i|it|that|nothing|need|way|problem|worries|more)\b/.test(t)))) {
       co.note = text.slice(0, 300);
       return showSummary(ctx, '📝 Note added.');
     }
@@ -1666,8 +1715,8 @@ async function handleText(ctx, raw) {
   if (['browse', 'shop', 'products', 'catalog', 'catalogue', 'categories'].includes(t)) return handleAction(ctx, 'browse');
   if (/^(agent|human|staff|person|operator|speak to (a )?(human|person|someone|agent)|talk to (a )?(human|person|someone|agent))$/.test(t)) return handleAction(ctx, 'human');
   // "can I speak to a real person please?" – a clear request for a human always reaches one (short messages only)
-  if (t.length <= 120 && /\b(speak|talk|chat) (to|with) (a |an |some ?one|your )?(real |actual |live )?(human|person|someone|somebody|agent|member of (staff|the team)|staff|manager|owner)\b|\b(real|actual|live) (human|person)\b/.test(t)) return handleAction(ctx, 'human');
-  if (['stop', 'unsubscribe', 'opt out'].includes(t)) return handleAction(ctx, 'unsubscribe');
+  if (t.length <= 120 && /\b(speak|talk|chat) (to|with) (a |an |the |some ?one|your )?(real |actual |live )?(human|person|someone|somebody|agent|member of (staff|the team)|staff|manager|owner)\b|\b(real|actual|live) (human|person)\b/.test(t)) return handleAction(ctx, 'human');
+  if (t === 'opt out') return handleAction(ctx, 'unsubscribe');
   if (['subscribe', 'start offers', 'offers'].includes(t)) return handleAction(ctx, 'subscribe');
   if (t === 'cancel') return handleAction(ctx, 'cancel');
   // any plain yes places it (Grok QA, Dec 2026: "ok yes, place it" and "yes go ahead" re-showed the summary / a menu)
@@ -1698,6 +1747,8 @@ async function handleText(ctx, raw) {
     const ageMs = (x) => Date.now() - Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(String(x.created_at)) ? x.created_at : `${String(x.created_at).replace(' ', 'T')}Z`);
     const o = cxRef ? mine.find((x) => sameOrderRef(x.store_order_name || `#${x.id}`, cxRef[1])) : cxIt ? mine.find((x) => ageMs(x) < 2 * 3600000) : mine[0];
     if (o) return orderAction(ctx, 'ocxl', String(o.id));
+    // nothing live to cancel: say so, not a product search (QA round 2)
+    if (!String(ctx.conv.state || '').startsWith('checkout')) return ctx.reply({ type: 'buttons', text: "I can't see an order of yours that can still be cancelled – it may already be cancelled or on its way. Our team can help.", buttons: [{ id: 'status', title: '📦 Order status' }, { id: 'human', title: '🙋 Talk to a person' }] });
   }
   if (os && cancelWord && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]); // not one of theirs: the usual check
 
@@ -1796,6 +1847,9 @@ async function handleText(ctx, raw) {
     const doc = topicDoc(ctx.tenant.id, topic);
     return ctx.reply({ type: 'buttons', text: `Good question! I don't have that exact detail to hand.${doc ? `\nYou can read our ${doc.name.toLowerCase()} here: ${doc.url || ''}` : ''}\n\nA member of our team can confirm for you 🙂`, buttons: [{ id: 'human', title: '🙋 Ask the team' }, { id: 'browse', title: '🛍️ Browse' }] });
   }
+  // a business with no catalogue in the chat: a product search can only say "couldn't find anything" – show the
+  // services (with prices) or offer a person instead (WhatsApp QA round 2, Dec 2026)
+  if (bookingsOnly(ctx)) return servicesReply(ctx);
   return showSearchResults(ctx, text);
 }
 
@@ -1863,6 +1917,11 @@ export async function handleInbound(tenant, event, send) {
     }
   }
 
+  // STOP while a person has the chat or the owner paused the AI: still recorded (quietly) – the bot staying silent must
+  // never keep someone on campaign lists (WhatsApp QA round 2, Dec 2026)
+  if (event.kind === 'text' && (isAiPaused(conv) || conv.humanHandover) && OPT_OUT.test(norm(event.text))) {
+    recordConsent(tenant.id, conv.waId, { status: 'withdrawn', source: 'whatsapp_stop', evidence: event.messageId ? `wamid ${event.messageId}` : 'whatsapp', actor: 'customer' });
+  }
   // Coexistence: the owner just replied from the WhatsApp Business app – the AI (direct or Dify) stays quiet until the pause ends
   if (isAiPaused(conv)) { saveConversation(conv); return replies; }
   if (conv.humanHandover) {
@@ -1871,7 +1930,7 @@ export async function handleInbound(tenant, event, send) {
     // acknowledgement, and after HANDOVER_TIMEOUT_MS with no staff reply the assistant takes the chat back.
     const since = Date.parse(conv.data.handoverAt || '') || 0; // 0 = an older handover with no start time
     const staffActive = !!conv.data.staffActiveAt && Date.parse(conv.data.staffActiveAt) >= since;
-    if (event.kind === 'text' && ['menu', 'bot'].includes(norm(event.text))) conv.humanHandover = false;
+    if (event.kind === 'text' && ['menu', 'bot'].includes(norm(event.text))) { conv.humanHandover = false; event.text = 'menu'; } // "bot" is not a product search
     else if (!staffActive && Date.now() - since > HANDOVER_TIMEOUT_MS) {
       conv.humanHandover = false; // nobody picked it up: the assistant answers this message normally
       conv.data.handoverAt = null;
@@ -1918,6 +1977,8 @@ export async function handleInbound(tenant, event, send) {
     else if (event.kind === 'text') await handleText(ctx, event.text);
     else if (event.kind === 'location') {
       if (conv.state === 'awaiting_address') await setAddress(ctx, `${customer.name || ''}\n${event.text}\nhttps://maps.google.com/?q=${event.location.latitude},${event.location.longitude}`.trim());
+      // at the time-slot step the list comes back, rather than the main menu (QA round 2)
+      else if (conv.state === 'checkout_slot' && conv.data.checkout) await nextCheckoutStep(ctx);
       else ctx.reply(mainMenu(ctx, 'Thanks for sharing your location! 📍'));
     } else if (event.kind === 'media' && event.type === 'audio') {
       await voiceNote(ctx, event);

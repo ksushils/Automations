@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { getDb, json } from './db.js';
 import { addToCart } from './bot/cart.js';
+import { extrasTotal } from './bot/addons.js';
 
 /*
  * The assistant remembers and carries things across – so a customer never starts again from zero.
@@ -66,7 +67,9 @@ export async function reorder(ctx, orderId, { checkout }) {
     const v = p && (i.variantId ? (p.variants || []).find((x) => String(x.id) === String(i.variantId)) : null);
     const available = p && p.available !== false && (!i.variantId || (v && v.available !== false));
     if (!available) { missing.push(i.title); continue; }
-    addToCart(ctx.conv.cart, { productId: p.id, variantId: i.variantId || null, title: i.title, price: Number(v?.price ?? p.price) || 0, quantity: i.quantity });
+    // paid toppings come with it, priced again (QA round 2: the title kept them, the price and the kitchen lost them)
+    const extras = Array.isArray(i.extras) ? i.extras : [];
+    addToCart(ctx.conv.cart, { productId: p.id, variantId: i.variantId || null, title: i.title, price: Math.round(((Number(v?.price ?? p.price) || 0) + extrasTotal(extras)) * 100) / 100, quantity: i.quantity, ...(extras.length ? { extras } : {}), ...(i.note ? { note: i.note } : {}) });
   }
   if (!ctx.conv.cart.length) return ctx.reply({ type: 'buttons', text: `😔 Sorry, ${missing.length > 1 ? "those items aren't" : `${missing[0] || 'that'} isn't`} available right now.`, buttons: [{ id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Talk to a person' }] });
   if (missing.length) ctx.reply({ type: 'text', text: `Heads up: ${missing.join(', ')} ${missing.length > 1 ? "aren't" : "isn't"} available today, so I've left ${missing.length > 1 ? 'them' : 'it'} out.` });

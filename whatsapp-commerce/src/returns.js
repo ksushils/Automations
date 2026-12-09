@@ -13,7 +13,7 @@ import { notify, waLabel } from './whatsapp/cloudApi.js';
 export const REASONS = [
   ['damaged', '💔 Damaged or faulty'],
   ['wrong', '🔀 Wrong item sent'],
-  ['notdescribed', '📏 Doesn\'t fit / not as described'],
+  ['notdescribed', '📏 Not as described'], // a list row title is 24 characters at most ("Doesn't fit / not as…" was cut)
   ['missing', '❓ Something missing'],
   ['mind', '🙅 Changed my mind'],
   ['other', '✏️ Something else'],

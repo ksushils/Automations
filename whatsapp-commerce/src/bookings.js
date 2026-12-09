@@ -108,6 +108,20 @@ export function assignStaff(tenant, day, time, service, { exceptId = null, prefe
   return free.sort((a, b) => load(a) - load(b))[0] || null;
 }
 /** Free times for one day (notice period, overlapping bookings, buffers, staff on that day, Google Calendar). */
+/**
+ * Free times a customer may actually book: none on a closed weekday or past the booking window, whichever step asks
+ * (typed "Sunday" / "1 December", an old or edited button – WhatsApp QA round 2, Dec 2026). freeDays already skips them.
+ */
+export function bookableTimes(tenant, day, opts = {}, now = new Date()) {
+  const B = tenant.settings.bookings || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) return [];
+  const dayDate = new Date(`${day}T12:00:00Z`);
+  if (new Set((B.closedDays || []).map(Number)).has(dayDate.getUTCDay())) return [];
+  const p = zonedParts(now, tz(tenant.settings));
+  const offset = Math.round((dayDate - Date.UTC(p.y, p.m - 1, p.d, 12)) / 86400000);
+  if (offset < 0 || offset >= Math.min(Number(B.days) || 14, 60)) return [];
+  return freeTimes(tenant, day, now, opts);
+}
 export function freeTimes(tenant, day, now = new Date(), { service = null, staff = null } = {}) {
   const B = tenant.settings.bookings || {};
   const lead = (Number(B.leadHours) || 0) * 3600000;
@@ -149,7 +163,7 @@ export function soonestSlots(tenant, { day = null, part = null, limit = 3, now =
   const days = day ? [{ ymd: day }] : freeDays(tenant, now, { max: 30, service, staff });
   const out = [];
   for (const d of days) {
-    for (const t of freeTimes(tenant, d.ymd, now, { service, staff }).filter(inPart)) { out.push({ day: d.ymd, time: t }); if (out.length >= limit) return out; }
+    for (const t of (day ? bookableTimes(tenant, d.ymd, { service, staff }, now) : freeTimes(tenant, d.ymd, now, { service, staff })).filter(inPart)) { out.push({ day: d.ymd, time: t }); if (out.length >= limit) return out; }
   }
   return out;
 }
@@ -193,7 +207,7 @@ export function parseWhen(text, { timeZone = 'Europe/London', now = new Date() }
 /** Times on offer for what they asked: that time, else that part of the day, else that day, else the nearest days. */
 function slotsFor(ctx, when) {
   const T = ctx.tenant;
-  if (when.day && when.time && freeTimes(T, when.day, undefined, slotOpts(ctx)).includes(when.time)) return { exact: { day: when.day, time: when.time } };
+  if (when.day && when.time && bookableTimes(T, when.day, slotOpts(ctx)).includes(when.time)) return { exact: { day: when.day, time: when.time } };
   let slots = soonestSlots(T, { ...slotOpts(ctx), day: when.day, part: when.part, limit: 3 });
   let note = '';
   if (!slots.length && when.day) { slots = soonestSlots(T, { ...slotOpts(ctx), part: when.part, limit: 3 }).filter((s) => s.day > when.day).concat(soonestSlots(T, { ...slotOpts(ctx), part: when.part, limit: 3 })).slice(0, 3); note = `Sorry, ${dayLabel(when.day)}${when.part ? ` ${when.part}` : ''} is full. The nearest free times:`; }
@@ -311,7 +325,7 @@ export async function bookingAction(ctx, cmd, arg) {
   if (cmd === 'bdays') return ctx.reply(dayPicker(ctx, '📅 Which day suits you?'));
   if (cmd === 'bslot') {
     const [day, time] = String(arg).split('T');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !freeTimes(ctx.tenant, day, undefined, slotOpts(ctx)).includes(time)) return ctx.reply({ type: 'buttons', text: 'Sorry, that time has just gone. Here are the next ones:', buttons: [...soonestSlots(ctx.tenant, { ...slotOpts(ctx), limit: 2 }).map((s) => ({ id: `bslot:${s.day}T${s.time}`, title: slotLabel(s, tz(ctx.S)) })), { id: 'bdays', title: '📅 Other day' }] });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !bookableTimes(ctx.tenant, day, slotOpts(ctx)).includes(time)) return ctx.reply({ type: 'buttons', text: 'Sorry, that time has just gone. Here are the next ones:', buttons: [...soonestSlots(ctx.tenant, { ...slotOpts(ctx), limit: 2 }).map((s) => ({ id: `bslot:${s.day}T${s.time}`, title: slotLabel(s, tz(ctx.S)) })), { id: 'bdays', title: '📅 Other day' }] });
     draft.day = day;
     return bookingAction(ctx, 'btime', time);
   }
@@ -325,13 +339,13 @@ export async function bookingAction(ctx, cmd, arg) {
     return bookingAction(ctx, 'bsvc', String(i >= 0 ? i : services(S).length ? 0 : ''));
   }
   if (cmd === 'bday') {
-    const times = /^\d{4}-\d{2}-\d{2}$/.test(arg) ? freeTimes(ctx.tenant, arg, undefined, slotOpts(ctx)) : [];
+    const times = /^\d{4}-\d{2}-\d{2}$/.test(arg) ? bookableTimes(ctx.tenant, arg, slotOpts(ctx)) : [];
     if (!times.length) return ctx.reply(dayPicker(ctx, 'Sorry, that day has just filled up. Which other day suits you?'));
     draft.day = arg;
     return ctx.reply({ type: 'list', text: `🕒 ${dayLabel(arg)} – what time?`, button: 'Choose a time', sections: [{ title: 'Free times', rows: times.slice(0, 10).map((t) => ({ id: `btime:${t}`, title: t })) }] });
   }
   if (cmd === 'btime') {
-    if (!draft.day || !freeTimes(ctx.tenant, draft.day, undefined, slotOpts(ctx)).includes(arg)) return ctx.reply({ type: 'buttons', text: 'Sorry, that time has just gone. Please pick another.', buttons: [{ id: 'bstart', title: '📅 Pick again' }] });
+    if (!draft.day || !bookableTimes(ctx.tenant, draft.day, slotOpts(ctx)).includes(arg)) return ctx.reply({ type: 'buttons', text: 'Sorry, that time has just gone. Please pick another.', buttons: [{ id: 'bstart', title: '📅 Pick again' }] });
     draft.time = arg;
     if (!ctx.customer.name || String(ctx.conv.waId).startsWith('web:')) {
       ctx.conv.state = 'booking_name';
@@ -340,6 +354,7 @@ export async function bookingAction(ctx, cmd, arg) {
     return bookingSummary(ctx);
   }
   if (cmd === 'bconfirm') return confirmDraft(ctx);
+  if (cmd === 'bstop') { delete ctx.conv.data.booking; ctx.conv.state = 'idle'; return ctx.reply({ type: 'buttons', text: 'No problem – I haven’t booked anything.', buttons: [{ id: 'bstart', title: '📅 Book another' }, { id: 'menu', title: '🏠 Menu' }] }); }
   if (cmd === 'bcxl') return customerCancel(ctx, Number(arg));
   return false;
 }
@@ -385,18 +400,21 @@ function bookingSummary(ctx) {
   const b = ctx.conv.data.booking;
   const S = ctx.S;
   const lines = [`📋 *Your booking*`, b.service ? `• ${b.service}` : '', b.staffPref ? `• With: ${b.staffPref}` : '', `• ${whenText(b)}`, `• Name: ${b.name || ctx.customer.name}`, b.phone ? `• Phone: ${b.phone}` : '', b.deposit ? `• Deposit: ${money(b.deposit, sym(S))} (paid now by card, taken off the price)` : ''].filter(Boolean);
-  ctx.reply({ type: 'buttons', text: `${lines.join('\n')}\n\nShall I book it?`, buttons: [{ id: 'bconfirm', title: b.deposit ? '✅ Book & pay' : '✅ Book it' }, { id: 'bstart', title: '🔁 Change' }, { id: 'menu', title: '❌ Cancel' }] });
+  ctx.reply({ type: 'buttons', text: `${lines.join('\n')}\n\nShall I book it?`, buttons: [{ id: 'bconfirm', title: b.deposit ? '✅ Book & pay' : '✅ Book it' }, { id: 'bstart', title: '🔁 Change' }, { id: 'bstop', title: '❌ Cancel' }] });
   return true;
 }
 
 async function confirmDraft(ctx) {
   const b = ctx.conv.data.booking || {};
   const S = ctx.S;
-  if (!b.day || !b.time || !freeTimes(ctx.tenant, b.day, undefined, slotOpts(ctx)).includes(b.time)) {
+  if (!b.day || !b.time || !bookableTimes(ctx.tenant, b.day, slotOpts(ctx)).includes(b.time)) {
     return ctx.reply({ type: 'buttons', text: 'Sorry, that time has just been taken. Please pick another.', buttons: [{ id: 'bstart', title: '📅 Pick again' }] });
   }
   const stripeKey = S.payments?.stripe?.secretKey;
-  const deposit = b.deposit && stripeKey ? b.deposit : 0;
+  // moving a booking whose deposit is already paid: the deposit moves with it, no second payment link (QA round 2)
+  const moving = b.rescheduleOf ? getBooking(ctx.tenant.id, b.rescheduleOf) : null;
+  const paidAlready = !!(moving && moving.wa_id === ctx.conv.waId && moving.deposit_paid && !['cancelled', 'completed', 'no_show'].includes(moving.status));
+  const deposit = b.deposit && stripeKey && !paidAlready ? b.deposit : 0;
   const status = deposit ? 'awaiting_deposit' : S.bookings?.autoConfirm ? 'confirmed' : 'requested';
   const startsAt = zonedToUtc(b.day, b.time, tz(S)).toISOString().replace('T', ' ').slice(0, 19);
   const staff = assignStaff(ctx.tenant, b.day, b.time, b.service, { prefer: b.staffPref }); // null when no staff are listed
@@ -408,7 +426,7 @@ async function confirmDraft(ctx) {
     const old = getBooking(ctx.tenant.id, b.rescheduleOf);
     if (old && old.wa_id === ctx.conv.waId && !['cancelled', 'completed', 'no_show'].includes(old.status)) {
       getDb().prepare("UPDATE bookings SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?").run(old.id);
-      if (old.deposit_paid) getDb().prepare('UPDATE bookings SET deposit_paid = 1, status = ? WHERE id = ?').run(S.bookings?.autoConfirm ? 'confirmed' : 'requested', id); // the deposit moves with the booking
+      if (old.deposit_paid) getDb().prepare('UPDATE bookings SET deposit_paid = 1, deposit = ?, status = ? WHERE id = ?').run(old.deposit || 0, S.bookings?.autoConfirm ? 'confirmed' : 'requested', id); // the deposit moves with the booking
       alertTeam(ctx.tenant, old, `MOVED by the customer to ${whenText(b)}`);
     }
   }

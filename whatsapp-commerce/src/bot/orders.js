@@ -1,7 +1,7 @@
 import { getDb, json } from '../db.js';
 import { bumpUsage, updateTenantSettings, getTenant } from '../tenants.js';
 import { money } from './cart.js';
-import { quote } from './pricing.js';
+import { quote, validatePromo } from './pricing.js';
 import { config } from '../config.js';
 import { emailShop } from '../email.js';
 import { randomToken } from '../crypto.js';
@@ -46,7 +46,7 @@ function adjustManualStock(tenant, items) {
 }
 
 /** A cancelled order on the built-in catalogue: put its stock back (WhatsApp QA, Dec 2026: 5 → 3, still 3 after cancel). */
-export function restockManual(tenant, items) {
+export function restockManual(tenant, items, sign = 1) {
   if (tenant?.settings?.store?.type !== 'manual') return;
   const products = structuredClone(tenant.settings.store?.manual?.products || []);
   let changed = false;
@@ -55,7 +55,7 @@ export function restockManual(tenant, items) {
     const v = p?.variants?.find((x) => String(x.id) === String(i.variantId));
     const holder = v && v.stock !== undefined && v.stock !== '' && v.stock !== null ? v : p;
     if (!p || holder.stock === undefined || holder.stock === '' || holder.stock === null) continue;
-    holder.stock = Number(holder.stock) + Number(i.quantity || 0);
+    holder.stock = Math.max(0, Number(holder.stock) + sign * Number(i.quantity || 0));
     changed = true;
   }
   if (changed) updateTenantSettings(tenant.id, { store: { manual: { products } } });
@@ -84,6 +84,14 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   answers ??= co.answers;
   if (open.preorder && !slot) throw Object.assign(new Error('Closed, no slot'), { userMessage: open.message });
   const q = quote(tenant, items, { fulfilment, address, promoCode, tip }, { waId: conv.waId });
+  // the code was fine on the summary but not now (a voucher someone else just used, a code's last use): never place it
+  // at a higher price without a word (WhatsApp QA round 2, Dec 2026) – say why, drop the code, show the new total
+  if (promoCode && !q.promo) {
+    const v = validatePromo(tenant, promoCode, { sub: q.subtotal, waId: conv.waId });
+    if (conv.data?.checkout) delete conv.data.checkout.promoCode;
+    const now = quote(tenant, items, { fulfilment, address, tip }, { waId: conv.waId });
+    throw Object.assign(new Error('Promo code no longer valid'), { userMessage: `Sorry – code *${String(promoCode).toUpperCase()}* can't be used any more${v.reason ? ` (${v.reason.replace(/\.$/, '')})` : ''}. Without it your total is *${money(now.total, sym)}*. Tap *View cart* and checkout again to go ahead.` });
+  }
   if (q.error === 'no_zone') throw Object.assign(new Error('Address outside delivery zones'), { userMessage: 'Sorry, we don’t deliver to that address yet.' });
   if (q.minOrder && q.subtotal < q.minOrder) throw Object.assign(new Error('Below minimum order'), { userMessage: `Our minimum order${q.zone ? ` for ${q.zone.name}` : ''} is ${money(q.minOrder, sym)}.` });
 
@@ -251,6 +259,8 @@ export function updateOrder(tenantId, id, { status, payment_status, notes }) {
     .prepare(`UPDATE orders SET status = ?, payment_status = ?, notes = ?, paid_at = CASE WHEN ? THEN datetime('now') ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
     .run(status ?? o.status, payment_status ?? o.payment_status, notes ?? o.notes, paidNow ? 1 : 0, id);
   if (status === 'cancelled' && o.status !== 'cancelled') { try { restockManual(getTenant(tenantId), o.items); } catch (e) { console.warn('[restock]', e.message); } }
+  // staff un-cancel it: the stock goes out again (QA round 2: cancel, un-cancel, cancel took 4 to 7)
+  if (o.status === 'cancelled' && status && status !== 'cancelled') { try { restockManual(getTenant(tenantId), o.items, -1); } catch (e) { console.warn('[restock]', e.message); } }
   const after = getOrder(tenantId, id);
   if (!counts(o) && counts(after)) {
     afterOrderChange(tenantId, after.wa_id); // a stamp-card stamp: maybe a full card

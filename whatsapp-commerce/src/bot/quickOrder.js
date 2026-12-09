@@ -18,14 +18,23 @@ const singular = (w) => (w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y
 export const words = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w && !STOP.has(w)).map(singular);
 
 /** Does this message look like someone ordering several things (not a question)? */
+/** Item separators: new lines, commas, "and", "plus", "&" – and a number starting the next item ("1 fries 1 coke"). */
+/** (not "14 inch", "7pm", "for 2 people": those are part of the item or the time) */
+const ITEM_SPLIT = /\n|,|;|\band\b|\bplus\b|&|(?<!\b(?:for|at|by|around|size|no|number|x|×))\s+(?=\d{1,2}\s*(?:x|×)?\s*(?!(?:am|pm|inch|inches|in|cm|mm|oz|ml|l|kg|g|min|mins|minutes|people|person|persons|pc|pcs|piece|pieces)\b)\p{L})/iu;
 export function looksLikeOrder(text) {
   const t = String(text || '').trim();
   if (t.length < 4 || t.length > 600) return false;
-  const lines = t.split(/\n|,|;|\band\b|\bplus\b|&/i).map((x) => x.trim()).filter(Boolean);
-  const qty = (l) => /^(?:\d{1,2}\s*(?:x\b|×)?|(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|a dozen)\b)\s*\S/i.test(l.replace(ORDER_START, '').trim());
+  const lines = t.split(ITEM_SPLIT).map((x) => x.trim()).filter(Boolean);
+  const qty = (l) => /^(?:\d{1,2}\s*(?:x\b|×)?|(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|a dozen)\b)\s*\S/i.test(l.replace(ORDER_START, '').trim())
+    || /\S\s*(?:x|×)\s*\d{1,2}$/i.test(l); // "fries x2"
   if (ORDER_START.test(t) && lines.some(qty)) return true;
   if (/\?\s*$/.test(t)) return false;
-  return lines.length >= 2 && lines.filter(qty).length >= 2; // a plain list: "2 coffees, 1 croissant"
+  // "2 fries", "2x garlic bread": one short line that starts with a number (WhatsApp QA round 2)
+  if (lines.length === 1 && /^\d{1,2}\s*(?:x|×)?\s*[\p{L}]/iu.test(t) && t.split(/\s+/).length <= 9) return true;
+  // a plain list: "2 coffees, 1 croissant", "1 fries 1 coke 2 wings" – or "a coke and fries" when every part is just
+  // a short item name (not "two please, collection, I am Ola": that one is for the assistant)
+  const itemOnly = (l) => l.split(/\s+/).length <= 3 && !/\b(i|i'?m|am|is|are|was|my|me|you|your|we|please|collection|collect|delivery|deliver|pick ?up|pickup|order|today|tomorrow)\b/i.test(l);
+  return lines.length >= 2 && (lines.filter(qty).length >= 2 || (qty(lines[0]) && lines.length <= 4 && lines.every(itemOnly)));
 }
 
 /** Simple splitter (no AI): [{ name, quantity }] plus fulfilment and time hints. */
@@ -35,7 +44,7 @@ export function parseOrderText(text) {
   const time = (t.match(/\b(?:at|for|by|around)\s+(\d{1,2}(?:[:.]\d{2})?\s?(?:am|pm)?|noon|midday|lunch ?time)\b/i) || [])[1] || null;
   const body = t.replace(/\b(?:for )?(?:collection|delivery|pick ?up|pickup|take ?away)\b.*$/i, '').replace(/\b(?:to )?(?:collect|deliver(?:ed)?)\b.*$/i, '').replace(/\b(?:at|for|by|around)\s+\d{1,2}(?:[:.]\d{2})?\s?(?:am|pm)?\b.*$/i, '');
   const items = [];
-  for (let part of body.split(/\n|,|;|\band\b|\bplus\b|&/i)) {
+  for (let part of body.split(ITEM_SPLIT)) {
     part = part.replace(ORDER_START, '').replace(/\b(please|pls|thanks|thank you|cheers)\b/gi, '').replace(/^[\s:.-]+|[\s.!]+$/g, '').trim();
     if (!part) continue;
     let quantity = 1;

@@ -4,6 +4,7 @@ import { createSender, notify } from './whatsapp/cloudApi.js';
 import { sendEmail, emailShop } from './email.js';
 import { getStore } from './stores/index.js';
 import { getOrder, updateOrder, ownsOrder } from './bot/orders.js';
+import { matchZone } from './bot/pricing.js';
 
 /*
  * Smaller "smart assistant" features from the research:
@@ -112,6 +113,8 @@ export async function orderAction(ctx, cmd, arg) {
   const o = ownOrder(ctx, arg);
   const name = o?.store_order_name || (o ? `#${o.id}` : '');
   if (!o) return ctx.reply({ type: 'text', text: "I couldn't find that order. Type *human* and our team will help." });
+  // an order already cancelled is not "being prepared" (QA round 2): say what is true
+  if (o.status === 'cancelled') return ctx.reply({ type: 'buttons', text: `Order *${name}* is already cancelled – nothing more to do.`, buttons: [{ id: 'browse', title: '🛍️ Order again' }, { id: 'human', title: '🙋 Talk to a person' }] });
   if (!CHANGEABLE.has(o.status)) return ctx.reply({ type: 'buttons', text: `Order *${name}* is already being prepared, so I can't change it here – our team can help.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
   if (cmd === 'ocxl') {
     ctx.conv.data.cancelAsk = { id: o.id, at: Date.now() }; // a typed "yes" counts as the button too (engine.js handleText)
@@ -124,6 +127,7 @@ export async function orderAction(ctx, cmd, arg) {
     return ctx.reply({ type: 'text', text: `Your order *${name}* is cancelled.${o.payment_status === 'paid' ? " As you've already paid, our team will refund you – you'll hear from us soon." : ''}` });
   }
   if (cmd === 'oaddr') {
+    if (o.fulfilment !== 'delivery') return ctx.reply({ type: 'buttons', text: `Order *${name}* is for collection, so there's no delivery address to change.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
     ctx.conv.state = 'order_addr';
     ctx.conv.data.orderAddr = o.id;
     return ctx.reply({ type: 'buttons', text: `📍 What's the new delivery address for *${name}*? (house number, street, town and postcode)`, buttons: [{ id: 'menu', title: 'Keep the old one' }] });
@@ -140,10 +144,15 @@ export function orderAddressText(ctx, text) {
   if (v.length < 8 || !/\d/.test(v)) return ctx.reply({ type: 'buttons', text: "That doesn't look like a full address. Let's try again?", buttons: [{ id: `oaddr:${id}`, title: '📍 Try again' }, { id: 'human', title: '🙋 Talk to a person' }] });
   const o = ownOrder(ctx, id);
   if (!o || !CHANGEABLE.has(o.status)) return ctx.reply({ type: 'buttons', text: "Sorry, that order can't be changed any more – our team can help.", buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
+  // the new address must be one we deliver to (QA round 2: an SW1 address was taken for an E8 order, old fee kept)
+  const zones = (ctx.tenant.settings.ordering?.deliveryZones || []).filter((z) => z && (z.postcodes?.length || z.areas?.length));
+  const zone = zones.length ? matchZone(zones, v) : null;
+  if (zones.length && !zone) return ctx.reply({ type: 'buttons', text: "Sorry – we don't deliver to that address, so I can't move the order there. Our team can help.", buttons: [{ id: `oaddr:${id}`, title: '📍 Another address' }, { id: 'human', title: '🙋 Talk to a person' }] });
+  const feeChange = zones.length && o.address && matchZone(zones, o.address) !== zone;
   getDb().prepare("UPDATE orders SET address = ?, notes = ?, updated_at = datetime('now') WHERE id = ?").run(v.slice(0, 500), [o.notes, `Address changed by the customer (was: ${o.address || '–'})`].filter(Boolean).join(' · ').slice(0, 1000), o.id);
   const name = o.store_order_name || `#${o.id}`;
-  tellTeam(ctx.tenant, `Order ${name}: new delivery address`, `New address: ${v}\nOld: ${o.address || '–'}`, ctx.rawSend);
-  return ctx.reply({ type: 'text', text: `✅ Updated – order *${name}* will go to:\n${v}\n\nOur team has been told.` });
+  tellTeam(ctx.tenant, `Order ${name}: new delivery address`, `New address: ${v}\nOld: ${o.address || '–'}${feeChange ? '\n⚠️ A different delivery zone – check the delivery fee.' : ''}`, ctx.rawSend);
+  return ctx.reply({ type: 'text', text: `✅ Updated – order *${name}* will go to:\n${v}\n\nOur team has been told.${feeChange ? " It's a different delivery area, so they'll tell you if the delivery fee changes." : ''}` });
 }
 
 // ---------- 3. frustration ----------
