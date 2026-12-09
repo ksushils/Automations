@@ -13,7 +13,7 @@ import { getConversation, saveConversation, upsertCustomer, updateCustomer } fro
 import { addToCart, removeFromCart, subtotal, money, formatCart, setItemNote, MAX_QTY } from './cart.js';
 import { starsLine, asksAboutReviews, reviewsReply } from '../socialProof.js';
 import { placeOrder, listOrders, ordersFor, sameOrderRef, paymentLabel, STATUS_TEXT, findOrderByReceipt, receiptUrl } from './orders.js';
-import { quote, validatePromo, findPromo, upcomingSlots } from './pricing.js';
+import { quote, validatePromo, findPromo, upcomingSlots, matchZone, outwardCode, partialOutward } from './pricing.js';
 import { orderingState, readyText, tipPercents, checkoutQuestions, preorderActive, preorderSlots, closedNowNote } from './ordering.js';
 import { looksLikeOrder, splitOrder, matchLines } from './quickOrder.js';
 import { findReward } from '../loyalty.js';
@@ -276,7 +276,7 @@ async function showProduct(ctx, productId) {
   if (p.image) ctx.reply({ type: 'image', url: p.image, caption });
   const variants = p.variants.filter((v) => v.available);
   if (!p.available || !variants.length) {
-    return ctx.reply({ type: 'buttons', text: p.image ? 'This item is out of stock.' : caption, buttons: [{ id: `notifyme:${p.id}`, title: "🔔 Tell me when it's back" }, { id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Ask us' }] });
+    return ctx.reply({ type: 'buttons', text: p.image ? 'This item is out of stock.' : caption, buttons: [{ id: `notifyme:${p.id}`, title: '🔔 Notify me' }, { id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Ask us' }] });
   }
   if (variants.length > 1) {
     return ctx.reply({
@@ -358,12 +358,31 @@ async function askQty(ctx) {
     if (next) { ctx.conv.data.quickQty = { productId: next.productId, quantity: next.quantity }; return chooseVariant(ctx, next.productId, next.variantId); }
     return;
   }
-  ctx.reply({
+  ctx.reply(qtyList(ctx));
+}
+/** "How many?" – each row carries the item, so a tap on an older list can't add a different item (WhatsApp QA, Dec 2026). */
+function qtyList(ctx, intro = '') {
+  const pd = ctx.conv.data.pending;
+  return {
     type: 'list',
-    text: `How many *${ctx.conv.data.pending.title}* would you like? (or type a number)`,
+    text: `${intro}How many *${pd.title}* would you like? (or type a number)`,
     button: 'Quantity',
-    sections: [{ title: 'Quantity', rows: [1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({ id: `q:${n}`, title: String(n) })) }],
-  });
+    sections: [{ title: 'Quantity', rows: [1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({ id: `q:${n}|${pd.productId}|${pd.variantId}`, title: String(n) })) }],
+  };
+}
+const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, 'a dozen': 12 };
+/** A quantity typed at "how many?": "3", "3x", "2 please", "ten", "a dozen" → the number; anything else → null. */
+export function typedQty(t) {
+  const m = String(t || '').toLowerCase().trim().match(/^(?:just |only )?(\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|dozen)\s*(?:x|×|of them|please|pls|thanks|thank you)?[.!]?$/);
+  if (!m) return null;
+  return NUM_WORDS[m[1]] ?? Number(m[1]);
+}
+/** A quantity is a whole number from 1 to 99 – 0, 500 or -5 get a clear answer instead of "Added 0 ×" (1 added). */
+function addQty(ctx, n) {
+  if (!ctx.conv.data.pending) return ctx.reply(mainMenu(ctx));
+  if (!Number.isInteger(n) || n < 1) return ctx.reply(qtyList(ctx, 'Please choose at least 1. '));
+  if (n > 99) return ctx.reply(qtyList(ctx, `The most I can add at once is 99 – for a bigger order, please talk to our team. `));
+  return addPending(ctx, n);
 }
 
 async function addPending(ctx, qty) {
@@ -745,9 +764,18 @@ async function confirmOrder(ctx) {
 function setAddress(ctx, text) {
   const address = String(text).trim().slice(0, 500);
   if (address.length < 8) return ctx.reply({ type: 'text', text: 'That address looks too short — please include your name, street, town and postcode.' });
+  const zones = ctx.S.ordering?.deliveryZones || [];
+  // zones by UK postcode and no postcode at all: ask for it, rather than "we don't deliver there"
+  const ukZones = zones.some((z) => (z.postcodes || []).some((p) => /^[A-Z]{1,2}\d?[A-Z\d]?$/i.test(String(p).replace(/\s+/g, ''))));
+  if (ukZones && !outwardCode(address) && !partialOutward(address) && !matchZone(zones, address)) {
+    return ctx.reply({ type: 'text', text: "📍 Thanks! Could you add the *postcode* (e.g. E8 1AB)? I need it to check we deliver there." });
+  }
   ctx.conv.data.checkout.address = address;
-  updateCustomer(ctx.tenant.id, ctx.conv.waId, { address });
-  ctx.customer.address = address;
+  // only an address we deliver to is kept for next time (not a question typed at this step, not one outside the zones)
+  if (!zones.length || matchZone(zones, address)) {
+    updateCustomer(ctx.tenant.id, ctx.conv.waId, { address });
+    ctx.customer.address = address;
+  }
   return nextCheckoutStep(ctx);
 }
 
@@ -756,7 +784,17 @@ function setAddress(ctx, text) {
 // "I've removed the Rhino arms", "I've updated your basket", "your cart now has 1 pepperoni" – the AI claiming a basket change
 export const FAKE_CART_CHANGE = /\b(i('ve| have)|i've now|i)\s+(just\s+)?(removed|deleted|taken (it |that |them )?(off|out)|updated|changed|reduced|adjusted|amended|added)\b|\b(cart|basket|order)\b[^.\n]{0,40}\b(has been|is now|now (has|shows|contains))\b|\bupdated (your |the )?(cart|basket|order)\b|\bi('ll| will)\s+(just\s+)?(update|change|add|remove|take|put|reduce|increase|adjust|set|bring|drop|swap|knock)\b|\b(i've|i have)\s+(set|brought|dropped|swapped|knocked)\b|\b(cart|basket)\b[^.\n]{0,30}\bwill (now )?(have|contain|show)\b/i;
 export const FAKE_BOOKING =/\b(you('| a)re (all )?(booked|confirmed|scheduled)|(appointment|booking|reservation|slot|table)\b[^.\n]{0,70}\b(is|has been|now|are)\s+(all\s+)?(set|booked|confirmed|reserved|scheduled)|i('ve| have) (booked|reserved|scheduled|confirmed)|(would you like|shall i|do you want me) to (confirm|book|reserve) (this|that|it|the|your))\b/i;
-export const OFFER_TO_BOOK = /\b(would you like|shall i|do you want me) to (book|reserve) (this|that|it|the|your|one|a)\b[^?\n]*\??/gi;
+/** Starts like a question even without a "?" ("what time do you close", "do you deliver to Croydon"). */
+const ASKS_SOMETHING = /^(how|what|whats|what's|when|where|why|do|does|did|is|are|can|could|will|would|which|who|have you|has)\b/;
+/** Delivery or collection, from what the shop offers (one or both). */
+const fulOptions = (O) => ((O?.fulfilment?.length ? O.fulfilment : ['delivery'])).filter((f) => FUL_BUTTONS[f]);
+/** "actually make it collection" / "I'll collect" / "delivery please" typed during checkout → that option, if offered. */
+function typedFulfilment(ctx, t) {
+  if (/\?\s*$/.test(t) || ASKS_SOMETHING.test(t) || t.length > 60) return null;
+  const f = /\b(collect(ion|ing)?|pick ?up|pick it up|i'?ll come (and get|for) it)\b/.test(t) ? 'pickup' : /\b(deliver(y|ed)?|bring it)\b/.test(t) ? 'delivery' : null;
+  return f && fulOptions(ctx.S.ordering).includes(f) ? f : null;
+}
+export const OFFER_TO_BOOK =/\b(would you like|shall i|do you want me) to (book|reserve) (this|that|it|the|your|one|a)\b[^?\n]*\??/gi;
 /** Someone asks to book while bookings aren't switched on: take their details for the team instead of pretending. */
 export const WANTS_BOOKING = /(^|\b(i'?d like to|i would like to|i want to|can i|could i|please|let me|i need to|want to)\s+)(book|make an? (appointment|booking)|get an appointment|reserve)\b/;
 async function makeQuote(ctx) {
@@ -1187,11 +1225,24 @@ async function handleAction(ctx, id) {
     case 'v': { const [pid, vid] = arg.split('|'); return chooseVariant(ctx, pid, vid); }
     case 'x': return extrasStep(ctx, arg);
     case 'ret': case 'rto': case 'rti': case 'rtr': case 'rtn': return returnAction(ctx, cmd, arg);
-    case 'q': return addPending(ctx, Number(arg) || 1);
+    case 'q': {
+      const [n, pid, vid] = String(arg).split('|');
+      const pd = ctx.conv.data.pending;
+      if (pid !== undefined && (!pd || String(pd.productId) !== pid || String(pd.variantId) !== vid)) {
+        return pd ? ctx.reply(qtyList(ctx, 'That list was for an earlier item. ')) : ctx.reply(mainMenu(ctx, 'That list is from an earlier message – what would you like?'));
+      }
+      return addQty(ctx, Number(n));
+    }
     case 'cart': ctx.conv.state = 'idle'; return showCart(ctx);
     case 'clear': ctx.conv.cart = []; ctx.conv.state = 'idle'; return ctx.reply(mainMenu(ctx, 'Your cart has been emptied.'));
     case 'checkout': return startCheckout(ctx);
-    case 'ful': (ctx.conv.data.checkout ||= {}).fulfilment = arg; return nextCheckoutStep(ctx);
+    case 'ful':
+      // an old or altered button: only an option the shop offers, and only with something in the basket
+      if (!ctx.conv.cart.length) return showCart(ctx);
+      if (!fulOptions(ctx.S.ordering).includes(arg)) return nextCheckoutStep(ctx);
+      (ctx.conv.data.checkout ||= {}).fulfilment = arg;
+      if (arg === 'pickup') delete ctx.conv.data.checkout.address;
+      return nextCheckoutStep(ctx);
     case 'addr':
       if (arg === 'saved' && ctx.customer.address) { (ctx.conv.data.checkout ||= {}).address = ctx.customer.address; return nextCheckoutStep(ctx); }
       ctx.conv.state = 'awaiting_address';
@@ -1202,6 +1253,7 @@ async function handleAction(ctx, id) {
       return nextCheckoutStep(ctx);
     case 'slot': {
       const slot = (ctx.conv.data.slotOptions || []).find((x) => x.id === arg);
+      if (!ctx.conv.cart.length) return showCart(ctx); // a slot tapped from an old message after the order went
       if (!slot) return nextCheckoutStep(ctx);
       (ctx.conv.data.checkout ||= {}).slot = slot;
       delete ctx.conv.data.slotOptions;
@@ -1422,8 +1474,24 @@ async function handleText(ctx, raw) {
   if (ctx.conv.state === 'order_verify' && ctx.conv.data.orderVerify && !GREETING.test(t) && !COMMANDS.has(t)) return verifyOrder(ctx, text);
   if (ctx.conv.state === 'order_verify_local' && ctx.conv.data.orderVerifyLocal && !GREETING.test(t) && !COMMANDS.has(t) && t !== 'menu') return verifyLocalOrder(ctx, text);
   if (/^(add (a )?)?notes?\b/.test(t) && !['return_note', ...VOUCHER_STATES].includes(ctx.conv.state)) { const r = itemNote(ctx, text); if (r !== false) return r; }
-  if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
-  if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
+  // typed instead of tapped at any checkout step: "collection please", "actually make it delivery"
+  if (ctx.conv.data.checkout && ctx.conv.cart.length && ['checkout_fulfilment', 'awaiting_address', 'checkout_slot', 'checkout_payment', 'checkout_confirm'].includes(ctx.conv.state)) {
+    const f = typedFulfilment(ctx, t);
+    if (f && f !== ctx.conv.data.checkout.fulfilment) {
+      ctx.conv.data.checkout.fulfilment = f;
+      if (f === 'pickup') delete ctx.conv.data.checkout.address;
+      return nextCheckoutStep(ctx);
+    }
+  }
+  // the address step takes an address – a question ("how much is delivery?", "do you deliver to Croydon?") or "talk to a
+  // person" is answered instead, and the step stays open for the address (WhatsApp QA, Dec 2026)
+  if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) {
+    const notAddress = /\?\s*$/.test(t) || ASKS_SOMETHING.test(t) || /\b(speak|talk|chat) (to|with)\b|\b(human|person|agent|staff)\b/.test(t)
+      || /^(\d{1,2}([:.]\d\d)?\s*(am|pm)|asap|as soon as possible|now|later|tonight)\b/.test(t);
+    if (!notAddress) return setAddress(ctx, text);
+  }
+  if (ctx.conv.state === 'awaiting_qty' && ctx.conv.data.pending && typedQty(t) !== null) return addQty(ctx, typedQty(t));
+  if (ctx.conv.state === 'awaiting_qty' && ctx.conv.data.pending && /^-\s*\d+$/.test(t)) return addQty(ctx, 0);
   // "checkout" / "cart" halfway through choosing toppings: the item isn't in the basket yet, so don't say "your cart is
   // empty" – finish this item first (live check, Dec 2026)
   if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && /^(checkout|check out|pay|order now|place order|cart|basket|my cart|view cart|bag)$/.test(t)) {
@@ -1487,7 +1555,22 @@ async function handleText(ctx, raw) {
       delete co.storeCode;
       return showSummary(ctx, `🎉 Code *${v.promo.code}* applied!`);
     }
-    if (O.askNote !== false && !COMMANDS.has(t) && !GREETING.test(t) && text.split(/\s+/).length >= 2 && !/^(yes|no|ok|confirm|place order)\b/.test(t)) {
+    // basket edits, questions and "thanks" are not the order note (WhatsApp QA, Dec 2026: "remove the coke" became
+    // the note and the order went out with the coke)
+    const rmLine = t.match(/^(remove|delete)\s+(\d+)$/);
+    if (rmLine) {
+      const i = Number(rmLine[2]) - 1;
+      if (!ctx.conv.cart[i]) return showSummary(ctx, `There's no item ${rmLine[2]} in your basket.`);
+      removeFromCart(ctx.conv.cart, i);
+      if (!ctx.conv.cart.length) return showCart(ctx);
+      return showSummary(ctx, '🗑️ Removed.');
+    }
+    if (cartEdit(ctx, text)) return;
+    const notNote = asksQuestion(text) || /\?\s*$/.test(t) || ASKS_SOMETHING.test(t)
+      || /\b(speak|talk|chat) (to|with)\b|\b(human|person|agent)\b/.test(t);
+    if (/^(great|thanks|thank you|cheers|cool|nice|perfect|lovely|brilliant|ok|okay|sounds good|all good)\b[\s!.]*(thanks|thank you|cheers)?[\s!.]*$/.test(t)) return showSummary(ctx, "👍 Tap *✅ Place order* when you're ready.");
+    if (/^(change|make|add|swap|replace|switch|remove|delete|take off|no\b)/.test(t) && !/^(no onions?|no sauce|no salt|no ice|no mayo|no cheese)\b/.test(t)) return showSummary(ctx, "I couldn't change that from here – type for example *remove 2* or *make the fries 3*, or tap *✏️ Edit cart* below.");
+    if (!notNote && O.askNote !== false && !COMMANDS.has(t) && !GREETING.test(t) && text.split(/\s+/).length >= 2 && !/^(yes|no|ok|confirm|place order)\b/.test(t)) {
       co.note = text.slice(0, 300);
       return showSummary(ctx, '📝 Note added.');
     }

@@ -46,7 +46,7 @@ test('a question while choosing extras leaves the step; a topping name still pic
   assert.notEqual(getConversation(t.id, wa).state, 'choosing_extras');
   await say(t, wa, { action: 'v:mug|mug' });
   r = await say(t, wa, 'deep pan');
-  assert.ok(ids(r).includes('q:1'), 'typed choice still works');
+  assert.ok(ids(r).some((x) => x.startsWith('q:1|')), 'typed choice still works');
 });
 
 test('a takeaway that never mentions bookings: no "I\'ll pass your request" for a table', async () => {

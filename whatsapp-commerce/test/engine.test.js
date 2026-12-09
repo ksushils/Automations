@@ -22,7 +22,7 @@ test('full order: browse → category → variant → qty → delivery → addre
   r = await say(t, wa, { action: 'p:tee' });
   assert.deepEqual(ids(r), ['v:tee|tee-s', 'v:tee|tee-l']);
   r = await say(t, wa, { action: 'v:tee|tee-l' });
-  assert.ok(ids(r).includes('q:2'));
+  assert.ok(ids(r).some((x) => x.startsWith('q:2|')));
   r = await say(t, wa, '2'); // typed quantity
   assert.match(r[0].text, /Added 2 × Classic Tee \(Large\)/);
   assert.match(r[0].text, /£32\.00/);

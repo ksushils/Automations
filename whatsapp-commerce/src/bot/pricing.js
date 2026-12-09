@@ -1,6 +1,6 @@
 import { getDb } from '../db.js';
 import { subtotal } from './cart.js';
-import { serviceCharge, serviceLabel, tipAmount, closedOn } from './ordering.js';
+import { serviceCharge, serviceLabel, tipAmount, closedOn, parseHours } from './ordering.js';
 import { findReward } from '../loyalty.js';
 import { findVoucher, checkReferral } from '../rewards.js';
 
@@ -11,6 +11,12 @@ const UK_POSTCODE = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*\d[A-Z]{2}\b/i;
 
 export function outwardCode(address) {
   const m = String(address || '').toUpperCase().match(UK_POSTCODE);
+  return m ? m[1] : null;
+}
+
+/** A UK district written on its own at the end ("London E14", "Hackney E8.") – null otherwise. */
+export function partialOutward(address) {
+  const m = String(address || '').toUpperCase().match(/\b([A-Z]{1,2}\d[A-Z\d]?)\s*[.,!]?\s*$/);
   return m ? m[1] : null;
 }
 
@@ -28,7 +34,8 @@ function prefixMatches(prefix, outward, address) {
 
 /** zones: [{name, postcodes:["SW1","SE","Croydon"], fee, minOrder}] → matching zone or null */
 export function matchZone(zones, address) {
-  const outward = outwardCode(address);
+  // "22 Westferry Road, London E14" (no second half): use E14 as the district, so it can't match "E1" by substring
+  const outward = outwardCode(address) || partialOutward(address);
   return (zones || []).find((z) => (z.postcodes || z.areas || []).some((p) => prefixMatches(p, outward, address))) || null;
 }
 
@@ -126,6 +133,13 @@ function zonedParts(date, timeZone) {
  * slots config: { enabled, days: 3, times: ["10:00-12:00", "14:00-16:00"], leadHours: 2, closedDays: [0] (0 = Sunday) }
  * Returns up to `max` upcoming slots: [{ id: "2026-11-05|14:00-16:00", label: "Thu 5 Nov · 14:00–16:00" }]
  */
+/** Inside the ordering hours at this minute of this weekday (0 = Sunday)? Counts a late night running past midnight. */
+const HOUR_DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+export function openAtMinute(hours, dow, minute) {
+  const today = parseHours(hours[HOUR_DAYS[dow]]);
+  const yesterday = parseHours(hours[HOUR_DAYS[(dow + 6) % 7]]);
+  return today.some(([s, e]) => minute >= s && minute < e) || yesterday.some(([, e]) => e > 1440 && minute < e - 1440);
+}
 export function upcomingSlots(slotsCfg, { now = new Date(), timeZone = 'Europe/London', max = 10, ordering = null } = {}) {
   const cfg = slotsCfg || {};
   if (!cfg.enabled || !cfg.times?.length) return [];
@@ -147,6 +161,7 @@ export function upcomingSlots(slotsCfg, { now = new Date(), timeZone = 'Europe/L
       const [hh, mm] = start.split(':').map(Number);
       const startMin = hh * 60 + (mm || 0);
       if (i * 1440 + startMin < nowMinutes + lead) continue;
+      if (ordering?.hours?.enabled && !openAtMinute(ordering.hours, dow, startMin)) continue; // never a slot while closed
       out.push({ id: `${ymd}|${t}`, label: `${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : label} · ${String(t).replace('-', '–')}` });
       if (out.length >= max) break;
     }

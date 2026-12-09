@@ -37,7 +37,7 @@ test('extras: chosen in the chat, priced into the line, different extras = a dif
   r = await say(t, wa, { action: 'x:0:0' });
   assert.match(textOf(r), /Added: Extra cheese ✓/);
   r = await say(t, wa, { action: 'x:done' });
-  assert.ok(ids(r).includes('q:2'), 'then the quantity');
+  assert.ok(ids(r).some((x) => x.startsWith('q:2|')), 'then the quantity');
   await say(t, wa, { action: 'q:2' });
   let cart = getConversation(t.id, wa).cart;
   assert.equal(cart[0].title, 'Classic Tee (Large) + Extra cheese');
@@ -46,7 +46,7 @@ test('extras: chosen in the chat, priced into the line, different extras = a dif
   // typed this time, two at once (max 2 → straight to the quantity)
   await say(t, wa, { action: 'v:tee|tee-l' });
   r = await say(t, wa, 'jalapenos and olives');
-  assert.ok(ids(r).includes('q:1'));
+  assert.ok(ids(r).some((x) => x.startsWith('q:1|')));
   await say(t, wa, { action: 'q:1' });
   cart = getConversation(t.id, wa).cart;
   assert.equal(cart.length, 2, 'a separate line');
@@ -68,7 +68,7 @@ test('extras: a required choice must be made', async () => {
   r = await say(t, wa, 'no thanks');
   assert.ok(!ids(r).some((x) => x.startsWith('q:')), 'not without a side');
   r = await say(t, wa, { action: 'x:0:1' });
-  assert.ok(ids(r).includes('q:1'));
+  assert.ok(ids(r).some((x) => x.startsWith('q:1|')));
   await say(t, wa, { action: 'q:1' });
   assert.equal(getConversation(t.id, wa).cart[0].title, 'White Mug + Salad');
   assert.equal(getConversation(t.id, wa).cart[0].price, 8.5, 'a free choice costs nothing');

@@ -4,6 +4,7 @@ import { getConversation, saveConversation } from './bot/state.js';
 import { createSender, notify, inServiceWindow } from './whatsapp/cloudApi.js';
 import { config } from './config.js';
 import { formatCart } from './bot/cart.js';
+import { orderingState } from './bot/ordering.js';
 import { dueJobs, markJobDone } from './bot/flows.js';
 import { runCampaign } from './campaigns.js';
 import { resumeFlow } from './bot/engine.js';
@@ -56,6 +57,7 @@ export async function runAbandonedCartReminders(now = Date.now()) {
     const tenant = getTenant(row.tenant_id);
     const minutes = Number(tenant?.settings.notifications?.abandonedCartMinutes) || 0;
     if (!tenant?.active || !minutes) continue;
+    if (!orderingState(tenant.settings).ok) continue; // paused or closed (no pre-orders): no "ready to complete your order?" now
     if (now - Date.parse(row.updated_at + 'Z') < minutes * 60000) continue;
     if (!inServiceWindow(row.tenant_id, row.wa_id)) continue; // only free-form inside the 24h window
     const conv = getConversation(row.tenant_id, row.wa_id);

@@ -1,5 +1,5 @@
 import { getDb, json } from '../db.js';
-import { bumpUsage, updateTenantSettings } from '../tenants.js';
+import { bumpUsage, updateTenantSettings, getTenant } from '../tenants.js';
 import { money } from './cart.js';
 import { quote } from './pricing.js';
 import { config } from '../config.js';
@@ -45,7 +45,23 @@ function adjustManualStock(tenant, items) {
   return low;
 }
 
-export const receiptUrl = (order) => (order?.receipt_token ? `${config.publicUrl}/r/${order.receipt_token}` : null);
+/** A cancelled order on the built-in catalogue: put its stock back (WhatsApp QA, Dec 2026: 5 → 3, still 3 after cancel). */
+export function restockManual(tenant, items) {
+  if (tenant?.settings?.store?.type !== 'manual') return;
+  const products = structuredClone(tenant.settings.store?.manual?.products || []);
+  let changed = false;
+  for (const i of Array.isArray(items) ? items : json(items, [])) {
+    const p = products.find((x) => String(x.id) === String(i.productId));
+    const v = p?.variants?.find((x) => String(x.id) === String(i.variantId));
+    const holder = v && v.stock !== undefined && v.stock !== '' && v.stock !== null ? v : p;
+    if (!p || holder.stock === undefined || holder.stock === '' || holder.stock === null) continue;
+    holder.stock = Number(holder.stock) + Number(i.quantity || 0);
+    changed = true;
+  }
+  if (changed) updateTenantSettings(tenant.id, { store: { manual: { products } } });
+}
+
+export const receiptUrl =(order) => (order?.receipt_token ? `${config.publicUrl}/r/${order.receipt_token}` : null);
 
 /**
  * Create the order in the connected store + our own DB, notify staff, clear the cart.
@@ -107,7 +123,10 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
 
   let checkoutUrl = result.checkoutUrl;
   const stripe = S.payments?.stripe;
-  if (!checkoutUrl && paymentMethod === 'payment_link' && stripe?.secretKey) {
+  // the order is already saved (and stock taken): a Stripe error must not throw now, or "Try again" makes a second
+  // order with the basket still full (WhatsApp QA, Dec 2026) – keep the order and the team sends a link by hand
+  let payLinkFailed = false;
+  if (!checkoutUrl && paymentMethod === 'payment_link' && stripe?.secretKey) try {
     const session = await createCheckoutSession({
       secretKey: stripe.secretKey,
       amount: total,
@@ -120,6 +139,10 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
     });
     checkoutUrl = session.url;
     d.prepare('UPDATE orders SET stripe_session_id = ? WHERE id = ?').run(session.id, localId);
+  } catch (e) {
+    console.error(`[stripe] tenant=${tenant.id} order=${localId}`, e.message);
+    payLinkFailed = true;
+    d.prepare("UPDATE orders SET notes = TRIM(COALESCE(notes, '') || char(10) || ?) WHERE id = ?").run('⚠️ The payment link could not be created – please send the customer one.', localId);
   }
   if (!checkoutUrl && paymentMethod === 'payment_link' && S.ordering.paymentLinkUrl) checkoutUrl = fillLink(S.ordering.paymentLinkUrl, { total, order: ref });
   if (checkoutUrl !== result.checkoutUrl) d.prepare('UPDATE orders SET checkout_url = ? WHERE id = ?').run(checkoutUrl, localId);
@@ -127,7 +150,10 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   bumpUsage(tenant.id, 'orders');
   conv.cart = [];
   conv.state = 'idle';
-  conv.data = { lastOrderId: localId, greeted: true };
+  // only the checkout is cleared: the chat keeps "already greeted / told it's an AI", where they came from (UTM), linked
+  // website orders and facts (it used to wipe everything – WhatsApp QA, Dec 2026)
+  const { checkout: _co, pending: _p, slotOptions: _s, reminded: _r, lastList: _l, ...keep } = conv.data || {};
+  conv.data = { ...keep, lastOrderId: localId, greeted: true };
 
   const order = getOrder(tenant.id, localId);
   const lines = [
@@ -148,6 +174,8 @@ export async function placeOrder({ tenant, store, conv, customer, fulfilment, pa
   } else if (paymentMethod === 'payment_link' && checkoutUrl) {
     const trust = payTrustLine({ stripe: !result.checkoutUrl && !!stripe?.secretKey, store: store.type });
     messages.push({ type: 'cta', text: `✅ Order *${ref}* created!\n\n${summary}\n\nTap *Pay now* to pay. Your order is confirmed as soon as payment is received.\n${trust}`, buttonText: 'Pay now', url: checkoutUrl });
+  } else if (paymentMethod === 'payment_link') {
+    messages.push({ type: 'text', text: `✅ Order *${ref}* received!\n\n${summary}\n\n${payLinkFailed ? "We couldn't create your payment link just now, so our team will send it to you here shortly." : 'Our team will send you a payment link here shortly.'} Your order is confirmed once it's paid.${receipt}` });
   } else if (paymentMethod === 'bank_transfer') {
     messages.push({ type: 'text', text: `✅ Order *${ref}* received!\n\n${summary}\n\nPlease transfer *${money(total, sym)}* to:\n${S.ordering.bankDetails || '(bank details will be sent by our team)'}\nReference: *${ref}*\n\nReply here with a screenshot once paid.${receipt}` });
   } else {
@@ -222,6 +250,7 @@ export function updateOrder(tenantId, id, { status, payment_status, notes }) {
   getDb()
     .prepare(`UPDATE orders SET status = ?, payment_status = ?, notes = ?, paid_at = CASE WHEN ? THEN datetime('now') ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
     .run(status ?? o.status, payment_status ?? o.payment_status, notes ?? o.notes, paidNow ? 1 : 0, id);
+  if (status === 'cancelled' && o.status !== 'cancelled') { try { restockManual(getTenant(tenantId), o.items); } catch (e) { console.warn('[restock]', e.message); } }
   const after = getOrder(tenantId, id);
   if (!counts(o) && counts(after)) {
     afterOrderChange(tenantId, after.wa_id); // a stamp-card stamp: maybe a full card
