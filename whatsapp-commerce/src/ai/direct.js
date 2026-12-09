@@ -95,8 +95,14 @@ export function stripNarration(answer) {
   const paras = String(answer || '').split(/\n\s*\n/);
   let i = 0;
   while (i < paras.length - 1 && NARRATION.test(paras[i].trim())) i++;
-  return i ? paras.slice(i).join('\n\n') : String(answer || '');
+  return stripAiNote(i ? paras.slice(i).join('\n\n') : String(answer || ''));
 }
+/**
+ * The "🤖 I'm … an automated assistant" line is added once, on the first reply (src/bot/engine.js). The model saw it in
+ * the chat history and copied it into later replies (live check, Dec 2026): drop it from history and from replies.
+ */
+const AI_NOTE = /[ \t]*🤖?\s*_?I'm [^\n]{0,80}?, an automated assistant[^\n]*?(?:talk to a person\.?_?|$)/gimu;
+export const stripAiNote = (s) => String(s || '').replace(AI_NOTE, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
 /** The model for a shop's customer replies: its own choice, else the better model (Managed plan always; other plans
  *  for the hard questions, unless settings.ai.smartModel is false), else the default. */
@@ -137,7 +143,7 @@ function history(tenantId, waId, currentText, limit = 12) {
   const out = [];
   for (const r of rows) {
     const b = json(r.body, {});
-    const text = r.direction === 'in' ? String(b.text || '').replace(/^\[say:(.*)\]$/s, '$1') : toPlainText(b);
+    const text = r.direction === 'in' ? String(b.text || '').replace(/^\[say:(.*)\]$/s, '$1') : stripAiNote(toPlainText(b));
     if (!text || /^\[(form|cart|template)/.test(text)) continue;
     out.push({ role: r.direction === 'in' ? 'user' : 'assistant', content: String(text).slice(0, 600) });
   }

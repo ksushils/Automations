@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeTenant, say } from './helpers.js';
+import { makeTenant, say, ids } from './helpers.js';
+import { stripAiNote, stripNarration } from '../src/ai/direct.js';
+import { checkClaims, SAFE_LINE } from '../src/ai/claims.js';
+import { buildPrompt } from '../src/dify/provision.js';
+import { getTenant } from '../src/tenants.js';
 import { getConversation } from '../src/bot/state.js';
 import { extractChoices, FAKE_BOOKING, OFFER_TO_BOOK } from '../src/bot/engine.js';
 
@@ -36,4 +40,38 @@ test('"Would you like to book this?" after a price question keeps the answer and
   const OFFER = OFFER_TO_BOOK;
   assert.doesNotMatch('A beard trim is £9.50. Would you like to book this?'.replace(OFFER, ''), FAKE_BOOKING);
   assert.match("You're all booked in for 3pm. Would you like to book another?".replace(OFFER, ''), FAKE_BOOKING, 'a real claim still counts');
+});
+
+test('the "I\'m … an automated assistant" line the model copies from the history is taken out of later replies', () => {
+  const copied = "Free parking is behind the shop. 🤖 _I'm Spice Q Indian Restaurant assistant, an automated assistant (AI). Type *human* any time to talk to a person._";
+  assert.equal(stripAiNote(copied), 'Free parking is behind the shop.');
+  assert.equal(stripNarration("We open at 5pm.\n\n🤖 _I'm Zufa assistant, an automated assistant (AI). Type *human* any time to talk to a person._"), 'We open at 5pm.');
+  assert.equal(stripAiNote("I'm happy to help with that!"), "I'm happy to help with that!");
+});
+
+test('the "not certain" line goes before a closing question that ends with an emoji, not after it', async () => {
+  const ask = async () => JSON.stringify({ results: ['NOT_MENTIONED'] });
+  const r = await checkClaims('We have free parking behind the shop. Would you like me to pass your question on? 😊', 'Indian restaurant in Kippax.', { ask });
+  assert.ok(r.answer.endsWith('Would you like me to pass your question on? 😊'), r.answer);
+  assert.ok(r.answer.includes(SAFE_LINE));
+});
+
+test('"checkout" or "what\'s my total" while choosing toppings: finish the item first / answer, never "cart is empty"', async () => {
+  const t = makeTenant({ ordering: { extras: [{ name: 'Crust', min: 1, max: 1, options: ['Thin', 'Deep pan'], products: ['mug'] }] } });
+  const wa = '447700950001';
+  await say(t, wa, { action: 'v:mug|mug' });
+  let r = await say(t, wa, 'checkout');
+  assert.doesNotMatch(textOf(r), /cart is empty/);
+  assert.match(textOf(r), /finish your/);
+  assert.equal(getConversation(t.id, wa).state, 'choosing_extras');
+  r = await say(t, wa, "what's my total");
+  assert.doesNotMatch(textOf(r), /didn't catch that/);
+  r = await say(t, wa, { action: 'v:mug|mug' });
+  r = await say(t, wa, 'thin');
+  assert.ok(ids(r).length, 'a typed option still picks it');
+});
+
+test('the prompt tells the AI to ask which one when "it" could mean several options', () => {
+  const t = makeTenant();
+  assert.match(buildPrompt(getTenant(t.id)), /ask which one they mean/);
 });

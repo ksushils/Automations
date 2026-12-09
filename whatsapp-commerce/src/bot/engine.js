@@ -1424,11 +1424,21 @@ async function handleText(ctx, raw) {
   if (/^(add (a )?)?notes?\b/.test(t) && !['return_note', ...VOUCHER_STATES].includes(ctx.conv.state)) { const r = itemNote(ctx, text); if (r !== false) return r; }
   if (ctx.conv.state === 'awaiting_address' && !GREETING.test(t) && !COMMANDS.has(t) && !/^(order status|track|remove \d+)/.test(t)) return setAddress(ctx, text);
   if (ctx.conv.state === 'awaiting_qty' && /^\d{1,2}$/.test(t)) return addPending(ctx, Number(t));
+  // "checkout" / "cart" halfway through choosing toppings: the item isn't in the basket yet, so don't say "your cart is
+  // empty" – finish this item first (live check, Dec 2026)
+  if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && /^(checkout|check out|pay|order now|place order|cart|basket|my cart|view cart|bag)$/.test(t)) {
+    const pd = ctx.conv.data.pending;
+    const g = pd.groups[pd.gi];
+    if (g) {
+      const m = groupMessage(g, pd.gi, pd.extras, { sym: ctx.S.business.currencySymbol || '£', title: pd.title });
+      return ctx.reply({ ...m, text: `First let's finish your *${pd.title}* – it goes in your basket once you've chosen 👇\n\n${m.text}` });
+    }
+  }
   if (ctx.conv.state === 'choosing_extras' && ctx.conv.data.pending?.groups && !COMMANDS.has(t)) {
     // a question or something else entirely ("who won the football?", "what's in my basket?") leaves the step and is
     // answered; the option buttons above still work (Grok QA, Dec 2026: stuck on "didn't catch that" twice)
     const g = ctx.conv.data.pending.groups[ctx.conv.data.pending.gi];
-    const other = g && !typedExtras(g, text) && (asksQuestion(text) || t.split(/\s+/).length >= 4 || /\b(basket|cart|menu|order status|track)\b/.test(t));
+    const other = g && !typedExtras(g, text) && (asksQuestion(text) || t.split(/\s+/).length >= 4 || /\b(basket|cart|menu|order status|track|total|how much)\b/.test(t) || /^(what|whats|what's|how|when|where|why|do|does|is|are|can)\b/.test(t));
     if (other) ctx.conv.state = 'idle';
     else return extrasStep(ctx, null, text);
   }
