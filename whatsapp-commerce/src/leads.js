@@ -173,7 +173,9 @@ export async function leadText(ctx, text) {
   const step = String(ctx.conv.state || '').replace('lead_', '');
   if (!lead || !LEAD_STATES.has(ctx.conv.state)) return false;
   const v = String(text || '').trim();
-  const looksLikeQuestion = /\?\s*$/.test(v) || (v.split(/\s+/).length >= 6 && step !== 'msg');
+  // "do you have vegan options" (no question mark) is a question too – unless it carries a number or an email
+  const qWords = /^(do|does|did|is|are|was|can|could|will|would|what|what'?s|whats|how|when|where|why|which|who|have|has|any|should)\b/i.test(v) && v.split(/\s+/).length >= 3 && !/\d{4}|@/.test(v);
+  const looksLikeQuestion = /\?\s*$/.test(v) || qWords || (v.split(/\s+/).length >= 6 && step !== 'msg');
   // details typed into a sentence ("my email is sam@x.com", "sure – 07700 900123") count, whichever step we're on
   const inText = contactIn(v.replace(/\?\s*$/, ''));
   if (inText?.email && !lead.email) { lead.email = inText.email.toLowerCase(); lead.done = [...new Set([...(lead.done || []), 'email'])]; }

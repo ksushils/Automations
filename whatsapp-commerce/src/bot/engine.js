@@ -756,6 +756,7 @@ function setAddress(ctx, text) {
 // "I've removed the Rhino arms", "I've updated your basket", "your cart now has 1 pepperoni" – the AI claiming a basket change
 export const FAKE_CART_CHANGE = /\b(i('ve| have)|i've now|i)\s+(just\s+)?(removed|deleted|taken (it |that |them )?(off|out)|updated|changed|reduced|adjusted|amended|added)\b|\b(cart|basket|order)\b[^.\n]{0,40}\b(has been|is now|now (has|shows|contains))\b|\bupdated (your |the )?(cart|basket|order)\b|\bi('ll| will)\s+(just\s+)?(update|change|add|remove|take|put|reduce|increase|adjust|set|bring|drop|swap|knock)\b|\b(i've|i have)\s+(set|brought|dropped|swapped|knocked)\b|\b(cart|basket)\b[^.\n]{0,30}\bwill (now )?(have|contain|show)\b/i;
 export const FAKE_BOOKING =/\b(you('| a)re (all )?(booked|confirmed|scheduled)|(appointment|booking|reservation|slot|table)\b[^.\n]{0,70}\b(is|has been|now|are)\s+(all\s+)?(set|booked|confirmed|reserved|scheduled)|i('ve| have) (booked|reserved|scheduled|confirmed)|(would you like|shall i|do you want me) to (confirm|book|reserve) (this|that|it|the|your))\b/i;
+export const OFFER_TO_BOOK = /\b(would you like|shall i|do you want me) to (book|reserve) (this|that|it|the|your|one|a)\b[^?\n]*\??/gi;
 /** Someone asks to book while bookings aren't switched on: take their details for the team instead of pretending. */
 export const WANTS_BOOKING = /(^|\b(i'?d like to|i would like to|i want to|can i|could i|please|let me|i need to|want to)\s+)(book|make an? (appointment|booking)|get an appointment|reserve)\b/;
 async function makeQuote(ctx) {
@@ -915,6 +916,9 @@ export function extractShow(answer, sections = []) {
 export function extractChoices(answer) {
   // the model sometimes writes its own buttons: a last line like "[ Yes ] [ No ]" → real buttons
   const br = String(answer || '').match(/\n\s*((?:\[\s*[^\[\]\n]{1,30}?\s*\]\s*){2,4})$/);
+  // …or "[ Yes, check stock | No, thanks ]" (pipes inside one bracket, without the CHOICES: label)
+  const piped = br ? null : String(answer || '').match(/\n?[ \t]*\[\s*([^\[\]\n|]{1,30}(?:\|[^\[\]\n|]{1,30}){1,3})\]\s*$/);
+  if (piped && !/^\s*CHOICES?:/i.test(piped[1])) answer = `${String(answer).slice(0, piped.index)}\n[CHOICES: ${piped[1]}]`;
   if (br && !/\[CHOICES?:/i.test(br[1])) answer = `${String(answer).slice(0, br.index)}\n[CHOICES: ${[...br[1].matchAll(/\[\s*([^\]]+?)\s*\]/g)].map((x) => x[1]).join(' | ')}]`;
   const m = String(answer || '').match(/\n*\s*\[CHOICES?:\s*([^\]]*)\]\s*$/i);
   if (!m) return { text: String(answer || '').replace(/\[CHOICES?:[^\]]*\]/gi, '').trim(), choices: [] };
@@ -1971,6 +1975,11 @@ async function askDirect(ctx, text) {
     return ctx.reply({ type: 'buttons', text: "I haven't placed an order – your basket is empty. Tell me what you'd like, or browse the menu.", buttons: [{ id: 'browse', title: '🛍️ Browse' }, { id: 'human', title: '🙋 Talk to a person' }] });
   }
   if (FAKE_BOOKING.test(plain) && !ctx.conv.humanHandover) {
+    // only an offer ("Would you like to book this?") with a real calendar: keep the answer and add a Book now button –
+    // they may only have asked a price, so don't jump into the booking flow
+    if (bookingsEnabled(ctx.S) && !FAKE_BOOKING.test(plain.replace(OFFER_TO_BOOK, ''))) {
+      return ctx.reply(H({ type: 'buttons', text: plain, buttons: [{ id: 'bstart', title: '📅 Book now' }, { id: 'menu', title: 'Not now' }] }));
+    }
     // never let a made-up "you're booked" stand: show the real calendar, or take their details for the team
     if (bookingsEnabled(ctx.S)) { ctx.reply({ type: 'text', text: "Let's find you a real time – pick one below. 🙂" }); return bookingAction(ctx, 'bstart'); }
     return appointmentRequest(ctx);
