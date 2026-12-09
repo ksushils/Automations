@@ -187,7 +187,7 @@ export function reportText(r, shopName) {
 
 // ---------- questions the assistant couldn't answer ----------
 
-const UNSURE = /\b(i'?m not (sure|certain)|i (do not|don'?t) (know|have (that|this|any|specific|the) (info|information|details))|i couldn'?t find|i could not find|no (specific )?information (about|on)|check with (the|our) team|(isn'?t|is not) (mentioned|listed|covered)|i (can'?t|cannot) (confirm|find))\b/i;
+const UNSURE = /\b(i'?m not (sure|certain)|i (do not|don'?t) (know|have (that|this|any|specific|the) (info|information|details))|i couldn'?t find|i could not find|no (specific )?information (about|on)|check with (the|our) team|(isn'?t|is not) (mentioned|listed|covered)|i (can'?t|cannot) (confirm|find|see))\b/i;
 
 export function isUnsure(answer) { return UNSURE.test(String(answer || '')); }
 

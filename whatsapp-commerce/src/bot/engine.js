@@ -2082,7 +2082,9 @@ async function askDirect(ctx, text) {
     if (ctx.conv.data.memTurns % 4 === 2) extractMemory(ctx.tenant, ctx.conv.waId).then((f) => f?.length && rememberFacts(ctx.tenant.id, ctx.conv.waId, f)).catch(() => {});
   }
   const named = await namedProducts(ctx, plain, products);
-  const shown = named.length ? named : /view products/i.test(plain) || S_agent(ctx) ? products : [];
+  // "I can't see gift vouchers" with search hits for "card" (servo program cards): an unsure answer shows no products
+  // unless it named them (live check, Dec 2026)
+  const shown = named.length ? named : (/view products/i.test(plain) || S_agent(ctx)) && !isUnsure(plain) ? products : [];
   const say = shown.length ? plain : plain.replace(/\n*\s*Tap \*?View products\*? below to order\s*👇?[.!]?/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
   if (!shown.length && !ctx.conv.humanHandover && (offersPerson(say) || /\b(check|ask|confirm) (this |that |it )?with (the|our) team\b/i.test(say))) {
     ctx.conv.data.unsureRun = 0;

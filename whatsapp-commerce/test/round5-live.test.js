@@ -76,3 +76,11 @@ test('the prompt tells the AI to ask which one when "it" could mean several opti
   const t = makeTenant();
   assert.match(buildPrompt(getTenant(t.id)), /ask which one they mean/);
 });
+
+test('"I can\'t see gift vouchers…" counts as unsure (no product list under it); the prompt forbids invented names', async () => {
+  const { isUnsure } = await import('../src/insights.js');
+  assert.ok(isUnsure("I can't see gift vouchers in our information – the team can tell you if they do them."));
+  assert.ok(!isUnsure('Yes, we have three drift cars under £300.'));
+  const t = makeTenant();
+  assert.match(buildPrompt(getTenant(t.id)), /Never invent or guess a name/);
+});
