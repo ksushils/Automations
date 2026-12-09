@@ -60,6 +60,8 @@ export async function runAbandonedCartReminders(now = Date.now()) {
     if (!orderingState(tenant.settings).ok) continue; // paused or closed (no pre-orders): no "ready to complete your order?" now
     if (now - Date.parse(row.updated_at + 'Z') < minutes * 60000) continue;
     if (!inServiceWindow(row.tenant_id, row.wa_id)) continue; // only free-form inside the 24h window
+    // they said STOP: no "you left items in your cart" nudge either (QA round 3: it came straight after the STOP reply)
+    if (getDb().prepare('SELECT status FROM consents WHERE tenant_id = ? AND wa_id = ? ORDER BY id DESC LIMIT 1').get(row.tenant_id, row.wa_id)?.status === 'withdrawn') continue;
     const conv = getConversation(row.tenant_id, row.wa_id);
     const r = await guarded(tenant, row.wa_id, 'abandoned_cart', `cart:${row.wa_id}:${row.updated_at}`, () => createSender(tenant)(row.wa_id, {
       type: 'buttons',
@@ -132,6 +134,7 @@ export async function runPaymentReminders(now = Date.now()) {
     const tenant = getTenant(o.tenant_id);
     const minutes = Number(tenant?.settings.ordering?.paymentReminderMinutes) || 0;
     if (!tenant?.active || !minutes || now - Date.parse(o.created_at + 'Z') < minutes * 60000) continue;
+    if (String(o.notes || '').includes('[payment proof received')) continue; // they sent the transfer screenshot: the team checks it, no "we haven't received payment" (QA round 3)
     const decided = () => getDb().prepare("UPDATE orders SET reminded_at = datetime('now') WHERE id = ?").run(o.id);
     const sym = tenant.settings.business.currencySymbol || '£';
     const tpl = tenant.settings.notifications?.templates?.paymentReminder;

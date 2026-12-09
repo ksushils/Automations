@@ -68,3 +68,34 @@ test('a referral thank-you code does not empty the stamp card', () => {
   getDb().prepare("INSERT OR REPLACE INTO kv (key, value) VALUES (?, '1')").run(`refreward:${t.id}:${ann}:THANKS-ABCDEF`);
   assert.equal(stampsFor(tt, ann).have, 2, 'still 2 of 3');
 });
+
+test('returns: a cancelled order and someone else\'s order number are refused; "where is my food" shows the order', async () => {
+  const t = makeTenant();
+  const wa = '447700963010';
+  const ins = (who, ref, status) => Number(getDb().prepare("INSERT INTO orders (tenant_id, wa_id, store_order_name, status, payment_status, payment_method, fulfilment, items, subtotal, currency) VALUES (?, ?, ?, ?, 'unpaid', 'cod', 'delivery', ?, 10, 'GBP')")
+    .run(t.id, who, ref, status, JSON.stringify([{ title: 'White Mug', quantity: 1 }])).lastInsertRowid);
+  const cancelled = ins(wa, 'WA-31', 'cancelled');
+  ins('447700963099', 'WA-32', 'delivered');
+  await say(t, wa, 'hi');
+  let r = await say(t, wa, { action: `rto:${cancelled}` });
+  assert.match(textOf(r), /was cancelled, so there's nothing to return/);
+  await say(t, wa, { action: 'rto:other' });
+  r = await say(t, wa, 'WA-32');
+  assert.match(textOf(r), /can't find order \*WA-32\*/);
+  assert.ok(!getDb().prepare("SELECT name FROM sqlite_master WHERE name = 'return_requests'").get() || getDb().prepare('SELECT COUNT(*) AS n FROM return_requests WHERE tenant_id = ?').get(t.id).n === 0);
+  ins(wa, 'WA-33', 'out_for_delivery');
+  r = await say(t, wa, 'where is my food');
+  assert.match(textOf(r), /WA-33/);
+});
+
+test('no payment reminder once the transfer screenshot is in', async () => {
+  const { runPaymentReminders } = await import('../src/jobs.js');
+  const t = makeTenant({ whatsapp: { phoneNumberId: 'P', accessToken: 'tok' }, ordering: { paymentReminderMinutes: 30 } });
+  getDb().prepare("INSERT INTO orders (tenant_id, wa_id, store_order_name, payment_method, items, subtotal, notes, created_at) VALUES (?, '447700963020', 'WA-P', 'bank_transfer', '[]', 12, '[payment proof received 2026-12-09]', datetime('now', '-2 hours'))").run(t.id);
+  getDb().prepare("INSERT INTO customers (tenant_id, wa_id, last_inbound_at) VALUES (?, '447700963020', datetime('now', '-1 hour'))").run(t.id);
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, opts) => { sent.push(JSON.parse(opts.body)); return new Response('{}', { status: 200 }); };
+  try { await runPaymentReminders(); } finally { globalThis.fetch = realFetch; }
+  assert.equal(sent.filter((m) => m.to === '447700963020').length, 0);
+});

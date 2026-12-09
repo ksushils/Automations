@@ -110,11 +110,11 @@ test('returns: "WA-8" is accepted as an order number and goes to the item step',
   await say(t, wa, { action: 'rto:other' });
   let r = await say(t, wa, 'WA-8');
   assert.deepEqual(ids(r), ['rti:0', 'rti:1', 'rti:all']);
-  // not one of theirs: still recorded by number (one digit is enough)
+  // someone else's order: refused, without saying whose it is (QA round 3)
   const wa2 = 'web:visitorRETURN2';
   await say(t, wa2, 'return');
   r = await say(t, wa2, '#8');
-  assert.ok(ids(r).includes('rtr:damaged'));
+  assert.match(textOf(r), /can't find order/); assert.ok(!ids(r).includes('rtr:damaged'));
 });
 
 test('quick order: items with extras go through the extras step, keeping the quantity', async () => {

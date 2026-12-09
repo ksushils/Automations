@@ -121,6 +121,10 @@ export function returnAction(ctx, cmd, arg) {
     if (arg === 'other') { ctx.conv.state = 'return_ref'; return ctx.reply({ type: 'buttons', text: "What's the order number? It's on your receipt (for example *WA-12*).", buttons: [{ id: 'menu', title: 'Cancel' }] }); }
     const o = getOrder(ctx.tenant.id, Number(arg));
     if (!ownsOrder(ctx.conv, o)) return ctx.reply({ type: 'text', text: "I couldn't find that order. Type *human* and our team will help." });
+    // nothing to send back yet (QA round 3: a cancelled order and a just-placed one both became return requests)
+    const ref = o.store_order_name || '#' + o.id;
+    if (o.status === 'cancelled') { ctx.conv.state = 'idle'; return ctx.reply({ type: 'buttons', text: `Order *${ref}* was cancelled, so there's nothing to return.${o.payment_status === 'paid' ? ' If you paid for it, our team will sort the refund – tap below.' : ''}`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: '🏠 Menu' }] }); }
+    if (['new', 'confirmed', 'preparing'].includes(o.status)) { ctx.conv.state = 'idle'; return ctx.reply({ type: 'buttons', text: `Order *${ref}* hasn't reached you yet, so it can't be returned. Want to change or cancel it instead?`, buttons: [{ id: `status:${o.id}`, title: '📦 Order status' }, { id: 'human', title: '🙋 Talk to a person' }] }); }
     R.orderId = o.id; R.items = [];
     if (o.items.length > 1) {
       return ctx.reply({ type: 'list', text: `Which item from *${o.store_order_name || '#' + o.id}*?`, button: 'Choose item', sections: [{ title: 'Items', rows: [
@@ -135,6 +139,7 @@ export function returnAction(ctx, cmd, arg) {
     const o = R.orderId && getOrder(ctx.tenant.id, R.orderId);
     if (!o) return startReturn(ctx);
     R.items = arg === 'all' ? o.items.map((i) => ({ title: i.title, quantity: i.quantity })) : [o.items[Number(arg)]].filter(Boolean).map((i) => ({ title: i.title, quantity: i.quantity }));
+    if (!R.items.length) return returnAction(ctx, 'rto', String(o.id)); // a tap from an old list: ask again, never a return with no items
     return askReason(ctx);
   }
   if (cmd === 'rtr') {
@@ -157,6 +162,12 @@ export function returnText(ctx, text) {
     const mine = ordersFor(ctx.tenant.id, ctx.conv, { limit: 20 }).find((o) => sameOrderRef(o.store_order_name, ref));
     if (mine) return returnAction(ctx, 'rto', String(mine.id));
     if (!/\d/.test(ref)) return ctx.reply({ type: 'buttons', text: "Please type the order number – it's on your receipt (for example *WA-12*).", buttons: [{ id: 'menu', title: 'Cancel' }] });
+    // someone else's order here – never a return request (unknown numbers still go to the team, flagged as typed)
+    // and never a hint whose it is (QA round 3: a stranger's "WA-4" was sent to the team as a return)
+    const known = getDb().prepare('SELECT store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 2000').all(ctx.tenant.id).some((o) => sameOrderRef(o.store_order_name, ref));
+    if (known) {
+      return ctx.reply({ type: 'buttons', text: `I can't find order *${ref}* for this number. Please check the number on your receipt, or talk to our team.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: 'Cancel' }] });
+    }
     R.orderRef = ref; R.items = [];
     return askReason(ctx);
   }

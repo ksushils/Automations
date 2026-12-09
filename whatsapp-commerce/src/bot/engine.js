@@ -1768,6 +1768,8 @@ async function handleText(ctx, raw) {
   const cancelWord = /\bcancel/.test(t); // "cancel order WA-31" is a cancel (below), not a status look-up
   if (os && !cancelWord && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
+  // "where is my food", "how long will it be", "is my order ready", "send me the payment link again" (QA round 3: these got a product list)
+  if (/^(?:where(?:'s| is) (?:my |the )?(?:food|delivery|pizza|parcel|stuff|driver|rider)|how long (?:will (?:it|my order|the food) be|until (?:it|my order)|is (?:it|my order) going to take)|is my (?:order|food) (?:ready|on (?:the|its) way|coming)|(?:send|resend|give) me (?:the )?(?:payment|pay) link(?: again)?|(?:payment|pay) link(?: again)?|pay now|i want to pay|how (?:do|can) i pay(?: for my order)?)\??$/.test(t) && ordersFor(ctx.tenant.id, ctx.conv).length) return orderStatus(ctx);
   // "cancel my order": their latest order – cancel it if it isn't being prepared yet, otherwise a person (src/extras.js)
   // "cancel WA-31" names it; "cancel it" is the order placed in this chat in the last 2 hours
   const cxRef = t.match(/\bcancel\b\D{0,20}?#?\b([a-z]{1,4}-?\d{1,7})\b/);
