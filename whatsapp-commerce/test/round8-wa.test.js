@@ -116,3 +116,31 @@ test('a slot that passed at Place order asks for a new time; tapping Place order
   r = await say(t, wa, { action: 'confirm' });
   assert.equal(orders(t).length, 0, 'no order without a new time');
 });
+
+test('owner days off close bookings; a "yes" long after the booking question books nothing; a link-only shop still gets a payment button', async () => {
+  const { freeTimes } = await import('../src/bookings.js');
+  const day = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const t = makeTenant({ bookings: { enabled: true, services: [{ name: 'Cut', minutes: 30 }], times: ['10:00', '14:00'], days: 7, leadHours: 0, perSlot: 1 }, ordering: { closures: [{ from: day, to: day }] } });
+  assert.deepEqual(freeTimes(tenants.getTenant(t.id), day), []);
+
+  const wa = '447700963040';
+  await say(t, wa, 'hi');
+  const conv = getConversation(t.id, wa);
+  conv.data.booking = { service: 'Cut', day: '2030-01-02', time: '10:00', name: 'Sam' };
+  conv.state = 'idle';
+  saveConversation(conv);
+  await say(t, wa, 'menu');
+  await say(t, wa, 'yes');
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM bookings WHERE tenant_id = ?').get(t.id).n, 0);
+
+  const t2 = makeTenant({ ordering: { fulfilment: ['pickup'], paymentMethods: ['payment_link'] }, store: { type: 'manual', manual: { products: [{ id: 'pz', title: 'Pizza', price: 10, category: 'x' }], categories: [{ id: 'x', title: 'Food' }] } } });
+  const wa2 = '447700963041';
+  await say(t2, wa2, 'hi');
+  const c2 = getConversation(t2.id, wa2);
+  c2.cart = [{ productId: 'pz', variantId: 'pz', title: 'Pizza', price: 10, quantity: 1 }];
+  saveConversation(c2);
+  await say(t2, wa2, 'checkout');
+  const r = await say(t2, wa2, { action: 'ful:pickup' });
+  const last = r.at(-1);
+  assert.ok(!(last.type === 'buttons' && !(last.buttons || []).length), 'never a buttons message with no buttons');
+});

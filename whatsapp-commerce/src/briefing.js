@@ -92,7 +92,10 @@ export function ownerCommand(tenant, waId, text) {
     let reply;
     if (day.add) {
       list.push(day.add);
-      reply = `🗓️ Got it – closed ${day.add.from === day.add.to ? nice(day.add.from) : `${nice(day.add.from)} to ${nice(day.add.to)}`}${day.add.note ? ` (${day.add.note})` : ''}. Customers are told, and no orders or time slots are offered for those days. Send *open ${day.add.from === day.add.to ? 'that day' : 'dd/mm'}* to undo.`;
+      // bookings already made for those days: the owner must know, they aren't moved automatically
+      const clash = tenant.settings.bookings?.enabled ? getDb().prepare("SELECT day, time, name, service FROM bookings WHERE tenant_id = ? AND status IN ('requested', 'confirmed', 'awaiting_deposit') AND day >= ? AND day <= ? ORDER BY day, time LIMIT 10").all(tenant.id, day.add.from, day.add.to || day.add.from) : [];
+      const clashText = clash.length ? `\n\n⚠️ You already have ${clash.length} booking${clash.length > 1 ? 's' : ''} then:\n${clash.map((b) => `• ${nice(b.day)} ${b.time} – ${b.name || 'customer'}${b.service ? ` (${b.service})` : ''}`).join('\n')}\nPlease contact them – they haven't been moved or cancelled.` : '';
+      reply = `🗓️ Got it – closed ${day.add.from === day.add.to ? nice(day.add.from) : `${nice(day.add.from)} to ${nice(day.add.to)}`}${day.add.note ? ` (${day.add.note})` : ''}. Customers are told, and no orders or time slots are offered for those days. Send *open ${day.add.from === day.add.to ? 'that day' : 'dd/mm'}* to undo.` + clashText;
     } else {
       const before = list.length;
       for (let i = list.length - 1; i >= 0; i--) if (day.remove >= String(list[i].from) && day.remove <= String(list[i].to || list[i].from)) list.splice(i, 1);

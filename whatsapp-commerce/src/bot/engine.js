@@ -82,7 +82,11 @@ export const HANDOVER_TIMEOUT_MS = 15 * 60000;
 function availablePaymentMethods(tenant, store) {
   if (store.type === 'shopify_public') return ['payment_link']; // paid on the shop's own Shopify checkout
   const S = tenant.settings.ordering;
-  return (S.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.paymentLinkUrl || tenant.settings.payments?.stripe?.secretKey);
+  const all = (S.paymentMethods || ['cod']).filter(Boolean);
+  const ok = all.filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.paymentLinkUrl || tenant.settings.payments?.stripe?.secretKey);
+  // the only method is a payment link with no link set up: the team sends one by hand (placeOrder says so) – never
+  // a payment question with no buttons, which Meta rejects and which left nobody able to order (QA round 4)
+  return ok.length ? ok : all.length ? all : ['cod'];
 }
 
 // ---------- screens ----------
@@ -1572,7 +1576,7 @@ async function handleText(ctx, raw) {
     || /\b(is|when'?s|when is|what time is|where is|status of|confirm(ed)?)\b.*\bmy (booking|appointment|reservation)s?\b/.test(t)) return bookingAction(ctx, 'bmine');
   // "Shall I book it?" answered in words (WhatsApp QA round 2: "yes" / "no" got "couldn't find anything")
   const draft = ctx.conv.data.booking;
-  if (draft?.day && draft?.time && draft?.name && ctx.conv.state === 'idle') {
+  if (draft?.day && draft?.time && draft?.name && ctx.conv.state === 'idle' && ctx.bookingAsked) {
     if (isYes(text)) return bookingAction(ctx, 'bconfirm');
     if (isNo(text) || /^(cancel|stop|never mind|nevermind|forget it)$/.test(t)) { delete ctx.conv.data.booking; return ctx.reply(mainMenu(ctx, 'No problem – I haven’t booked anything. Type *book* any time to start again.')); }
   }
@@ -1908,6 +1912,10 @@ export async function handleInbound(tenant, event, send) {
   const replies = [];
   const ctx = buildCtx(tenant, conv, customer, send, replies);
   ctx.event = event;
+  // "Shall I book it?" was the last thing we said: only then does a bare "yes" / "no" answer it (QA round 4: a "yes"
+  // after ordering a pizza booked a draft left behind earlier). The summary sets the flag again each time it's shown.
+  ctx.bookingAsked = !!conv.data.bookingAsked;
+  delete conv.data.bookingAsked;
   if (event.utm && !conv.data.utm) conv.data.utm = event.utm; // first touch
   if (event.ab && !conv.data.ab && /^[ABH]$/.test(event.ab)) conv.data.ab = event.ab; // which pop-up greeting they saw (A/B test)
   if (event.page?.url) conv.data.page = { url: String(event.page.url).slice(0, 300), title: String(event.page.title || '').slice(0, 150), ...(event.page.product ? { product: event.page.product } : {}), ...(event.page.cart ? { cart: event.page.cart } : {}), ...(event.page.sections ? { sections: event.page.sections } : {}), ...(event.page.form ? { form: true } : {}), at: new Date().toISOString() };

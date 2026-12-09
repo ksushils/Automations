@@ -1,4 +1,5 @@
 import { getDb } from './db.js';
+import { closedOn } from './bot/ordering.js';
 import { cleanName } from './closer.js';
 import { getTenant, listTenants } from './tenants.js';
 import { createSender, notify } from './whatsapp/cloudApi.js';
@@ -124,6 +125,8 @@ export function bookableTimes(tenant, day, opts = {}, now = new Date()) {
 }
 export function freeTimes(tenant, day, now = new Date(), { service = null, staff = null } = {}) {
   const B = tenant.settings.bookings || {};
+  // the owner's days off ("closed tomorrow", holidays) close bookings too (QA round 4: they stayed bookable)
+  if (closedOn(tenant.settings.ordering, String(day)) || closedOn({ closures: B.closures }, String(day))) return [];
   const lead = (Number(B.leadHours) || 0) * 3600000;
   const cap = capacity(B, day, service);
   if (cap < 1) return [];
@@ -398,6 +401,7 @@ export function bookingText(ctx, text) {
 
 function bookingSummary(ctx) {
   const b = ctx.conv.data.booking;
+  ctx.conv.data.bookingAsked = true; // a bare "yes" next answers this (src/bot/engine.js)
   const S = ctx.S;
   const lines = [`📋 *Your booking*`, b.service ? `• ${b.service}` : '', b.staffPref ? `• With: ${b.staffPref}` : '', `• ${whenText(b)}`, `• Name: ${b.name || ctx.customer.name}`, b.phone ? `• Phone: ${b.phone}` : '', b.deposit ? `• Deposit: ${money(b.deposit, sym(S))} ${S.payments?.stripe?.secretKey ? '(paid now by card, taken off the price)' : '(the team will tell you how to pay it)'}` : ''].filter(Boolean);
   ctx.reply({ type: 'buttons', text: `${lines.join('\n')}\n\nShall I book it?`, buttons: [{ id: 'bconfirm', title: b.deposit && S.payments?.stripe?.secretKey ? '✅ Book & pay' : '✅ Book it' }, { id: 'bstart', title: '🔁 Change' }, { id: 'bstop', title: '❌ Cancel' }] });
