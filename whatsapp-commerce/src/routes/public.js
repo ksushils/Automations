@@ -4,7 +4,7 @@ import { getTenant, listTenants } from '../tenants.js';
 import { getStore } from '../stores/index.js';
 import { findOrderByReceipt, getOrder, updateOrder, notifyStaff, STATUS_TEXT, paymentLabel } from '../bot/orders.js';
 import { money } from '../bot/cart.js';
-import { orderingState, checkoutQuestions, tipPercents, preorderActive } from '../bot/ordering.js';
+import { orderingState, checkoutQuestions, tipPercents, preorderActive, closedNowNote } from '../bot/ordering.js';
 import { loyaltyCard } from '../loyalty.js';
 import { rateLimit } from './web.js';
 import { verifyStripeSignature } from '../payments/stripe.js';
@@ -85,7 +85,8 @@ export async function renderStorefront(tenant, { category, q } = {}) {
   const O = S.ordering || {};
   const cfg = { tenant: tenant.id, sym, fulfilment: O.fulfilment || ['delivery'], payments: (O.paymentMethods || ['cod']).filter((m) => m !== 'payment_link' || store.type !== 'manual' || S.payments?.stripe?.secretKey || O.paymentLinkUrl), slots: !!O.slots?.enabled || !!preorderActive(O, { timeZone: S.business.timezone }), promos: (O.promoCodes || []).length > 0 || !!S.vouchers?.enabled || !!S.referral?.enabled || !!S.loyalty?.enabled, pickupAddress: O.pickupAddress || '' };
   const open = orderingState(S);
-  const notice = open.message ? `<div class="card" role="status">${open.ok ? '⏱️' : '⏸️'} ${esc(open.message)}</div>` : '';
+  const closedNote = open.message ? '' : closedNowNote(S); // hours only in their About/FAQ: say so before they order (Grok round 12)
+  const notice = open.message ? `<div class="card" role="status">${open.ok ? '⏱️' : '⏸️'} ${esc(open.message)}</div>` : closedNote ? `<div class="card" role="status">${esc(closedNote)}</div>` : '';
   const cartUi = mode !== 'cart' ? '' : `
   <button id="cartbar" class="btn" hidden>🛒 <span id="cartn">0</span> · <span id="cartt"></span> — Checkout</button>
   <div id="co" class="card" hidden>
@@ -143,7 +144,7 @@ export async function renderStorefront(tenant, { category, q } = {}) {
       fetch('/s/'+C.tenant+'/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())}).then(function(r){return r.json()}).then(function(r){
         btn.disabled=false;if(!r.ok){$('#err').textContent=r.error||'Something went wrong';return}
         cart=[];save();$('#co').hidden=true;var d=$('#done');d.hidden=false;
-        d.innerHTML='<h2>✅ Order '+esc(r.order)+' placed!</h2><p>Total '+m(r.total)+'</p>'+(r.payUrl?'<p><a class="btn" href="'+r.payUrl+'">💳 Pay now</a></p>'+(r.payNote?'<p class="mute">'+esc(r.payNote)+'</p>':''):'')+(r.whatsappUrl?'<p><a class="btn" href="'+r.whatsappUrl+'">💬 Send order on WhatsApp</a></p><p class="mute">Tap to confirm with us on WhatsApp and get updates there.</p>':'')+'<p><a href="'+r.receiptUrl+'">View receipt</a></p>';
+        d.innerHTML='<h2>✅ Order '+esc(r.order)+' placed!</h2><p>Total '+m(r.total)+'</p>'+(r.closedNote?'<p>'+esc(r.closedNote)+'</p>':'')+(r.payUrl?'<p><a class="btn" href="'+r.payUrl+'">💳 Pay now</a></p>'+(r.payNote?'<p class="mute">'+esc(r.payNote)+'</p>':''):'')+(r.whatsappUrl?'<p><a class="btn" href="'+r.whatsappUrl+'">💬 Send order on WhatsApp</a></p><p class="mute">Tap to confirm with us on WhatsApp and get updates there.</p>':'')+'<p><a href="'+r.receiptUrl+'">View receipt</a></p>';
         d.scrollIntoView({behavior:'smooth'});
       }).catch(function(){btn.disabled=false;$('#err').textContent='Network error – please try again'})};
     draw();fx();

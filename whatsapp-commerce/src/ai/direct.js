@@ -14,7 +14,7 @@ import { factSheet } from './factSheet.js';
 import { checkClaims } from './claims.js';
 import { toPlainText } from '../whatsapp/cloudApi.js';
 import { money } from '../bot/cart.js';
-import { orderingState, upcomingClosures, preorderActive, hoursState } from '../bot/ordering.js';
+import { orderingState, upcomingClosures, preorderActive, hoursState, closedNowNote } from '../bot/ordering.js';
 import { hoursFromText, openStatus } from '../hours.js';
 import { groupsFor } from '../bot/addons.js';
 
@@ -101,7 +101,9 @@ const NARRATION = /^(?:(?:okay|ok|so|alright),?\s+)?(?:the (?:customer|user)(?:'
 // talking about its instructions (Grok round 10, 6 replies): cut those sentences from the start of the reply
 const LANG_NARRATION = /^(?:\s*(?:hmm,?\s*|ok(?:ay)?,?\s*)?(?:(?:the customer'?s|your|their|this) (?:latest |last )?message is (?:in|written in) [\p{L} -]{2,30}|i'?m not sure what language (?:that|this) is|(?:the|my) format (?:note|check|instructions?)[^.!?\n]*|(?:i'?ll|i will|i'?m going to|so i'?ll) (?:reply|answer|respond|keep going|continue) in [\p{L} -]{2,30})(?:\([^)\n]*\)|"[^"\n]*"|“[^”\n]*”|[^.!?\n])*[.!?]+(?:\s*[😊🙂])?)+\s*/iu;
 export function stripNarration(answer) {
-  answer = String(answer || '').replace(LANG_NARRATION, '');
+  answer = String(answer || '').replace(LANG_NARRATION, '')
+    // "…−£3.45 Hmm, that's £31.05 with the code, but…" – thinking aloud (Grok round 12)
+    .replace(/(^|[.!?:)]\s+|\n|£\d[\d.,]*\s+)(?:(?:hmm+|umm+|uh+)[,.!…]*|(?:wait|let me think|let me (?:re)?check|actually, let me recalculate)[,.!…]+)\s+(\p{L})/giu, (_, a, c) => a + c.toUpperCase());
   const paras = String(answer || '').split(/\n\s*\n/);
   let i = 0;
   while (i < paras.length - 1 && NARRATION.test(paras[i].trim())) i++;
@@ -262,6 +264,8 @@ export function liveOrderingNote(S, { now = new Date() } = {}) {
   else if (st.mode === 'closed') line = st.ok ? `The shop is closed right now but takes pre-orders for later times. ${st.message}` : `The shop is closed for orders right now. ${st.message}`;
   else if (st.mode === 'busy') line = `The shop is very busy: orders are taking ${st.waitMinutes ? `about ${st.waitMinutes} minutes` : 'longer than usual'}. Mention it if they ask about ordering or waiting times.`;
   else if (st.waitMinutes) line = `Orders are usually ready in about ${st.waitMinutes} minutes.`;
+  // hours only in their About/FAQ: the checkout still takes orders, made when they open – never "orders can't be placed" (Grok round 12)
+  if (st.mode === 'open' && closedNowNote(S, { now })) line = `The shop is closed right now (${closedNowNote(S, { now }).replace(/^⏰ Heads up: /, '').replace(/ You can still.*$/, '')}). Orders CAN still be placed now – they are accepted and started when the shop opens. Say exactly that if someone wants to order; never say orders can't be placed.`;
   const pre = preorderActive(O, { now, timeZone: S.business?.timezone || 'Europe/London' });
   if (pre) line = `${line ? line + ' ' : ''}${pre.name} pre-orders are open${pre.until ? ` until ${pre.until}` : ''}, for ${pre.days.join(', ')} (customers choose the day at checkout).`;
   const off = upcomingClosures(O, { now, timeZone: S.business?.timezone || 'Europe/London' }).filter((c) => c.label !== 'today' || st.mode !== 'closed');
@@ -384,7 +388,7 @@ ${checkedFacts(ctx.conv)}` : "",
     ...earlier,
     { role: 'user', content: String(text).slice(0, 2000) },
     // small models follow the most recent instruction best: restate the reply format last
-    { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above, and never say or explain which language you are using.' + (/[£$€]\s?\d|\b\d+\s?(?:quid|pounds?|euros?|dollars?|aed|dirhams?|rupees?)\b|\b(budget|total|altogether|under|feed \d|for \d+ (?:people|adults|of us))\b/i.test(String(text || '')) ? ' This message gives a budget or asks for a total: give one concrete combination that fits and its total' + (/\bdeliver/i.test(String(text || '')) ? ' (items, any code, then the delivery fee)' : ' (items and any code – no delivery fee unless this message asks for delivery)') + ' before asking anything.' : '') + ' At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' + underway },
+    { role: 'system', content: 'Format check for this reply: write it in the language the customer’s latest message is written in (not a language it mentions – "can it take orders in Polish?" written in English gets English), and never say or explain which language you are using.' + (/[£$€]\s?\d|\b\d+\s?(?:quid|pounds?|euros?|dollars?|aed|dirhams?|rupees?)\b|\b(budget|total|altogether|under|feed \d|for \d+ (?:people|adults|of us))\b/i.test(String(text || '')) ? ' This message gives a budget or asks for a total: give one concrete combination that fits (for delivery, the items alone must reach any minimum order) and its total' + (/\bdeliver/i.test(String(text || '')) ? ' (items, any code, then the delivery fee)' : ' (items and any code – no delivery fee unless this message asks for delivery)') + ' before asking anything.' : '') + ' At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' + underway },
   ];
   const model = replyModel(ctx.tenant, text);
   const temperature = Number(S.ai?.temperature ?? 0.4);

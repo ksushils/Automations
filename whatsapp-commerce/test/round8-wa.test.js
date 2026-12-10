@@ -218,6 +218,8 @@ const pizzaShop = () => makeTenant({ trade: 'takeaway', store: { type: 'manual',
   { id: 'coke', title: 'Can of Coke', price: 1.5, category: 'd' },
 ] } }, ordering: { extras: [{ name: 'Toppings', max: 3, categories: ['p'], options: [{ name: 'Extra cheese', price: 1 }, { name: 'Jalapeños', price: 0.5 }, { name: 'Olives', price: 0.5 }, { name: 'Mushrooms', price: 0.75 }] }] } });
 
+const updateCrust = (t) => tenants.updateTenantSettings(t.id, { ordering: { extras: [{ name: 'Toppings', max: 3, categories: ['p'], options: [{ name: 'Extra cheese', price: 1 }, { name: 'Jalapeños', price: 0.5 }, { name: 'Olives', price: 0.5 }, { name: 'Mushrooms', price: 0.75 }] }, { name: 'Crust', max: 1, categories: ['p'], options: [{ name: 'Classic crust', price: 0 }, { name: 'Stuffed crust', price: 2 }] }] } });
+
 test('Grok 11: "drop the olives" takes off only the topping; a 4th topping gets the limit', async () => {
   const t = pizzaShop();
   const wa = 'web:visitorGROK11a';
@@ -273,4 +275,39 @@ test('Grok 11: "10 p. m." keeps the real time and leaves no "m." fragments', asy
   const out = guardTimes('Cerramos a las 10 p. m. ¿Quieres pedir algo?', [], { extra: 'Hours: Tuesday–Sunday 5pm–10pm' }).answer;
   assert.match(out, /10pm/);
   assert.doesNotMatch(out, /\bm\.\s/);
+});
+
+// Grok round 12, Dec 2026
+test('Grok 12: make both large, stuffed crust, swap and empty act on the basket', async () => {
+  const t = pizzaShop();
+  updateCrust(t);
+  const wa = 'web:visitorGROK12a';
+  const conv = getConversation(t.id, wa);
+  conv.cart = [
+    { productId: 'marg', variantId: 's', title: 'Margherita pizza (Small)', price: 9, quantity: 1 },
+    { productId: 'marg', variantId: 's', title: 'Margherita pizza (Small) + Mushrooms', price: 9.75, quantity: 1, extras: [{ group: 'Toppings', name: 'Mushrooms', price: 0.75 }] },
+    { productId: 'coke', variantId: null, title: 'Can of Coke', price: 1.5, quantity: 1 },
+  ];
+  saveConversation(conv);
+  const r1 = await say(t, wa, 'make both pizzas large');
+  assert.match(textOf(r1), /Changed to large/);
+  let cart = getConversation(t.id, wa).cart;
+  assert.deepEqual(cart.map((l) => l.price), [12, 12.75, 1.5]);
+  assert.match(cart[1].title, /Large\) \+ Mushrooms/);
+  await say(t, wa, 'make it stuffed crust');
+  cart = getConversation(t.id, wa).cart;
+  assert.ok(cart.some((l) => /Stuffed crust/.test(l.title) && l.price === 14.75), JSON.stringify(cart));
+  await say(t, wa, 'swap the coke for a margherita');
+  cart = getConversation(t.id, wa).cart;
+  assert.ok(!cart.some((l) => l.productId === 'coke'));
+  const r4 = await say(t, wa, 'empty my basket');
+  assert.match(textOf(r4), /Basket cleared/);
+  assert.equal(getConversation(t.id, wa).cart.length, 0);
+});
+
+test('Grok 12: cancelling an order from another chat explains and offers the team', async () => {
+  const t = pizzaShop();
+  const r = await say(t, 'web:visitorGROK12b', 'cancel WA-39');
+  assert.match(textOf(r), /only cancel an order in the chat it was placed from/);
+  assert.ok(ids(r).includes('human'));
 });

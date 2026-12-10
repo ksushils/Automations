@@ -165,7 +165,7 @@ function mainMenu(ctx, intro) {
   const n = ctx.conv.cart.reduce((s, i) => s + i.quantity, 0);
   return {
     type: 'buttons',
-    text: intro || `${starsLine(ctx.S) ? `${starsLine(ctx.S)}\n\n` : ''}What would you like to do? You can also just type what you're looking for (e.g. "${ctx.S.business.exampleQuery || 'gift ideas under £20'}").`,
+    text: intro || `${starsLine(ctx.S) ? `${starsLine(ctx.S)}\n\n` : ''}What would you like to do? You can also just type what you're looking for (e.g. "${ctx.S.business.exampleQuery || (foodShop(ctx.S) ? 'something veggie' : null) || 'gift ideas under £20'}").`,
     buttons: [
       { id: 'browse', title: '🛍️ Browse' },
       { id: 'cart', title: n ? `🛒 Cart (${n})` : '🛒 Cart' },
@@ -576,7 +576,7 @@ function extraEdit(ctx, text) {
     saveConversation(ctx.conv);
     return after(`🗑️ Took *${h.e.name}* off – the rest of the item stays.`);
   }
-  if ((m = t.match(/^(?:add|with|plus|put|i'?d like|can i (?:have|get)|also)\s+(?:some\s+|on\s+)?(.+?)(?:\s+(?:too|as well|also|please|on (?:it|that|top|the [a-z ]+)))*$/))) {
+  if ((m = t.match(/^(?:add|with|plus|put|i'?d like|can i (?:have|get)|also|make (?:it|that|mine)(?: a| with)?|change (?:it |that )?to|switch (?:it |that )?to|go for)\s+(?:some\s+|on\s+)?(.+?)(?:\s+(?:too|as well|also|please|on (?:it|that|top|the [a-z ]+)))*$/))) {
     const what = m[1].replace(/^(?:extra|more)\s+(?=\S)/, (x) => (/^extra\s+cheese/.test(m[1]) ? x : ''));
     // "add garlic bread" where garlic bread is also on the menu by itself: that's a new item, not an extra
     if ((ctx.S.store?.manual?.products || []).some((p) => same(p.title, what) || same(what, p.title))) return false;
@@ -603,6 +603,65 @@ function extraEdit(ctx, text) {
         return after(`➕ Added *${o.name}*${Number(o.price) ? ` (+${money(Number(o.price), sym)})` : ''}.`);
       }
     }
+  }
+  return false;
+}
+
+/**
+ * Whole-basket commands that used to be answered in words only (Grok round 12): "empty my basket" / "remove
+ * everything" / "start again" clear it; "make both pizzas large" changes the size on the lines that have one;
+ * "swap the pepperoni for a margherita" takes one off and starts the other. Returns false when it isn't one.
+ */
+async function basketCommand(ctx, text) {
+  const cart = ctx.conv.cart;
+  if (!cart?.length || String(ctx.conv.state || '').startsWith('checkout_')) return false;
+  const t = String(text || '').toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ').trim().replace(/^(?:please|pls|ok|okay|actually|can you|could you)\s+/, '').replace(/\s+(?:please|pls|thanks)$/, '');
+  const sym = ctx.S.business.currencySymbol || '£';
+  if (/^(?:remove|delete|clear|empty|bin|scrap)\s+(?:everything|it all|all|all of it|(?:my |the )?(?:whole )?(?:basket|cart|order))$|^(?:empty|clear)\s+(?:my |the )?(?:basket|cart)$|^start (?:again|over|afresh)$|^(?:start )?(?:a )?new order$/.test(t)) {
+    cart.length = 0;
+    saveConversation(ctx.conv);
+    return ctx.reply(mainMenu(ctx, '🗑️ Basket cleared – starting fresh. What would you like?')) || true;
+  }
+  let m = t.match(/^(?:make|change|switch|turn)\s+(it|that|them|both|all|everything|all of them|both of them|the [a-z' ]{2,40}?)(?:\s+(?:pizzas?|ones|items|of them))?\s+(?:to\s+|into\s+)?(?:an?\s+)?([a-z]+)(?:\s+(?:ones?|size|sized|instead|pizzas?))*$/);
+  if (m) {
+    const size = m[2];
+    const lines = [];
+    for (let i = 0; i < cart.length; i++) {
+      const p = await ctx.store.getProduct(cart[i].productId).catch(() => null);
+      const v = (p?.variants || []).find((x) => String(x.title).toLowerCase() === size || String(x.title).toLowerCase().startsWith(size));
+      if (p && v && (p.variants || []).length > 1) lines.push({ i, p, v });
+    }
+    if (!lines.length) return false;
+    const which = /^(it|that)$/.test(m[1]) ? [lines[lines.length - 1]] : /^the /.test(m[1]) ? lines.filter((x) => cartLineFor([cart[x.i]], m[1].replace(/^the /, '').replace(/\s+(?:ones?|pizzas?)$/, '')) === 0 || /pizzas?|ones?|items?|both|all/.test(m[1])) : lines;
+    if (!which.length) return false;
+    const changed = [];
+    for (const { i, p, v } of which) {
+      const line = cart[i];
+      if (!v.available) continue;
+      const head = `${p.title} (${v.title})`;
+      line.variantId = v.id;
+      line.price = Math.round((Number(v.price) + extrasTotal(line.extras || [])) * 100) / 100;
+      const base = `${head}${line.extras?.length ? ` + ${extrasLabel(line.extras)}` : ''}`.slice(0, 200);
+      if (line.note) { line.baseTitle = base; line.title = `${base} (📝 ${line.note})`; } else line.title = base;
+      changed.push(head);
+    }
+    if (!changed.length) return ctx.reply({ type: 'text', text: `Sorry – ${size} isn't available right now.` }) || true;
+    saveConversation(ctx.conv);
+    return ctx.reply({ type: 'buttons', text: `✏️ Changed to ${size}: ${changed.join(', ')}.\n\n🛒 *Your cart*\n\n${formatCart(cart, sym)}`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }] }) || true;
+  }
+  m = t.match(/^(?:swap|replace|change|switch|exchange)\s+(?:the\s+|my\s+)?(.+?)\s+(?:for|with|to)\s+(?:an?\s+|the\s+|one\s+)?(.+)$/);
+  if (m) {
+    const i = cartLineFor(cart, m[1]);
+    if (i < 0) return false;
+    const split = await splitOrder(ctx.tenant.id, m[2]).catch(() => ({ items: [] }));
+    const found = split.items.length ? await matchLines(ctx.store, split.items).catch(() => null) : null;
+    if (!found || (!found.matched.length && !found.needsOption.length)) return false;
+    const [gone] = cart.splice(i, 1);
+    saveConversation(ctx.conv);
+    ctx.reply({ type: 'text', text: `🔄 Took off *${gone.baseTitle || gone.title}* – now adding the ${m[2]}.` });
+    const r = await quickOrder(ctx, `${gone.quantity > 1 ? gone.quantity + ' ' : ''}${m[2]}`);
+    if (r === false) { cart.splice(i, 0, gone); saveConversation(ctx.conv); return ctx.reply({ type: 'text', text: `Sorry, I couldn't find the ${m[2]} – I've put the ${gone.baseTitle || gone.title} back.` }) || true; }
+    return true;
   }
   return false;
 }
@@ -1776,7 +1835,7 @@ async function handleText(ctx, raw) {
   // "unused items within 30 days" returns script (Grok round 11)
   if ((/\b(a hair|hairs?|plastic|glass|insect|bug|mould|mold|food poisoning|made me (sick|ill)|was sick|ill after|allergic reaction)\b/.test(t) || /\b(was|were|is|came|arrived|it'?s|totally|completely)\s+(stone |freezing |completely |still )?(cold|raw|undercooked|burnt|burned|soggy|inedible)\b/.test(t)) && /\b(pizza|food|order|meal|it|my|in it|complain|complaint|refund)\b/.test(t) && foodShop(ctx.S) && !/\?$/.test(t.replace(/(refund|money back)\?$/, ''))) {
     const ill = /\b(food poisoning|made me (sick|ill)|was sick|ill after|allergic reaction|reaction|glass)\b/.test(t);
-    return ctx.reply({ type: 'buttons', text: `I'm so sorry – that's not okay${ill ? ', and I hope you’re feeling alright. If anyone is unwell, please get medical advice first' : ''}. 😔 I'll pass this straight to the team so they can put it right${ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length ? '' : ' – include your order number if you have it'}. A photo helps if you have one.`, buttons: [{ id: 'human', title: '🙋 Tell the team' }] });
+    return ctx.reply({ type: 'buttons', text: `I'm so sorry – that's not okay${ill ? ', and I hope you’re feeling alright. If anyone is unwell, please get medical advice first' : ''}. 😔 Tap below and I'll pass this straight to the team so they can put it right${ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length ? '' : ' – include your order number if you have it'}. A photo helps if you have one.`, buttons: [{ id: 'human', title: '🙋 Tell the team' }] });
   }
   if (returnsOn(ctx.S) && (RETURN_INTENT.test(text) || /^(return|returns|refund|start a return)$/.test(t))) return returnAction(ctx, 'ret');
   if (returnsOn(ctx.S) && /\b(arrived|came|is|was|it's|its)\s+(damaged|broken|faulty|smashed|cracked|wrong)\b|\bwrong (item|size|colou?r|order|product)\b/i.test(text) && ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length) {
@@ -1890,7 +1949,7 @@ async function handleText(ctx, raw) {
   // "are you a real person?", "am I talking to a bot?", "are you ChatGPT?" is a question, not a request for the team
   // (Grok round 11: it handed the chat over and stopped answering)
   if (t.length <= 80 && /^(?:(?:hi|hello|hey|ok|so|wait|sorry)[, ]+)?(?:are|r) (?:you|u) (?:a |an )?(?:real|actual|live|human|person|bot|robot|ai|chat ?gpt|gpt|an? ai|automated|a machine|for real)\b|^(?:am i|is this) (?:talking|speaking|chatting)? ?(?:to|with)? ?(?:a |an )?(?:real|human|person|bot|robot|ai|machine)\b|^(?:who|what) are (?:you|u)\??$/.test(t)) {
-    return ctx.reply({ type: 'buttons', text: `I'm ${ctx.S.business.name}'s automated assistant (AI) – not a person, but I can answer questions, take your order and check order status. If you'd rather talk to someone from the team, tap below.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'browse', title: '🛍️ Order now' }] });
+    return ctx.reply({ type: 'buttons', text: `${/chat ?gpt|gpt|openai|gemini|grok|claude|copilot/.test(t) ? `No – I'm not ChatGPT. ` : ''}I'm ${ctx.S.business.name}'s automated assistant (AI) – not a person, but I can answer questions, take your order and check order status. If you'd rather talk to someone from the team, tap below.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'browse', title: '🛍️ Order now' }] });
   }
   if (/^(agent|human|staff|person|operator|speak to (a )?(human|person|someone|agent)|talk to (a )?(human|person|someone|agent))$/.test(t)) return handleAction(ctx, 'human');
   // "can I speak to a real person please?" – a clear request for a human always reaches one (short messages only)
@@ -1910,6 +1969,7 @@ async function handleText(ctx, raw) {
   }
   const rm = t.match(/^(remove|delete)\s+(\d+)$/);
   if (rm) { removeFromCart(ctx.conv.cart, Number(rm[2]) - 1); return showCart(ctx); }
+  if (await basketCommand(ctx, text)) return; // "empty my basket", "make both large", "swap the pepperoni for a margherita"
   if (cartEdit(ctx, text)) return; // "remove the coke", "make the pepperoni just 1"
   // "order 1042", "track #1042", "order WA-8", "status of wa8", or just "WA-8" / "#1042" (2+ digits alone could be a quantity)
   // (not "how much for a track day m8": a track day isn't tracking, and m8 / gr8 / l8r is slang, not an order)
@@ -1945,6 +2005,13 @@ async function handleText(ctx, raw) {
     const ageMs = (x) => Date.now() - Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(String(x.created_at)) ? x.created_at : `${String(x.created_at).replace(' ', 'T')}Z`);
     const o = cxRef ? mine.find((x) => sameOrderRef(x.store_order_name || `#${x.id}`, cxRef[1])) : cxIt ? mine.find((x) => ageMs(x) < 2 * 3600000) : mine[0];
     if (o) return orderAction(ctx, 'ocxl', String(o.id));
+    // an order placed from another chat (looked up with the mobile, or named): only the team cancels it – knowing a
+    // mobile number must not be enough (QA round 4) – but say so plainly, with the way to do it (Grok round 12)
+    const seen = ordersFor(ctx.tenant.id, ctx.conv, { limit: 10, view: true }).filter((x) => !['cancelled', 'completed', 'delivered'].includes(x.status));
+    const other = cxRef ? seen.find((x) => sameOrderRef(x.store_order_name || `#${x.id}`, cxRef[1])) || (cxRef && { store_order_name: cxRef[1].toUpperCase() }) : seen[0];
+    if (other && !String(ctx.conv.state || '').startsWith('checkout')) {
+      return ctx.reply({ type: 'buttons', text: `To keep orders safe, I can only cancel an order in the chat it was placed from. Our team can cancel *${other.store_order_name}* for you – tap below and say "please cancel ${other.store_order_name}".`, buttons: [{ id: 'human', title: '🙋 Ask the team' }] });
+    }
     // nothing live to cancel: say so, not a product search (QA round 2)
     if (!String(ctx.conv.state || '').startsWith('checkout')) return ctx.reply({ type: 'buttons', text: "I can't see an order of yours that can still be cancelled – it may already be cancelled or on its way. Our team can help.", buttons: [{ id: 'status', title: '📦 Order status' }, { id: 'human', title: '🙋 Talk to a person' }] });
   }

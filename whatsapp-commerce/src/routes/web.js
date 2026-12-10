@@ -11,10 +11,12 @@ import { createSender } from '../whatsapp/cloudApi.js';
 import { toWaId } from './storeWebhooks.js';
 import { updateContact } from '../bot/flows.js';
 import { recordConsent, defaultWording } from '../consent.js';
-import { checkoutQuestions, tipPercents, payTrustLine, preorderActive, preorderSlots } from '../bot/ordering.js';
+import { checkoutQuestions, tipPercents, payTrustLine, preorderActive, preorderSlots, closedNowNote } from '../bot/ordering.js';
 import { getDb } from '../db.js';
 import { groupsFor, extrasTotal, extrasLabel } from '../bot/addons.js';
 import { readChatLink } from '../identity.js';
+/** "We're closed right now – we'll start on your order when we open (today at 17:00)." or '' */
+const closedLater = (S) => { const n = closedNowNote(S); const m = n.match(/we open ([^.]+)\./); return n ? `⏰ We're closed right now – we'll start on your order when we open${m ? ` (${m[1].trim()})` : ''}.` : ''; };
 
 // the usual time slots, or the seasonal pre-order days (each until it's full)
 const webSlots = (t) => {
@@ -128,7 +130,7 @@ export function webRouter() {
           cc.data.webOrders = [...new Set([...(cc.data.webOrders || []), order.id])].slice(-10);
           cc.cart = [];
           saveConversation(cc);
-          await createSender(t)(chatWa, { type: 'text', text: `✅ Order *${order.store_order_name}* placed – total ${money(order.subtotal, S.business.currencySymbol || '£')}. Type *order status* here any time to check on it.` });
+          await createSender(t)(chatWa, { type: 'text', text: `✅ Order *${order.store_order_name}* placed – total ${money(order.subtotal, S.business.currencySymbol || '£')}. ${closedLater(S) ? ` ${closedLater(S)}` : ''} Type *order status* here any time to check on it.` });
         } catch (e) { console.warn('[web order chat link]', e.message); }
       }
 
@@ -146,6 +148,7 @@ export function webRouter() {
         receiptUrl: receiptUrl(order),
         payUrl: paymentMethod === 'payment_link' ? order.checkout_url : null,
         payNote: paymentMethod === 'payment_link' && order.checkout_url ? payTrustLine({ stripe: !!order.stripe_session_id, store: store.type }) : null,
+        closedNote: closedLater(S) || null, // hours from their About/FAQ: placed while closed, made when they open (Grok round 12)
         whatsappUrl: publicNumber(t) ? `https://wa.me/${publicNumber(t)}?text=${encodeURIComponent(helloText(t, summary))}` : null,
       });
     } catch (e) {
