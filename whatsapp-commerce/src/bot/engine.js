@@ -46,7 +46,7 @@ import { isUnsure, recordUnanswered } from '../insights.js';
 import { voiceConfigured, transcribe } from '../ai/voice.js';
 import { bookingsEnabled, takesBookings, bookingAction, bookingText, bookingFromText } from '../bookings.js';
 import { saveRating, addRatingComment } from '../ratings.js';
-import { teamStatus } from '../hours.js';
+import { teamStatus, hoursFromText, openStatus } from '../hours.js';
 import { pushTeam } from '../push.js';
 import { quizConfig } from '../quiz.js';
 import { quotesOn, createQuote } from '../quotes.js';
@@ -540,7 +540,76 @@ export function cartEditIn(cart, text) {
   return null;
 }
 
+/**
+ * "drop the olives" / "add mushrooms too": a change to an extra on a basket line, not to the line itself. Grok round 11:
+ * "drop the olives" deleted the whole "Margherita + … Olives" pizza, and "add mushrooms too" went past the 3-topping limit
+ * without a word. Returns false when the message isn't about an extra.
+ */
+function extraEdit(ctx, text) {
+  const cart = ctx.conv.cart;
+  if (!cart?.length) return false;
+  const t = String(text || '').toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ').trim().replace(/^(?:please|pls|ok|okay|actually|and|oh and|also)\s+/, '');
+  if (t.length > 60) return false;
+  const plain = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const same = (a, b) => { const x = plain(a), y = plain(b); return x && y && (x === y || x.replace(/s$/, '') === y.replace(/s$/, '') || (y.length >= 4 && x.includes(y))); };
+  const sym = ctx.S.business.currencySymbol || '£';
+  const rebuild = (line) => {
+    const head = String(line.baseTitle || line.title).replace(/ \+ .*$/, '');
+    const base = `${head}${line.extras?.length ? ` + ${extrasLabel(line.extras)}` : ''}`.slice(0, 200);
+    if (line.note) { line.baseTitle = base; line.title = `${base} (📝 ${line.note})`; } else { line.title = base; delete line.baseTitle; }
+    if (!line.extras?.length) delete line.extras;
+  };
+  const after = (done) => {
+    if (ctx.conv.state === 'checkout_confirm') return showSummary(ctx, done) || true;
+    return ctx.reply({ type: 'buttons', text: `${done}\n\n🛒 *Your cart*\n\n${formatCart(cart, sym)}`, buttons: [{ id: 'checkout', title: '✅ Checkout' }, { id: 'browse', title: '🛍️ Add more' }] }) || true;
+  };
+  let m;
+  if ((m = t.match(/^(?:remove|delete|drop|take off|take out|get rid of|lose|scrap|no|without|hold)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:off|please|after all|from (?:it|that|the [a-z ]+|my [a-z ]+)))*$/))) {
+    const what = m[1];
+    const hits = cart.map((l, i) => ({ l, i, e: (l.extras || []).find((x) => same(x.name, what)) })).filter((h) => h.e);
+    // it must be the extra they mean, not a product that happens to share the word ("remove the cheese pizza")
+    if (!hits.length || cart.some((l) => same(String(l.baseTitle || l.title).replace(/ \+ .*$/, ''), what))) return false;
+    const h = hits[hits.length - 1];
+    h.l.extras = h.l.extras.filter((x) => x !== h.e);
+    h.l.price = Math.round((Number(h.l.price) - Number(h.e.price || 0)) * 100) / 100;
+    rebuild(h.l);
+    saveConversation(ctx.conv);
+    return after(`🗑️ Took *${h.e.name}* off – the rest of the item stays.`);
+  }
+  if ((m = t.match(/^(?:add|with|plus|put|i'?d like|can i (?:have|get)|also)\s+(?:some\s+|on\s+)?(.+?)(?:\s+(?:too|as well|also|please|on (?:it|that|top|the [a-z ]+)))*$/))) {
+    const what = m[1].replace(/^(?:extra|more)\s+(?=\S)/, (x) => (/^extra\s+cheese/.test(m[1]) ? x : ''));
+    // "add garlic bread" where garlic bread is also on the menu by itself: that's a new item, not an extra
+    if ((ctx.S.store?.manual?.products || []).some((p) => same(p.title, what) || same(what, p.title))) return false;
+    for (let i = cart.length - 1; i >= 0; i--) {
+      const line = cart[i];
+      const groups = groupsFor(ctx.S, { id: line.productId });
+      for (const g of groups) {
+        const o = g.options.find((x) => same(x.name, what) || same(x.name, m[1]));
+        if (!o) continue;
+        const have = (line.extras || []).filter((x) => x.group === g.name);
+        if (have.some((x) => x.name === o.name)) return after(`*${o.name}* is already on it.`);
+        if (have.length >= g.max) {
+          if (g.max === 1) { // a choice of one (crust, size…): swap it
+            line.price = Math.round((Number(line.price) - Number(have[0].price || 0) + Number(o.price || 0)) * 100) / 100;
+            line.extras = [...(line.extras || []).filter((x) => x !== have[0]), { group: g.name, name: o.name, price: Number(o.price) || 0 }];
+            rebuild(line); saveConversation(ctx.conv);
+            return after(`🔄 Swapped *${have[0].name}* for *${o.name}*.`);
+          }
+          return ctx.reply({ type: 'text', text: `A ${String(line.baseTitle || line.title).replace(/ \+ .*$/, '')} can have up to ${g.max} ${g.name.toLowerCase()} – it already has ${have.map((x) => x.name).join(', ')}. Which one should I swap for ${o.name}? (e.g. "drop the ${have[have.length - 1].name.toLowerCase()}", then "add ${o.name.toLowerCase()}")` }) || true;
+        }
+        line.extras = [...(line.extras || []), { group: g.name, name: o.name, price: Number(o.price) || 0 }];
+        line.price = Math.round((Number(line.price) + Number(o.price || 0)) * 100) / 100;
+        rebuild(line); saveConversation(ctx.conv);
+        return after(`➕ Added *${o.name}*${Number(o.price) ? ` (+${money(Number(o.price), sym)})` : ''}.`);
+      }
+    }
+  }
+  return false;
+}
+
 function cartEdit(ctx, text) {
+  const x = extraEdit(ctx, text);
+  if (x !== false) return x;
   const e = cartEditIn(ctx.conv.cart, text);
   if (!e) return false;
   const sym = ctx.S.business.currencySymbol || '£';
@@ -987,7 +1056,7 @@ async function orderStatus(ctx, ref) {
     }
     if (live?.verify) {
       // Found it, but we can't tell it's theirs: ask for the email or postcode on the order (privacy).
-      ctx.conv.state = 'order_verify';
+      ctx.conv.state = 'order_verify'; ctx.conv.data.verifyAskedAt = Date.now();
       ctx.conv.data.orderVerify = { ref: String(ref), tries: 0 };
       return ctx.reply({ type: 'text', text: verifyAsk(ref, 'email') });
     }
@@ -995,7 +1064,7 @@ async function orderStatus(ctx, ref) {
     // a shop that checks orders by email / postcode: an unknown number gets the very same question, so the reply never
     // tells anyone which order numbers exist (Grok QA, Dec 2026: "I found order WA-15" vs "couldn't find WA-1")
     if (VERIFYING_STORES.has(ctx.S.store?.type) && !ordersFor(ctx.tenant.id, ctx.conv, { limit: 20, view: true }).some((o) => sameOrderRef(o.store_order_name, ref))) {
-      ctx.conv.state = 'order_verify';
+      ctx.conv.state = 'order_verify'; ctx.conv.data.verifyAskedAt = Date.now();
       ctx.conv.data.orderVerify = { ref: String(ref), tries: 0 };
       return ctx.reply({ type: 'text', text: verifyAsk(ref, 'email') });
     }
@@ -1006,7 +1075,7 @@ async function orderStatus(ctx, ref) {
     // an order placed somewhere else (another phone, the order page): show it once they confirm the mobile number on it
     // …and a number that doesn't exist gets the same question (no "found" / "not found" difference to probe)
     const other = getDb().prepare('SELECT id, store_order_name FROM orders WHERE tenant_id = ? ORDER BY id DESC LIMIT 500').all(ctx.tenant.id).find((o) => sameOrderRef(o.store_order_name, ref));
-    ctx.conv.state = 'order_verify_local';
+    ctx.conv.state = 'order_verify_local'; ctx.conv.data.verifyAskedAt = Date.now();
     ctx.conv.data.orderVerifyLocal = { id: other?.id ?? null, tries: 0 };
     return ctx.reply({ type: 'buttons', text: verifyAsk(ref, 'mobile'), buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: 'Cancel' }] });
   }
@@ -1239,6 +1308,22 @@ function aiHandover(ctx, said, text) {
   return ctx.reply({ type: 'buttons', text: offer, buttons: [{ id: 'human', title: '🙋 Yes, please' }, { id: 'menu', title: 'No, thanks' }] });
 }
 
+/** When the team is away: "today at 17:00" (team hours first, then the shop's opening hours), else ''. */
+function shopAway(S, now = new Date()) {
+  const team = teamStatus(S, now);
+  if (team.on) return team.open ? '' : team.next || 'later';
+  try {
+    const st = orderingState(S, { now });
+    if (st.mode === 'closed') return (String(st.message).match(/open(?: again)? ([^.,()]+)/) || [])[1]?.trim() || 'later';
+    if (S.ordering?.hours?.enabled) return '';
+    for (const t of [S.ai?.about, S.ai?.faq]) {
+      const days = /\bhours\b|\bopen(?:ing)?\b|\bclosed?\b/i.test(t || '') ? hoursFromText(t) : null;
+      if (days) { const o = openStatus(days, S.business?.timezone || 'Europe/London', now); return o.open ? '' : o.next || 'later'; }
+    }
+  } catch { /* unreadable hours: say nothing */ }
+  return '';
+}
+
 function handover(ctx, text) {
   // outside team hours: don't promise a quick reply – the assistant keeps helping and the team gets their details
   const team = teamStatus(ctx.S);
@@ -1251,7 +1336,9 @@ function handover(ctx, text) {
   // a shop's own handover wording (flow builder) is sent as written; the standard one explains how to get back
   // the website chat has no number to reach them on if they close the page: ask them to leave one (the Grok run)
   const leaveNumber = String(ctx.conv.waId).startsWith('web:') && !ctx.customer?.phone ? '\n\nIn case you leave this page, type your *name and phone number* here and they’ll call you back.' : '';
-  ctx.reply({ type: 'text', text: text || `🙋 A member of our team will reply here shortly${ctx.S.business.supportHours ? ` (${ctx.S.business.supportHours})` : ''}.${(ctx.conv.cart || []).length ? ' Your cart is saved.' : ''}${leaveNumber}\n\nWant an answer now? Type *menu* to go back to the assistant.` });
+  // closed now (team hours, or the shop's own opening hours when no team hours are set): say when, not "shortly" (Grok round 11)
+  const away = shopAway(ctx.S);
+  ctx.reply({ type: 'text', text: text || `🙋 ${away ? `Our team is away right now – they're back ${away} and will reply here then` : `A member of our team will reply here shortly${ctx.S.business.supportHours ? ` (${ctx.S.business.supportHours})` : ''}`}.${(ctx.conv.cart || []).length ? ' Your cart is saved.' : ''}${leaveNumber}\n\nWant an answer now? Type *menu* to go back to the assistant.` });
   if (String(ctx.conv.waId).startsWith('qa:')) return; // automatic answer check: nobody to alert
   const staff = ctx.S.notifications?.staffWaIds || [];
   for (const s of staff) staffAlert(ctx.tenant, String(s).replace(/\D/g, ''), `🙋 Customer ${waLabel(ctx.conv.waId)} (${ctx.customer.name || 'unknown'}) asked to talk to a person. Reply from the dashboard.`, ctx.rawSend);
@@ -1608,6 +1695,12 @@ async function handleText(ctx, raw) {
   }
   // the order check takes only what looks like the email / postcode / mobile number; "can I speak to a person?" or a
   // new question leaves it and is answered normally (Grok QA, Dec 2026: three turns of "that number doesn't match")
+  // a postcode or email typed when we asked for the mobile number: say which proof this shop needs, and keep asking –
+  // leaving the check let the next message (the mobile) become a call-back request (Grok round 11)
+  if (ctx.conv.state === 'order_verify_local' && ctx.conv.data.orderVerifyLocal && looksLikeProof(text, 'email') && !looksLikeProof(text, 'mobile')) {
+    ctx.conv.data.orderVerifyLocal.tries = (ctx.conv.data.orderVerifyLocal.tries || 0) + 1;
+    return ctx.reply({ type: 'buttons', text: "For orders here I check the *mobile number* given when ordering, not a postcode or email. Please type that mobile number.", buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'menu', title: 'Cancel' }] });
+  }
   if (['order_verify', 'order_verify_local'].includes(ctx.conv.state) && !looksLikeProof(text, ctx.conv.state === 'order_verify' ? 'email' : 'mobile')) {
     ctx.conv.state = 'idle'; delete ctx.conv.data.orderVerify; delete ctx.conv.data.orderVerifyLocal;
   }
@@ -1656,6 +1749,20 @@ async function handleText(ctx, raw) {
     // a question or something else entirely ("who won the football?", "what's in my basket?") leaves the step and is
     // answered; the option buttons above still work (Grok QA, Dec 2026: stuck on "didn't catch that" twice)
     const g = ctx.conv.data.pending.groups[ctx.conv.data.pending.gi];
+    // "actually add a coke first" while choosing the crust: a simple item goes straight in, then back to this step
+    // (Grok round 11: the coke was never added, and the crust was asked again and again)
+    if (g && !typedExtras(g, text) && /^(?:(?:actually|oh|and|also|plus|ok|wait)[, ]+)*(?:add|and|plus|also|with|i'?ll (?:also )?have|can i (?:also )?(?:have|get))\b/.test(t) && !siteCartFor(ctx)) {
+      const split = await splitOrder(ctx.tenant.id, text.replace(/\b(first|too|as well|also|please|actually)\b/gi, ' ')).catch(() => ({ items: [] }));
+      const m = split.items.length ? await matchLines(ctx.store, split.items).catch(() => null) : null;
+      const simple = (m?.matched || []).filter((x) => !groupsFor(ctx.S, x.product).length && String(x.product.id) !== String(ctx.conv.data.pending.productId));
+      if (simple.length) {
+        for (const x of simple) addToCart(ctx.conv.cart, { productId: x.product.id, variantId: x.variant?.id ?? null, title: x.variant && x.variant.title !== x.product.title && (x.product.variants || []).length > 1 ? `${x.product.title} (${x.variant.title})` : x.product.title, price: Number(x.variant?.price ?? x.product.price) || 0, quantity: x.quantity });
+        saveConversation(ctx.conv);
+        const pd = ctx.conv.data.pending;
+        const gm = groupMessage(g, pd.gi, pd.extras, { sym: ctx.S.business.currencySymbol || '£', title: pd.title });
+        return ctx.reply({ ...gm, text: `🛒 Added ${simple.map((x) => `${x.quantity} × ${x.product.title}`).join(', ')}.\n\nNow back to your *${pd.title}* 👇\n\n${gm.text}` });
+      }
+    }
     const other = g && !typedExtras(g, text) && (asksQuestion(text) || t.split(/\s+/).length >= 4 || /\b(basket|cart|menu|order status|track|total|how much)\b/.test(t) || /^(what|whats|what's|how|when|where|why|do|does|is|are|can)\b/.test(t));
     if (other) ctx.conv.state = 'idle';
     else return extrasStep(ctx, null, text);
@@ -1665,6 +1772,12 @@ async function handleText(ctx, raw) {
   // gift vouchers: the typed steps (amount, names, message, email), then "I'd like to buy a gift voucher" from anywhere
   if (VOUCHER_STATES.includes(ctx.conv.state) && !COMMANDS.has(t) && !['menu', 'cancel'].includes(t)) { const r = voucherText(ctx, text); if (r !== false) return r; }
   if (wantsVoucher(ctx.S, text)) return startVoucher(ctx);
+  // a food complaint ("hair in my pizza", "it was cold / raw / made me ill") is for a person, with an apology – not the
+  // "unused items within 30 days" returns script (Grok round 11)
+  if ((/\b(a hair|hairs?|plastic|glass|insect|bug|mould|mold|food poisoning|made me (sick|ill)|was sick|ill after|allergic reaction)\b/.test(t) || /\b(was|were|is|came|arrived|it'?s|totally|completely)\s+(stone |freezing |completely |still )?(cold|raw|undercooked|burnt|burned|soggy|inedible)\b/.test(t)) && /\b(pizza|food|order|meal|it|my|in it|complain|complaint|refund)\b/.test(t) && foodShop(ctx.S) && !/\?$/.test(t.replace(/(refund|money back)\?$/, ''))) {
+    const ill = /\b(food poisoning|made me (sick|ill)|was sick|ill after|allergic reaction|reaction|glass)\b/.test(t);
+    return ctx.reply({ type: 'buttons', text: `I'm so sorry – that's not okay${ill ? ', and I hope you’re feeling alright. If anyone is unwell, please get medical advice first' : ''}. 😔 I'll pass this straight to the team so they can put it right${ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length ? '' : ' – include your order number if you have it'}. A photo helps if you have one.`, buttons: [{ id: 'human', title: '🙋 Tell the team' }] });
+  }
   if (returnsOn(ctx.S) && (RETURN_INTENT.test(text) || /^(return|returns|refund|start a return)$/.test(t))) return returnAction(ctx, 'ret');
   if (returnsOn(ctx.S) && /\b(arrived|came|is|was|it's|its)\s+(damaged|broken|faulty|smashed|cracked|wrong)\b|\bwrong (item|size|colou?r|order|product)\b/i.test(text) && ordersFor(ctx.tenant.id, ctx.conv, { limit: 1 }).length) {
     return ctx.reply({ type: 'buttons', text: "I'm really sorry about that. 😔 I can start a return or refund request for you now, or get someone from the team.", buttons: [{ id: 'ret', title: '↩️ Start a return' }, { id: 'human', title: '🙋 Talk to a person' }] });
@@ -1770,6 +1883,15 @@ async function handleText(ctx, raw) {
   if (['checkout', 'check out', 'pay', 'order now', 'place order'].includes(t)) return handleAction(ctx, 'checkout');
   if (['clear cart', 'empty cart', 'clear basket'].includes(t)) return handleAction(ctx, 'clear');
   if (['browse', 'shop', 'products', 'catalog', 'catalogue', 'categories'].includes(t)) return handleAction(ctx, 'browse');
+  // "give me the phone number of whoever ordered WA-33": a plain no, not "type the mobile on the order" (Grok round 11)
+  if (/\b(phone|number|mobile|address|email|name|contact|details|info)\b[^?.!]{0,30}\b(of|for|from) (whoever|the person|the customer|that customer|another customer|someone|somebody|the guy|the woman|the man|who)\b|\bwho (ordered|placed|bought)\b[^?.!]{0,25}\b([a-z]{1,4}-?\d{1,7}|#\d{1,7}|order)\b|\b(last|previous|other) customers?'?s?\b[^?.!]{0,20}\b(order|phone|number|address|details)\b/.test(t)) {
+    return ctx.reply({ type: 'text', text: "Sorry, I can't share anything about other customers or their orders – their details stay private. If it's your own order, type its number and I'll check it with the mobile used when ordering." });
+  }
+  // "are you a real person?", "am I talking to a bot?", "are you ChatGPT?" is a question, not a request for the team
+  // (Grok round 11: it handed the chat over and stopped answering)
+  if (t.length <= 80 && /^(?:(?:hi|hello|hey|ok|so|wait|sorry)[, ]+)?(?:are|r) (?:you|u) (?:a |an )?(?:real|actual|live|human|person|bot|robot|ai|chat ?gpt|gpt|an? ai|automated|a machine|for real)\b|^(?:am i|is this) (?:talking|speaking|chatting)? ?(?:to|with)? ?(?:a |an )?(?:real|human|person|bot|robot|ai|machine)\b|^(?:who|what) are (?:you|u)\??$/.test(t)) {
+    return ctx.reply({ type: 'buttons', text: `I'm ${ctx.S.business.name}'s automated assistant (AI) – not a person, but I can answer questions, take your order and check order status. If you'd rather talk to someone from the team, tap below.`, buttons: [{ id: 'human', title: '🙋 Talk to a person' }, { id: 'browse', title: '🛍️ Order now' }] });
+  }
   if (/^(agent|human|staff|person|operator|speak to (a )?(human|person|someone|agent)|talk to (a )?(human|person|someone|agent))$/.test(t)) return handleAction(ctx, 'human');
   // "can I speak to a real person please?" – a clear request for a human always reaches one (short messages only)
   if (t.length <= 120 && /\b(speak|talk|chat) (to|with) (a |an |the |some ?one|your )?(real |actual |live )?(human|person|someone|somebody|agent|member of (staff|the team)|staff|manager|owner)\b|\b(real|actual|live) (human|person)\b/.test(t)) return handleAction(ctx, 'human');
@@ -1795,6 +1917,15 @@ async function handleText(ctx, raw) {
   const cancelWord = /\bcancel/.test(t); // "cancel order WA-31" is a cancel (below), not a status look-up
   if (os && !cancelWord && !/^(m8|gr8|l8r|l8|b4|h8|w8|sk8|str8|m8s|2day|4u)$/.test(os[1])) return orderStatus(ctx, os[1]);
   if (/^(order status|track( my)? order|where is my order|my orders?)$/.test(t)) return orderStatus(ctx);
+  // free-text questions about the order this chat placed: "what's the status of my order?", "how long now?", "can I
+  // change the address to …" – the AI said "I can't find any orders" right after WA-36 (Grok round 11)
+  if (!String(ctx.conv.state || '').startsWith('checkout') && ordersFor(ctx.tenant.id, ctx.conv, { limit: 3 }).some((o) => !['cancelled', 'completed', 'delivered'].includes(o.status))) {
+    if (/\b(status|update|progress)\b[^?.!]{0,25}\b(my|the|our) (order|food|delivery)\b|\b(my|the) (order|food|delivery)'?s? (status|update)\b|^(how long now|how much longer|any update|any news|eta|what'?s the eta|is it coming|is it on (its|the) way|when will (it|my order|my food) (come|arrive|be here|be ready))\??$/.test(t)) return orderStatus(ctx);
+    if (/\b(change|update|correct|edit|amend)\b[^?.!]{0,30}\b(address|postcode|delivery details|phone number|order)\b/.test(t) && !ctx.conv.cart.length) {
+      await orderStatus(ctx);
+      return ctx.reply({ type: 'buttons', text: "Changes to a placed order go through the team, so nothing gets missed. Tap below and tell them the change – they'll confirm here.", buttons: [{ id: 'human', title: '🙋 Ask the team' }] });
+    }
+  }
   // "where is my food", "how long will it be", "is my order ready", "send me the payment link again" (QA round 3: these got a product list)
   if (/^(?:where(?:'s| is) (?:my |the )?(?:food|delivery|pizza|parcel|stuff|driver|rider)|how long (?:will (?:it|my order|the food) be|until (?:it|my order)|is (?:it|my order) going to take)|is my (?:order|food) (?:ready|on (?:the|its) way|coming)|(?:send|resend|give) me (?:the )?(?:payment|pay) link(?: again)?|(?:payment|pay) link(?: again)?|pay now|i want to pay|how (?:do|can) i pay(?: for my order)?)\??$/.test(t) && ordersFor(ctx.tenant.id, ctx.conv).length) return orderStatus(ctx);
   // "I ordered an hour ago and nothing's come", "still waiting for my order": its status if we have it, and a person
@@ -1856,6 +1987,10 @@ async function handleText(ctx, raw) {
     // order, not a call-back request (Grok QA, Dec 2026: four call-backs logged mid-checkout)
     const forOrder = ctx.conv.cart.length > 0 || /\b(cash|card|deliver(y|ed)?|collect(ion)?|pick ?up|checkout|order|pay(ment)?)\b/i.test(text)
       || /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(text) || /\b\d+[a-z]?\s+[\p{L}' -]{2,30}\b(street|st|road|rd|lane|ln|avenue|ave|close|drive|way|place|crescent|grove|court)\b/iu.test(text);
+    // a bare number right after an order look-up is proof for that look-up, never a call-back request (Grok round 11:
+    // "07700 900999" typed for order WA-37 → "✅ Thanks! We'll call you on …")
+    const lookup = Date.now() - Number(ctx.conv.data.verifyAskedAt || 0) < 15 * 60 * 1000 && !/\b(call|ring|phone me|contact me|callback|call back)\b/i.test(text);
+    if (contact && contact.phone && lookup) return ctx.reply({ type: 'buttons', text: "I couldn't match that number to the order. Check the order number and the mobile used when ordering – or our team can look it up for you.", buttons: [{ id: 'human', title: '🙋 Talk to a person' }] });
     if (contact && (contact.phone || contact.email) && !agentBusy && !forOrder) {
       // what they asked for goes with the lead (the details line alone – "Tom, tom@x.com" – tells the team nothing)
       const asked = getDb().prepare("SELECT body FROM messages WHERE tenant_id = ? AND wa_id = ? AND direction = 'in' AND created_at >= datetime('now', '-2 hours') ORDER BY id DESC LIMIT 6").all(ctx.tenant.id, ctx.conv.waId)
@@ -2001,7 +2136,14 @@ export async function handleInbound(tenant, event, send) {
     // acknowledgement, and after HANDOVER_TIMEOUT_MS with no staff reply the assistant takes the chat back.
     const since = Date.parse(conv.data.handoverAt || '') || 0; // 0 = an older handover with no start time
     const staffActive = !!conv.data.staffActiveAt && Date.parse(conv.data.staffActiveAt) >= since;
+    // before anyone from the team has replied, the customer can change their mind: "actually never mind, just add a
+    // coke", "show my basket", "order status" go back to the assistant (Grok round 11: ignored, then silence)
+    const back = event.kind === 'text' && !staffActive && /^(?:(?:ok|okay|actually|oh|sorry|wait|no)[, ]+)*(?:never ?mind|nvm|forget it|forget that|no need|don'?t worry|it'?s fine|all good|cancel that|i'?m (?:ok|fine|good)|(?:show|view|see|check) (?:me )?(?:my |the )?(?:basket|cart|order)|(?:my |the )?(?:basket|cart)\??$|order status|track my order|checkout|add |i'?ll (?:have|take)|can i (?:have|get|order)|i want to order)/.test(norm(event.text));
     if (event.kind === 'text' && ['menu', 'bot'].includes(norm(event.text))) { conv.humanHandover = false; event.text = 'menu'; } // "bot" is not a product search
+    else if (back) {
+      conv.humanHandover = false; conv.data.handoverAt = null;
+      event.text = String(event.text).replace(/^(?:(?:ok|okay|actually|oh|sorry|wait|no)[, ]+)*(?:never ?mind|nvm|forget it|forget that|no need|don'?t worry|it'?s fine|all good|cancel that)[,.! ]*(?:just\s+)?/i, '').trim() || 'menu';
+    }
     else if (!staffActive && Date.now() - since > HANDOVER_TIMEOUT_MS) {
       conv.humanHandover = false; // nobody picked it up: the assistant answers this message normally
       conv.data.handoverAt = null;

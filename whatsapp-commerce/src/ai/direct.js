@@ -384,7 +384,7 @@ ${checkedFacts(ctx.conv)}` : "",
     ...earlier,
     { role: 'user', content: String(text).slice(0, 2000) },
     // small models follow the most recent instruction best: restate the reply format last
-    { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above, and never say or explain which language you are using. At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' + underway },
+    { role: 'system', content: 'Format check for this reply: write it in the language of the customer’s latest message above, and never say or explain which language you are using. If they gave a budget or asked for a total, give one concrete combination that fits and its final total (items, any code, then the delivery fee if delivered) before asking anything. At most ONE question. Any options you offer must be things this shop actually sells or does, going by the shop data above – never a category it does not carry. If you ask the customer to choose between a few options, the reply MUST end with a final line in the form [CHOICES: first option | second option | third option], using the 2–3 options you just offered, in your own words for this shop (under 20 characters each). No choices line if you are not asking them to choose.' + underway },
   ];
   const model = replyModel(ctx.tenant, text);
   const temperature = Number(S.ai?.temperature ?? 0.4);
@@ -430,7 +430,7 @@ ${checkedFacts(ctx.conv)}` : "",
       const earlier = messages.filter((m) => (m.role === 'assistant' || m.role === 'tool') && typeof m.content === 'string').map((m) => m.content).join(' ');
       // what the owner wrote in Settings (about / FAQ) is the shop's own information, like its pages
       const ownerText = `${S.ai?.about || ''}\n${S.ai?.faq || ''}\n${S.returns?.policy || ''}\n${S.promote?.offer || ''}\n${menuText}\nDelivery fees and zones: ${(S.ordering?.deliveryZones || []).map((z) => `${z?.name} ${z?.fee} ${z?.minOrder} ${z?.freeOver}`).join('; ')}\n${sheet}\n${checkedFacts(ctx.conv)}`;
-      const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, extra, customerText: text });
+      const g = guardPrices(answer, kb, { productText: `${productText} ${earlier} ${ownerText}`, menuText: productText, extra, customerText: text });
       if (g.blocked.length) { blocked = g.blocked; console.log('[price guard]', ctx.tenant.id, g.blocked.join(', ')); }
       // …and no invented opening hours or "takes about an hour" (the shop's own facts in the prompt count as known –
       // not our generic or trade rules, whose example figures would otherwise let an invented "14 days" through)

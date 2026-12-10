@@ -76,7 +76,7 @@ export function checkAnswer(answer, sources, { productText = '', customerText = 
  * or the sum of two known amounts. Any other amount is removed with the sentence it's in, and the customer is told
  * the team will confirm the price – the assistant never states a price it can't back up.
  */
-export function guardPrices(answer, sources = [], { productText = '', extra = [], customerText = '' } = {}) {
+export function guardPrices(answer, sources = [], { productText = '', menuText = productText, extra = [], customerText = '' } = {}) {
   const money = (set) => [...set].filter((f) => /^[£$€]/.test(f));
   const said = new Set(money(figures(customerText))); // the customer's own budget ("under £25") may be repeated back
   const CHOICES = /\[CHOICES:[^\]]*\]/gi; // tap-to-choose options such as budget bands are questions, not price claims
@@ -89,7 +89,7 @@ export function guardPrices(answer, sources = [], { productText = '', extra = []
   // a small menu: any basket total built from its own prices and fees is a real total ("2 large + 1 pepperoni +
   // £3.50 delivery = £38.50"), and so is it after a 5–50% code. Grok round 10: every worked-out budget total was cut and
   // replaced with "I don't have a confirmed price". Only the shop's own item prices count here, never page text.
-  const menuCents = [...new Set([...figures(productText), ...extra.filter((x) => Number(x) > 0).map((x) => '£' + Number(x))].filter((f) => /^[£$€]/.test(f)).map((f) => Math.round(Number(f.slice(1)) * 100)).filter((c) => c > 0))];
+  const menuCents = [...new Set([...figures(menuText), ...extra.filter((x) => Number(x) > 0).map((x) => '£' + Number(x))].filter((f) => /^[£$€]/.test(f)).map((f) => Math.round(Number(f.slice(1)) * 100)).filter((c) => c > 0))];
   const reach = new Set();
   if (menuCents.length && menuCents.length <= 40) {
     let frontier = new Set([0]);
@@ -140,6 +140,9 @@ export function guardPrices(answer, sources = [], { productText = '', extra = []
  * in the prompt, earlier replies in this chat).
  */
 export function guardTimes(answer, sources = [], { extra = '', customerText = '' } = {}) {
+  // Spanish / US "10 p. m." / "10 p.m.": one word, so the time is read (it's in the shop's hours) and the sentence
+  // split doesn't leave "m. m. m. m." behind (Grok round 11)
+  answer = String(answer).replace(/(\d)\s*([ap])\.\s?m\.?(?=[\s,;:!?)]|$)/gi, (_, d, x) => `${d}${x.toLowerCase()}m`);
   const CHOICES = /\[CHOICES:[^\]]*\]/gi;
   const timeLike = (set) => [...set].filter((f) => /^\d{1,2}:\d{2}$/.test(f) || / (minute|hour|day|week)$/.test(f));
   const said = new Set(timeLike(figures(customerText)));

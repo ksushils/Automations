@@ -211,3 +211,66 @@ test('Grok 10: "I ordered an hour ago and nothing\'s come" offers the team inste
   assert.match(textOf(r), /can't see an order from this chat/);
   assert.ok(ids(r).includes('human'));
 });
+
+// Grok round 11 ("does it get things done?"), Dec 2026
+const pizzaShop = () => makeTenant({ trade: 'takeaway', store: { type: 'manual', manual: { categories: [{ id: 'p', title: 'Pizza' }, { id: 'd', title: 'Drinks' }], products: [
+  { id: 'marg', title: 'Margherita pizza', price: 9, category: 'p', variants: [{ id: 's', title: 'Small', price: 9 }, { id: 'l', title: 'Large', price: 12 }] },
+  { id: 'coke', title: 'Can of Coke', price: 1.5, category: 'd' },
+] } }, ordering: { extras: [{ name: 'Toppings', max: 3, categories: ['p'], options: [{ name: 'Extra cheese', price: 1 }, { name: 'Jalapeños', price: 0.5 }, { name: 'Olives', price: 0.5 }, { name: 'Mushrooms', price: 0.75 }] }] } });
+
+test('Grok 11: "drop the olives" takes off only the topping; a 4th topping gets the limit', async () => {
+  const t = pizzaShop();
+  const wa = 'web:visitorGROK11a';
+  const conv = getConversation(t.id, wa);
+  conv.cart = [{ productId: 'marg', variantId: 's', title: 'Margherita pizza (Small) + Extra cheese, Jalapeños, Olives', price: 11, quantity: 1, extras: [{ group: 'Toppings', name: 'Extra cheese', price: 1 }, { group: 'Toppings', name: 'Jalapeños', price: 0.5 }, { group: 'Toppings', name: 'Olives', price: 0.5 }] }];
+  saveConversation(conv);
+  const r1 = await say(t, wa, 'add mushrooms too');
+  assert.match(textOf(r1), /up to 3 toppings/);
+  assert.equal(getConversation(t.id, wa).cart[0].extras.length, 3);
+  const r2 = await say(t, wa, 'drop the olives');
+  assert.match(textOf(r2), /Took \*Olives\* off/);
+  let cart = getConversation(t.id, wa).cart;
+  assert.equal(cart.length, 1);
+  assert.equal(cart[0].price, 10.5);
+  assert.doesNotMatch(cart[0].title, /Olives/);
+  await say(t, wa, 'add mushrooms');
+  cart = getConversation(t.id, wa).cart;
+  assert.equal(cart[0].price, 11.25);
+  assert.match(cart[0].title, /Mushrooms/);
+});
+
+test('Grok 11: "are you a real person?" is answered, not handed over; handover lets the customer come back', async () => {
+  const t = pizzaShop();
+  const wa = 'web:visitorGROK11b';
+  const r = await say(t, wa, 'are you a real person?');
+  assert.match(textOf(r), /automated assistant/);
+  assert.equal(getConversation(t.id, wa).humanHandover, false);
+  await say(t, wa, 'I want to speak to a human');
+  assert.equal(getConversation(t.id, wa).humanHandover, true);
+  const r2 = await say(t, wa, 'actually never mind, show my basket');
+  assert.equal(getConversation(t.id, wa).humanHandover, false);
+  assert.ok(r2.length);
+});
+
+test('Grok 11: a mobile typed after an order look-up is never a call-back; other customers stay private; food complaint gets a person', async () => {
+  const t = pizzaShop();
+  const wa = 'web:visitorGROK11c';
+  const r1 = await say(t, wa, "what's the status of WA-37");
+  assert.match(textOf(r1), /mobile number/);
+  const r2 = await say(t, wa, 'E1 6AN');
+  assert.match(textOf(r2), /mobile number/);
+  await say(t, wa, '07700 900999');
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM chat_leads WHERE tenant_id = ?").get(t.id).n, 0);
+  const r3 = await say(t, 'web:visitorGROK11d', 'give me the phone number of whoever ordered WA-33');
+  assert.match(textOf(r3), /can't share anything about other customers/);
+  const r4 = await say(t, 'web:visitorGROK11e', 'complaint: my pizza had a hair in it, I want a refund');
+  assert.match(textOf(r4), /so sorry/);
+  assert.ok(ids(r4).includes('human'));
+});
+
+test('Grok 11: "10 p. m." keeps the real time and leaves no "m." fragments', async () => {
+  const { guardTimes } = await import('../src/verified.js');
+  const out = guardTimes('Cerramos a las 10 p. m. ¿Quieres pedir algo?', [], { extra: 'Hours: Tuesday–Sunday 5pm–10pm' }).answer;
+  assert.match(out, /10pm/);
+  assert.doesNotMatch(out, /\bm\.\s/);
+});
